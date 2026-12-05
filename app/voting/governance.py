@@ -53,7 +53,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.base import anchors, community, decision_log
+from app.base import anchors, community, decision_log, features
 from app.base.chain_verify import NO_DECISION, Result, tally  # noqa: F401  (re-exported)
 from app.base.config import Settings
 from app.base.events import Event, publish
@@ -667,14 +667,15 @@ async def run_closer(
 ) -> None:
     """Background loop started by the app's lifespan (like the weather refresh)."""
     while True:
-        try:
-            await asyncio.to_thread(close_due, make_session, signer)
-        except Exception:
-            log.exception("closing due proposals failed")
-        try:
-            await asyncio.to_thread(queue_reminders, make_session, None, tz)
-        except Exception:
-            log.exception("queueing vote reminders failed")
+        if await asyncio.to_thread(features.is_on_now, make_session, "voting"):
+            try:
+                await asyncio.to_thread(close_due, make_session, signer)
+            except Exception:
+                log.exception("closing due proposals failed")
+            try:
+                await asyncio.to_thread(queue_reminders, make_session, None, tz)
+            except Exception:
+                log.exception("queueing vote reminders failed")
         await asyncio.sleep(interval)
 
 

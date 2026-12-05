@@ -41,8 +41,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.badges.models import BadgeRule, MemberBadge
+from app.base import community
 from app.base.models import Member, utcnow
-from app.rentals import rentals as cal
 from app.rentals.models import Booking
 from app.resources.models import ResourceCategory, ResourceEntry
 
@@ -161,7 +161,7 @@ def sync(db: Session, member: Member, now: datetime | None = None) -> list[Badge
     The caller commits.
     """
     now = now or utcnow()
-    tz = cal.timezone(db)
+    tz = community.timezone(db)
     earned = {
         mb.badge_rule_id: mb.awarded_at
         for mb in db.scalars(select(MemberBadge).where(MemberBadge.member_id == member.id))

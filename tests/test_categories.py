@@ -10,11 +10,13 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from tests.conftest import SERVER, sign_in
 
 from app.base import community, decision_log, members
+from app.base.forms import spec_errors
 from app.base.main import create_app
 from app.base.models import ConfigKV
 from app.i18n import en
@@ -57,9 +59,9 @@ def wood(**kw) -> Spec:
 )
 def test_spec_rejects(change, field):
     data = {"slug": "water", "name": "Water", "unit": "l", "kind": "stock", **change}
-    with pytest.raises(categories.ValidationError) as e:
+    with pytest.raises(ValidationError) as e:
         Spec(**data)
-    assert field in categories.spec_errors(e.value)
+    assert field in spec_errors(e.value)
 
 
 def test_spec_normalizes_aliases():

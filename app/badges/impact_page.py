@@ -18,9 +18,9 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
 from app.badges import impact
+from app.base import community
 from app.base.auth import DB, SignedIn
 from app.i18n import en
-from app.rentals import rentals as cal
 
 router = APIRouter(prefix="/me")
 
@@ -28,7 +28,7 @@ router = APIRouter(prefix="/me")
 @router.get("")
 def me_page(request: Request, db: DB, current: SignedIn) -> Response:
     """Member: my contributions, bookings and badges."""
-    tz = cal.timezone(db)
+    tz = community.timezone(db)
     data = impact.summary(db, current.member)
     db.commit()
 

@@ -22,8 +22,8 @@ from datetime import date, datetime, time, timedelta, tzinfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.base.members import member_name
 from app.i18n import en
-from app.rentals.rentals import member_name
 from app.resources import ledger
 from app.resources.models import ResourceCategory, ResourceEntry
 

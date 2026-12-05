@@ -18,6 +18,7 @@ from app.i18n import en
 from app.notifications import feed, stream
 from app.notifications.models import EventFeed
 from app.resources import categories, ledger
+from app.resources.feed_lines import LEVEL_LOW, LEVEL_OK, alert_state
 
 NORA = f"@nora:{SERVER}"
 ADA = f"@ada:{SERVER}"
@@ -67,7 +68,7 @@ def rows(db, with_alerts: bool = False) -> list[EventFeed]:
     db.expire_all()
     q = select(EventFeed).order_by(EventFeed.id)
     if not with_alerts:
-        q = q.where(EventFeed.kind.not_in((feed.LEVEL_LOW, feed.LEVEL_OK)))
+        q = q.where(EventFeed.kind.not_in((LEVEL_LOW, LEVEL_OK)))
     return list(db.scalars(q))
 
 
@@ -112,7 +113,7 @@ def test_a_log_writes_a_feed_line_with_the_levels_in_the_same_commit(db, nora, r
     entry_event, alert_event = heard[-2:]
     assert entry_event.data["feed"]["id"] == row.id
     assert entry_event.data["feed"]["summary"] == row.summary
-    assert alert_event.kind == feed.LEVEL_LOW
+    assert alert_event.kind == LEVEL_LOW
 
 
 def test_no_feed_line_without_a_commit(db, nora, resources, heard):
@@ -327,7 +328,7 @@ def test_sse_format():
 
 
 def alerts(db) -> list[tuple[str, str]]:
-    kinds = (feed.LEVEL_LOW, feed.LEVEL_OK)
+    kinds = (LEVEL_LOW, LEVEL_OK)
     return [(r.kind, r.summary) for r in rows(db, with_alerts=True) if r.kind in kinds]
 
 
@@ -336,11 +337,11 @@ def test_dropping_below_the_threshold_alerts_once(db, nora, resources, heard):
     add(db, nora, water, "reading", 1200)
     assert alerts(db) == []
     add(db, nora, water, "use", 300)  # 900 < 1,000
-    assert alerts(db) == [(feed.LEVEL_LOW, "⚠️ Water is running low: 900 l left, below 1,000 l.")]
+    assert alerts(db) == [(LEVEL_LOW, "⚠️ Water is running low: 900 l left, below 1,000 l.")]
     low = rows(db, with_alerts=True)[-1]
     assert low.data["category_id"] == water.id
     assert low.data["topic"].startswith("COMMONS levels: Water 900 l (low)")
-    assert heard[-1].kind == feed.LEVEL_LOW
+    assert heard[-1].kind == LEVEL_LOW
     assert heard[-1].data["feed"]["id"] == low.id
     # Staying below: no more alerts.
     add(db, nora, water, "use", 100)
@@ -354,7 +355,11 @@ def test_refilling_resets_and_the_next_drop_alerts_again(db, nora, resources):
     add(db, nora, water, "add", 1100)  # 2,000
     add(db, nora, water, "use", 500)  # still above
     add(db, nora, water, "use", 600)  # 900
-    assert [k for k, _ in alerts(db)] == [feed.LEVEL_LOW, feed.LEVEL_OK, feed.LEVEL_LOW]
+    assert [k for k, _ in alerts(db)] == [
+        LEVEL_LOW,
+        LEVEL_OK,
+        LEVEL_LOW,
+    ]
     assert alerts(db)[1][1] == "Water is back above the low mark: 2,000 l (low below 1,000 l)."
 
 
@@ -370,7 +375,7 @@ def test_the_alert_state_survives_a_restart(app, db, nora, resources):
     assert len(alerts(db)) == 1
     # A new session (as after a restart) reads the state from the database.
     with app.state.sessionmaker() as s:
-        assert feed.alert_state(s, water.id) == feed.LEVEL_LOW
+        assert alert_state(s, water.id) == LEVEL_LOW
         ledger.add_entry(s, s.get(type(nora), nora.id), s.get(type(water), water.id), "use", 5,
                          channel="web")  # fmt: skip
         s.commit()
@@ -385,7 +390,11 @@ def test_undo_and_corrections_can_cross_the_threshold(db, nora, ada, resources):
     db.commit()
     ledger.fix_entry(db, ada, e, 600, channel="matrix")  # 900: low again
     db.commit()
-    assert [k for k, _ in alerts(db)] == [feed.LEVEL_LOW, feed.LEVEL_OK, feed.LEVEL_LOW]
+    assert [k for k, _ in alerts(db)] == [
+        LEVEL_LOW,
+        LEVEL_OK,
+        LEVEL_LOW,
+    ]
 
 
 def test_no_alert_without_a_threshold_or_for_flows(db, nora):
@@ -402,7 +411,7 @@ def test_no_alert_without_a_threshold_or_for_flows(db, nora):
 def test_counting_from_zero_alerts_too(db, nora, resources):
     _, wood = resources
     add(db, nora, wood, "add", 1)  # 1 m³ from zero, below 2
-    assert alerts(db) == [(feed.LEVEL_LOW, "⚠️ Firewood is running low: 1 m³ left, below 2 m³.")]
+    assert alerts(db) == [(LEVEL_LOW, "⚠️ Firewood is running low: 1 m³ left, below 2 m³.")]
 
 
 def test_no_alert_without_a_commit(db, nora, resources):

@@ -33,8 +33,10 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.base import community, decision_log
+from app.base import decision_log
+from app.base.community import timezone
 from app.base.events import Event, publish
+from app.base.members import member_name
 from app.base.models import Member, utcnow
 from app.base.textfmt import when_range
 from app.i18n import en
@@ -158,19 +160,6 @@ def _own(booking: Booking, member: Member) -> None:
         raise NotAllowed(en.BOOKING_ONLY_YOURS)
 
 
-def member_name(member: Member) -> str:
-    """How a member is named on the calendar and in chat: display name, or "ana" from @ana:…"""
-    return member.display_name or member.matrix_user_id.removeprefix("@").split(":", 1)[0]
-
-
-_name = member_name
-
-
-def timezone(db: Session) -> ZoneInfo:
-    """The community's time zone: days and times are shown and typed in it."""
-    return ZoneInfo(community.get(db, community.TIMEZONE_KEY) or "UTC")
-
-
 _tz = timezone
 
 
@@ -269,7 +258,9 @@ def _conflict(db: Session, thing: Bookable, starts_at: datetime, blocks_until: d
     first = blocking[0] if blocking else None
     if first is not None and first.ends_at is None:
         since = when_range(first.starts_at, None, _tz(db)).removeprefix("from ")
-        message = en.BOOKING_WITH.format(name=thing.name, who=_name(first.member), since=since)
+        message = en.BOOKING_WITH.format(
+            name=thing.name, who=member_name(first.member), since=since
+        )
     else:
         message = en.BOOKING_CONFLICT.format(name=thing.name)
     return Conflict(message, blocking)

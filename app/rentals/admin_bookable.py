@@ -16,10 +16,10 @@ from pydantic import ValidationError
 
 from app.base import config_log
 from app.base.auth import DB, Admin, AdminCsrfChecked, CurrentSession
+from app.base.forms import spec_errors
 from app.i18n import en
 from app.rentals import bookables
 from app.rentals.models import THING_TYPES, Bookable
-from app.resources import categories
 
 router = APIRouter(prefix="/admin/bookable")
 FIELDS = ("name", "type", "location", "description")
@@ -95,7 +95,7 @@ def _spec(form: dict[str, str]):
     try:
         return bookables.ThingSpec.model_validate(data), {}
     except ValidationError as e:
-        return None, categories.spec_errors(e)
+        return None, spec_errors(e)
 
 
 def _log(request: Request, db: DB, current: CurrentSession, slug: str, old, new) -> None:

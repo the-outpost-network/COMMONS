@@ -12,10 +12,10 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 
+from app.base import community
 from app.base.auth import DB, Admin
 from app.base.models import utcnow
 from app.i18n import en
-from app.rentals import rentals as calendar
 from app.resources import categories, history
 from app.resources.models import ResourceCategory
 
@@ -33,7 +33,7 @@ def _category(db: DB, category_id: int) -> ResourceCategory:
 
 
 def _period(db: DB, raw_from: str | None, raw_to: str | None) -> history.Period:
-    tz = calendar.timezone(db)
+    tz = community.timezone(db)
     return history.period(raw_from, raw_to, tz, utcnow().astimezone(tz).date())
 
 

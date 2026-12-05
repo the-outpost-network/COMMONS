@@ -1,11 +1,31 @@
-"""The features this COMMONS has, in the order their parts are loaded.
+"""The features this COMMONS has, and what each adds to the Base.
 
-The Base never imports a feature: it reaches them only through this list, by name.
+The Base never imports a feature. It reaches them only through this module: each
+feature package has a `feature.py` with one `FEATURE`, loaded here by name, and the
+Base collects what they add: pages, menu entries, background jobs, sections of
+community.yaml, how their decision-log lines read, chat tools and more.
+
+Whether a feature is on is a community setting (`feature.<name>`), on unless it is
+set to false. A feature that is off shows no pages, answers no chat requests and
+sends no messages. Its tables and history stay.
 """
 
 from __future__ import annotations
 
+import contextlib
 import importlib
+from collections.abc import AsyncIterator, Callable, Mapping
+from dataclasses import dataclass, field
+from functools import cache
+from typing import TYPE_CHECKING, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.base.models import ConfigKV
+
+if TYPE_CHECKING:
+    from fastapi import FastAPI
 
 INSTALLED = (
     "notifications",
@@ -16,9 +36,100 @@ INSTALLED = (
     "voting",
     "badges",
 )
+KEY_PREFIX = "feature."
+
+
+@dataclass(frozen=True)
+class NavLink:
+    href: str
+    label: str
+    # What a page passes to its template (`nav`, or `section` in the settings) to
+    # mark the link as the current one.
+    key: str
+    # Where the link goes among the Base's and the other features' links.
+    position: int
+
+
+@dataclass(frozen=True)
+class Feature:
+    name: str
+    routers: tuple[APIRouter, ...] = ()
+    nav: tuple[NavLink, ...] = ()
+    # Tabs on the admin's settings pages.
+    settings: tuple[NavLink, ...] = ()
+    # Runs once when the app is built, e.g. to put a limiter on app.state.
+    setup: Callable[[FastAPI], None] | None = None
+    # Runs while the app runs: starts background jobs and stops them again.
+    lifespan: Callable[[FastAPI], contextlib.AbstractAsyncContextManager[None]] | None = None
+    # The signed-in start page (/), if this feature has one.
+    home: Callable[..., Any] | None = None
+    # Anything else a Base module asks the features for, by a name that module defines.
+    parts: Mapping[str, Any] = field(default_factory=dict)
+
+
+def key(name: str) -> str:
+    return KEY_PREFIX + name
+
+
+@cache
+def installed() -> tuple[Feature, ...]:
+    return tuple(importlib.import_module(f"app.{n}.feature").FEATURE for n in INSTALLED)
 
 
 def load_tables() -> None:
     """Register every feature's tables on the Base metadata (migrations need them all)."""
     for name in INSTALLED:
         importlib.import_module(f"app.{name}.models")
+
+
+def is_on(db: Session, name: str) -> bool:
+    row = db.get(ConfigKV, key(name))
+    return row is None or row.value_json is not False
+
+
+def is_on_now(sm: sessionmaker[Session], name: str) -> bool:
+    """For background jobs: whether the feature is on at this moment."""
+    with sm() as db:
+        return is_on(db, name)
+
+
+def switched_on(db: Session) -> list[Feature]:
+    return [f for f in installed() if is_on(db, f.name)]
+
+
+def parts(db: Session, part: str) -> list[Any]:
+    """What the features that are on add under `part`, in the order of INSTALLED."""
+    return [f.parts[part] for f in switched_on(db) if part in f.parts]
+
+
+def all_parts(part: str) -> list[Any]:
+    """What every installed feature adds under `part`, on or off (e.g. to read old records)."""
+    return [f.parts[part] for f in installed() if part in f.parts]
+
+
+def requires(name: str) -> Callable[..., None]:
+    """A route dependency: the feature's pages answer 404 while it is off."""
+
+    def check(request: Request) -> None:
+        with request.app.state.sessionmaker() as db:
+            if not is_on(db, name):
+                raise HTTPException(status_code=404)
+
+    return check
+
+
+def include(app: FastAPI) -> None:
+    for feature in installed():
+        if feature.setup is not None:
+            feature.setup(app)
+        for router in feature.routers:
+            app.include_router(router, dependencies=[Depends(requires(feature.name))])
+
+
+@contextlib.asynccontextmanager
+async def running(app: FastAPI) -> AsyncIterator[None]:
+    async with contextlib.AsyncExitStack() as stack:
+        for feature in installed():
+            if feature.lifespan is not None:
+                await stack.enter_async_context(feature.lifespan(app))
+        yield
