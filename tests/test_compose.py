@@ -128,7 +128,7 @@ def test_continuwuity_is_gone() -> None:
 
 def test_app_health_endpoint() -> None:
     """Verify the ASGI health route used by the app container health check."""
-    from app.main import app
+    from app.base.main import app
 
     async def get_health() -> tuple[int, dict]:
         """Request the health route in-process without starting a network server."""

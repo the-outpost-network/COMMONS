@@ -11,11 +11,12 @@ from sqlalchemy import update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from tests.conftest import INTERNAL_TOKEN, SERVER
 
-from app import categories, chat_fix, events, ledger, members
-from app.assistant import intent_from_model
-from app.chat_fix import FixRequest, parse_fix_rule
+from app.base import events, members
+from app.base.assistant import intent_from_model
 from app.i18n import en
 from app.models import ResourceEntry, utcnow
+from app.resources import categories, chat_fix, ledger
+from app.resources.chat_fix import FixRequest, parse_fix_rule
 
 NORA = f"@nora:{SERVER}"
 BOB = f"@bob:{SERVER}"

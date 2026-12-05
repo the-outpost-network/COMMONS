@@ -14,9 +14,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from app import decision_log as dl
-from app import members
-from app.db import make_sessionmaker
+from app.base import decision_log as dl
+from app.base import members
+from app.base.db import make_sessionmaker
 from app.models import DecisionLog
 
 

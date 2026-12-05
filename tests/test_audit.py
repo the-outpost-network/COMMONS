@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import text
 from tests.conftest import SERVER, sign_in
 
-from app import audit, chain_verify, decision_log, members
+from app.base import audit, chain_verify, decision_log, members
 
 ADMIN = f"@ada:{SERVER}"
 NORA = f"@nora:{SERVER}"

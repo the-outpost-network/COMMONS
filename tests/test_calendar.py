@@ -12,11 +12,12 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from tests.conftest import SERVER
 
-from app import bookables, events, members
-from app import calendar as cal
-from app import decision_log as dl
+from app.base import decision_log as dl
+from app.base import events, members
+from app.base.textfmt import DASH
 from app.models import Bookable, Booking, ConfigKV, DecisionLog, EventFeed, Member, utcnow
-from app.textfmt import DASH
+from app.rentals import bookables
+from app.rentals import rentals as cal
 
 NOW = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
 STOCKHOLM = ZoneInfo("Europe/Stockholm")
@@ -538,7 +539,7 @@ def test_every_booking_and_change_gets_a_room_line(db, things, ana, bob, ada, lo
 
 
 def test_web_time_names_nearby_days_and_keeps_the_year_when_it_differs():
-    from app.textfmt import web_time
+    from app.base.textfmt import web_time
 
     tz = ZoneInfo("Europe/Stockholm")
     now = datetime(2026, 11, 14, 10, 0, tzinfo=UTC)  # Sat 14 Nov, 11:00 in Stockholm

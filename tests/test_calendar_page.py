@@ -19,10 +19,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from tests.conftest import SERVER, sign_in
 
-from app import bookables, calendar_view, members, phone_calendar
-from app import calendar as cal
+from app.base import members
+from app.calendar import calendar_view, phone_calendar
 from app.i18n import en
 from app.models import Booking, ConfigKV, DecisionLog, utcnow
+from app.rentals import bookables
+from app.rentals import rentals as cal
 
 STOCKHOLM = ZoneInfo("Europe/Stockholm")
 H = timedelta(hours=1)

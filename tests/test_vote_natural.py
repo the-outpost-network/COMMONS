@@ -7,9 +7,10 @@ import pytest
 from sqlalchemy import select
 from tests.conftest import INTERNAL_TOKEN, SERVER, VOTING
 
-from app import governance, members, vote_chat
-from app.assistant_tools import VOTE
+from app.base import members
+from app.base.assistant_tools import VOTE
 from app.models import ConfigKV, Vote
+from app.voting import governance, vote_chat
 
 AUTH = {"Authorization": f"Bearer {INTERNAL_TOKEN}"}
 BEN = f"@ben:{SERVER}"

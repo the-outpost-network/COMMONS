@@ -1,4 +1,4 @@
-"""Votes through the service layer (app/governance.py)."""
+"""Votes through the service layer (app/voting/governance.py)."""
 
 from __future__ import annotations
 
@@ -12,10 +12,11 @@ import pytest
 from sqlalchemy import select
 from tests.conftest import VOTING
 
-from app import decision_log, events, governance, members
-from app.db import make_sessionmaker
-from app.governance import ABSTAIN, GovernanceError, NotAllowed
+from app.base import decision_log, events, members
+from app.base.db import make_sessionmaker
 from app.models import ConfigKV, DecisionLog, Proposal, Vote, utcnow
+from app.voting import governance
+from app.voting.governance import ABSTAIN, GovernanceError, NotAllowed
 
 STOCKHOLM = ZoneInfo("Europe/Stockholm")
 

@@ -10,8 +10,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.routing import Mount
 
 import app as app_module
-from app.auth import require_member
-from app.internal import require_service_token
+from app.base.auth import require_member
+from app.base.internal import require_service_token
 
 # (method, path) pairs anyone may call. Adding one needs a reason in its docstring.
 PUBLIC = {
@@ -114,7 +114,7 @@ def test_public_routes_still_exist(app):
 
 
 def test_admin_routes_need_the_admin_role(app):
-    from app.auth import admin_guard
+    from app.base.auth import admin_guard
 
     admin_routes = [r for r in routes(app) if r.path.startswith("/admin")]
     assert admin_routes
@@ -124,7 +124,7 @@ def test_admin_routes_need_the_admin_role(app):
 
 def test_cancelling_a_vote_needs_the_board_or_admin_role(app):
     """Any member proposes a vote (Votes PRD); only the board or an admin cancels."""
-    from app.auth import board_guard
+    from app.base.auth import board_guard
 
     (cancel,) = [r for r in routes(app) if r.path == "/proposals/{proposal_id}/cancel"]
     assert board_guard in _calls(cancel.dependant)

@@ -14,10 +14,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import bookables, categories, community
-from app import decision_log as dl
-from app.main import create_app
+from app.base import community
+from app.base import decision_log as dl
+from app.base.main import create_app
 from app.models import BadgeRule, ConfigKV, DecisionLog
+from app.rentals import bookables
+from app.resources import categories
 
 EXAMPLE = Path(__file__).parent.parent / "community.yaml.example"
 LOG = logging.getLogger("test")
@@ -378,7 +380,7 @@ def test_old_spaces_list_becomes_type_space(clean_db, signer, tmp_path):
 
 
 def test_box_seeded_before_bookings_gets_only_the_bookings(clean_db, signer, monkeypatch):
-    from app import bookables
+    from app.rentals import bookables
 
     with monkeypatch.context() as m:  # what a box seeded before G1 looks like
         m.setattr(community, "seed_bookings", lambda *a: None)

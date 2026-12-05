@@ -7,7 +7,7 @@ Download the log and the public keys from the Decision log page (or
     python3 scripts/verify_log.py commons-decision-log.jsonl --pubkeys commons-log-keys.json
     python3 scripts/verify_log.py log.jsonl --pubkeys keys.json --anchor 412:ab34…  # repeatable
 
-It checks what the box checks, with the same code (`app/chain_verify.py`, loaded
+It checks what the box checks, with the same code (`app/base/chain_verify.py`, loaded
 on its own): every entry's hash, the links between entries, the Ed25519
 signatures, any anchors you hold (fingerprints posted in the community room),
 and a recount of every closed vote from the logged counts. Needs only Python 3.12
@@ -27,11 +27,11 @@ from pathlib import Path
 
 EXIT_OK, EXIT_BROKEN, EXIT_UNREADABLE = 0, 1, 2
 ANCHOR = re.compile(r"^(\d+):([0-9a-fA-F]{64})$")
-VERIFIER = Path(__file__).resolve().parent.parent / "app" / "chain_verify.py"
+VERIFIER = Path(__file__).resolve().parent.parent / "app" / "base" / "chain_verify.py"
 
 
 def load_verifier(path: Path = VERIFIER):
-    """`app/chain_verify.py` on its own: not the app package, which needs the database."""
+    """`app/base/chain_verify.py` on its own: not the app package, which needs the database."""
     spec = importlib.util.spec_from_file_location("commons_chain_verify", path)
     if spec is None or spec.loader is None:
         raise FileNotFoundError(path)

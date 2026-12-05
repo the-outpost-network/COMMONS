@@ -40,4 +40,4 @@ USER 10001:10001
 EXPOSE 8000
 
 # One worker: the in-process event bus (SSE + bot) must stay consistent.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+CMD ["uvicorn", "app.base.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

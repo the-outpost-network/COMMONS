@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from app.config import APP_SECRETS, OPTIONAL_SECRETS, SecretError, check_secrets, read_secret
+from app.base.config import APP_SECRETS, OPTIONAL_SECRETS, SecretError, check_secrets, read_secret
 
 ROOT = Path(__file__).resolve().parents[1]
 SECRET_NAMES = (

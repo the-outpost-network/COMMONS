@@ -13,10 +13,10 @@ import pytest
 from fastapi.testclient import TestClient
 from tests.conftest import ADMIN_SECRET, INTERNAL_TOKEN, SERVER
 
-from app.assistant import parse_rules
+from app.base.assistant import parse_rules
+from app.base.main import create_app
+from app.base.weather import Forecast, WeatherError, WeatherService, describe, parse_smhi
 from app.i18n import en
-from app.main import create_app
-from app.weather import Forecast, WeatherError, WeatherService, describe, parse_smhi
 
 ROOT = Path(__file__).resolve().parents[1]
 TZ = ZoneInfo("Europe/Stockholm")

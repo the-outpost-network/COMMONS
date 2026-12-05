@@ -27,7 +27,7 @@ FOOTER_LINE = (
 FOOTER_COMMUNITY = "This community"
 FOOTER_NAV = "About Commons"
 FOOTER_SOURCE = "Source code (AGPL)"
-# Dates on web pages (app.textfmt.web_time): "Today 08:27", "Sat 14 Nov 08:27".
+# Dates on web pages (app.base.textfmt.web_time): "Today 08:27", "Sat 14 Nov 08:27".
 RELATIVE_DAYS = {-1: "Yesterday", 0: "Today", 1: "Tomorrow"}
 LOG_OUT = "Log out"
 LOG_OUT_EVERYWHERE = "Log out on all devices"
@@ -61,7 +61,7 @@ MESSAGE_TITLE_OTHER = "Something went wrong"
 CSRF_FAILED_TITLE = "This page has expired"
 DISMISS = "Dismiss"
 
-# --- Admin: members (app/admin.py) ------------------------------------------
+# --- Admin: members (app/base/admin.py) ------------------------------------------
 ADMIN_MEMBERS_TITLE = "Members"
 ADMIN_INVITES = "Invite someone"
 ADMIN_INVITES_INTRO = (
@@ -134,7 +134,7 @@ ADMIN_LAST_ADMIN = (
 ADMIN_MEMBER_ROLE_FIXED = "Every member has the role member. To end a membership, deactivate it."
 ADMIN_UNKNOWN_ROLE = "Unknown role."
 
-# --- Admin: resource categories (app/admin_resources.py) -------------------
+# --- Admin: resource categories (app/resources/admin_resources.py) -------------------
 RESOURCES_TITLE = "Resources"
 RESOURCES_NEW_TITLE = "Add resource"
 RESOURCES_EDIT_TITLE = "Edit resource"
@@ -172,7 +172,7 @@ RESOURCES_FIELDS = {
     "forecast_horizon_days": ("Forecast days", "How far ahead the forecast looks (1 to 365)."),
     "aliases": ("Chat words", "Other words members use, comma separated, e.g. wood, logs"),
 }
-# --- Admin: usage history (app/history.py) ------------------------------
+# --- Admin: usage history (app/resources/history.py) ------------------------------
 HISTORY_TITLE = "{name}: history"
 HISTORY_LINK = "History"
 HISTORY_INTRO = (
@@ -200,7 +200,7 @@ RESOURCES_DELETE_EFFECTS = (
     "To keep it out of sight but keep its history, archive it instead.",
 )
 
-# --- Calendar (app/calendar_page.py) ----------------------------------------
+# --- Calendar (app/calendar/calendar_page.py) ----------------------------------------
 CAL_NAV = "Calendar"
 CAL_TITLE = "Calendar"
 CAL_INTRO = "Who has which space, vehicle or tool when. Everyone sees every booking."
@@ -277,7 +277,7 @@ CAL_DONE = {
     "cancelled": "Cancelled.",
 }
 
-# --- Phone calendar (app/phone_calendar.py) ---------------------------------
+# --- Phone calendar (app/calendar/phone_calendar.py) ---------------------------------
 PHONE_TITLE = "Phone calendar"
 PHONE_INTRO = (
     "Your bookings in your phone's calendar. Subscribe to your link once; "
@@ -322,7 +322,7 @@ ICS_GOING_TO = " → {destination}"
 ICS_OPEN = " (open end)"
 ICS_BOOKED_IN = "Booked in Commons."
 
-# --- Admin: bookable things (app/admin_bookable.py) ----------------------------
+# --- Admin: bookable things (app/rentals/admin_bookable.py) ----------------------------
 BOOKABLE_TITLE = "Things to book"
 BOOKABLE_NEW_TITLE = "Add a thing"
 BOOKABLE_EDIT_TITLE = "Edit thing"
@@ -363,7 +363,7 @@ BOOKABLE_DELETE_EFFECTS = (
     "To keep it out of sight but keep its bookings, archive it instead.",
 )
 
-# --- Logging from chat (app/chat_ledger.py) --------------------------------
+# --- Logging from chat (app/resources/chat_ledger.py) --------------------------------
 LOG_DONE = "Logged: {name} {what} {amount} {unit}, by {who}, {when}."
 LOG_LEVEL_NOW = "{name} is now at {value} {unit}."
 LOG_RUNNING_LOW = "That's below the warning level: time to refill."
@@ -388,7 +388,7 @@ LOG_REFUSED = "I didn't log that: {reason}."
 LOG_NOT_FROM_QUESTION = "That sounded like a question, so I didn't log anything."
 LOG_UNDO_HINT = "If that's wrong, just tell me."
 
-# --- Undo and corrections from chat (app/chat_fix.py) ----------------------
+# --- Undo and corrections from chat (app/resources/chat_fix.py) ----------------------
 FIX_WHAT = "#{ref} {name} {what} (by {who}, {when})"
 FIX_UNDONE = "Undone: {entry}, {before}, no longer counts. It stays in the history."
 FIX_EDITED = "Fixed: {entry}, {before} → {after}."
@@ -411,7 +411,7 @@ FIX_LAST_TOO_OLD = (
 )
 FIX_REFUSED = "I didn't change anything: {reason}."
 
-# --- Levels and history in chat (app/chat_levels.py) -----------------------
+# --- Levels and history in chat (app/resources/chat_levels.py) -----------------------
 LEVEL_LINE = "{name}: {value} {unit} (last reading {ago} by {who})."
 LEVEL_NONE = '{name}: no reading yet. Log one like "{name} reading 800".'
 LEVEL_FROM_ZERO_LINE = (
@@ -439,7 +439,7 @@ HISTORY_UNDONE = "(undone, no longer counts)"
 HISTORY_EDITED = "(edited)"
 HISTORY_NONE = "Nothing has been logged for {name} yet."
 
-# --- Village board and ledger (app/board.py, app/ledger.py) ---------------
+# --- Village board and ledger (app/resources/board.py, app/resources/ledger.py) ---------------
 LEDGER_NOT_A_NUMBER = "Enter a number, e.g. 800 or 2.5."
 BOARD_TITLE = "Village board"
 BOARD_NOTHING_LOGGED = "Nothing logged yet."
@@ -486,7 +486,7 @@ LEDGER_TYPE_PAST = {
     "correction": "corrected to",
 }
 
-# --- Chat assistant (app/assistant.py) -------------------------------------
+# --- Chat assistant (app/base/assistant.py) -------------------------------------
 # Replies to members in Matrix. The model only picks an intent; code does the work
 # and writes the reply, except for small talk ("chat"), where the model's text is used.
 
@@ -604,7 +604,7 @@ ASSISTANT_NAME_UNAVAILABLE = (
 
 # --- Matrix bot (bot/) --------------------------------------------------------
 # The bot image ships only this package, so keep it free of imports.
-# --- The COMMONS room: feed lines and topic (app/feed.py, bot/feed.py) -----
+# --- The COMMONS room: feed lines and topic (app/notifications/feed.py, bot/feed.py) -----
 # Written by code from the database; the bot posts them as silent notices.
 FEED_SOMEONE = "someone"
 FEED_ANCHOR = (
@@ -641,7 +641,7 @@ BOT_TOPIC_NO_RIGHTS = (
 )
 BOT_UNAVAILABLE = "Sorry, COMMONS isn't answering right now. Please try again in a few minutes."
 
-# --- Bookings (app/calendar.py, app/feed.py) --------------------------------
+# --- Bookings (app/rentals/rentals.py, app/notifications/feed.py) --------------------------------
 # Refusals; shown to the member as they are.
 BOOKING_DEACTIVATED = "your membership is deactivated"
 BOOKING_UNKNOWN_CHANNEL = "unknown channel"
@@ -677,7 +677,7 @@ FEED_RETURNED = "{who} gave back {name}"
 FEED_RETURNED_LATE = "{who} gave back {name} (was due {when})"
 FEED_BOOKING_CANCELLED = "{who} cancelled the booking of {name}: {when}"
 FEED_BOOKING_CANCELLED_ADMIN = "{admin} cancelled {who}'s booking of {name}: {when} ({reason})"
-# A private message to the member (app/reminders.py), never in the community room.
+# A private message to the member (app/rentals/reminders.py), never in the community room.
 REMINDER_OVERDUE = (
     "You said you'd give back the {name} by {due}. Do you still need it?{next} "
     "Tell me when it's back, or how long you still need it."
@@ -698,7 +698,7 @@ BACKUP_FAILED_REASONS = {
     "other": "something unexpected went wrong",
 }
 
-# --- Bookings from chat (app/chat_booking.py) ---------------------------------
+# --- Bookings from chat (app/rentals/chat_booking.py) ---------------------------------
 CHAT_BOOK_TYPES = {"space": "space", "vehicle": "vehicle", "tool": "tool"}
 CHAT_BOOK_WHERE = ", in {location}"
 CHAT_BOOK_WHERE_IS = " It's kept in {location}."
@@ -752,7 +752,7 @@ CHAT_BOOK_CONFIRM_CHANGE = "Shall I change your booking of {name} to {when}? (ye
 CHAT_BOOK_DECLINED = "OK, I left it as it was."
 CHAT_BOOK_UNDO_NOTHING = "That booking is already cancelled or given back."
 
-# --- Weather (app/weather.py) -----------------------------------------------
+# --- Weather (app/base/weather.py) -----------------------------------------------
 WEATHER_NOW = "Weather at {place} now: {temperature} °C, {sky}, wind {wind} m/s (gusts {gust})."
 WEATHER_NEXT_DRY = "Next 12 hours: {range}, staying dry."
 WEATHER_NEXT_WET = "Next 12 hours: {range}, {sky} from about {when}."
@@ -795,7 +795,7 @@ WEATHER_SYMBOLS = {
     27: "Heavy snowfall",
 }
 
-# --- Decision log page (app/audit.py) -----------------------------------------
+# --- Decision log page (app/base/audit.py) -----------------------------------------
 LOG_TITLE = "Decision log"
 LOG_NAV = "Decision log"
 LOG_INTRO = (
@@ -879,7 +879,7 @@ LOG_SIGNATURE = "Signature"
 LOG_KEY_ID = "Key"
 LOG_KIND_LABEL = "Kind"
 LOG_TECH = "Fingerprint and signing key, to check the log yourself"
-# The visible line per kind (app/audit.py summarize). {who} is the member the entry
+# The visible line per kind (app/base/audit.py summarize). {who} is the member the entry
 # is about and {thing} a bookable thing, both by the names the rest of the site uses;
 # other {names} are payload fields. The exact payload stays under Details.
 # Unknown kinds show the kind itself.
@@ -907,7 +907,7 @@ LOG_CLOSED_WITH_WINNER = (
 )
 
 
-# --- Votes in chat (app/vote_chat.py) ------------------------------------------
+# --- Votes in chat (app/voting/vote_chat.py) ------------------------------------------
 VOTE_CHAT_TITLE = "Vote #{id}: {question}"
 VOTE_CHAT_AMOUNT = "Amount: {amount}"
 VOTE_CHAT_CLOSES = "Closes {when}"
@@ -1086,7 +1086,7 @@ VOTE_CHAT_COUNTS = (
 VOTE_CHAT_CANCELLED = "Vote #{id} was cancelled: {question}\nReason: {reason}"
 
 
-# --- Votes tab (app/proposals.py, templates/_vote.html) -------------------------
+# --- Votes tab (app/voting/proposals.py, templates/_vote.html) -------------------------
 PROPOSALS_NAV = "Votes"
 VOTES_TITLE = "Votes"
 VOTES_SUMMARY = "{open} open · {eligible} members can vote · ballots are secret"
@@ -1262,7 +1262,7 @@ LOG_CONFIG = {
 LOG_FIELD_NAMES = {"position": "order", "shortage_threshold": "warning level"}
 
 
-# --- Contribution page and badges (app/impact.py, app/impact_page.py) ---------
+# --- Contribution page and badges (app/badges/impact.py, app/badges/impact_page.py) ---------
 ME_NAV = "My contributions"
 ME_TITLE = "My contributions"
 ME_INTRO = (
