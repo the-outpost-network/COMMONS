@@ -23,7 +23,7 @@ from app.i18n import en
 from app.resources import categories
 from app.resources.models import ResourceAlias, ResourceCategory
 
-EXAMPLE = Path(__file__).parent.parent / "community.yaml.example"
+EXAMPLE = Path(__file__).parents[2] / "community.yaml.example"
 ADMIN = f"@ada:{SERVER}"
 Spec = categories.CategorySpec
 

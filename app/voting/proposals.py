@@ -24,6 +24,7 @@ from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import case, select
 
 from app.base.auth import DB, BoardCsrfChecked, CsrfChecked, CurrentSession, SignedIn
+from app.base.features import PageSection
 from app.base.models import DecisionLog, Member
 from app.i18n import en
 from app.voting import governance
@@ -278,8 +279,13 @@ def build_views(db: DB, member: Member, proposals: list[Proposal]) -> list[VoteV
     return views
 
 
+def board_section(db: DB, member: Member) -> PageSection:
+    """The open vote that closes first, for its card on the board."""
+    return PageSection("board_vote.html", soonest_open(db, member))
+
+
 def soonest_open(db: DB, member: Member) -> VoteView | None:
-    """The open vote that closes first, for the Board tab's card."""
+    """The open vote that closes first."""
     p = db.scalar(
         select(Proposal)
         .where(Proposal.status == "open")

@@ -42,10 +42,8 @@ from app.base.ratelimit import RateLimiter
 from app.base.weather import WeatherService
 from app.i18n import en
 
-TEMPLATES = Path(__file__).parents[1] / "templates"
-
-
-STATIC = Path(__file__).parents[1] / "static"
+TEMPLATES = Path(__file__).parent / "templates"
+STATIC = Path(__file__).parent / "static"
 # Where the source code is published (AGPL section 13: offered to network users).
 SOURCE_URL = "https://github.com/the-outpost-network/commons"
 
@@ -163,7 +161,8 @@ def create_app(
     app.state.settings = settings
     app.state.engine = engine
     app.state.sessionmaker = make_sessionmaker(engine)
-    app.state.templates = Jinja2Templates(directory=TEMPLATES)  # autoescape is on for .html
+    # The Base's templates and the features'; autoescape is on for .html.
+    app.state.templates = Jinja2Templates(directory=[TEMPLATES, *features.template_dirs()])
     app.state.templates.env.globals["community_name"] = None
     app.state.templates.env.globals["en"] = en
     # Short member names everywhere ("ana" for @ana:…), and the source-code link

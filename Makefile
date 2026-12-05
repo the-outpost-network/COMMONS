@@ -33,7 +33,7 @@ define require
 	@test -e "$(1)" || { echo "error: $(1) does not exist yet ($(2))." >&2; exit 1; }
 endef
 
-.PHONY: help init install-dev fetch-model verify-model pin-images up down logs seed-demo test lint fmt audit preflight check-domains lock backup check-pushers usage-report verify-log check
+.PHONY: help init install-dev fetch-model verify-model pin-images up down logs seed-demo test test-resources-only lint fmt audit preflight check-domains lock backup check-pushers usage-report verify-log check
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
@@ -152,6 +152,9 @@ test-db: ## Start a throwaway PostgreSQL for the tests on 127.0.0.1:55432 (no-op
 
 test: test-db ## Run the test suite against the test PostgreSQL (skips live-LLM evals; use `pytest -m llm`)
 	$(PYTHON) -m pytest
+
+test-resources-only: test-db ## Run the Base's and Resources' tests with every other feature switched off
+	COMMONS_TEST_FEATURES=resources $(PYTHON) -m pytest tests/base tests/resources tests/test_only_resources.py tests/test_boundaries.py tests/test_route_guards.py tests/test_security_headers.py
 
 lint: ## ruff check + format check
 	$(PYTHON) -m ruff check .

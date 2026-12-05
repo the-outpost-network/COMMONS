@@ -804,6 +804,7 @@ def test_cli_refuses_to_start_a_second_key(app, db, tmp_path, capsys):
     assert len(log_entries(db)) == 1
 
 
+@pytest.mark.features("calendar")
 def test_message_pages_keep_the_header_and_say_what_happened(client, fake_matrix, ada):
     # Signed out: a heading, no tabs.
     r = client.get("/no-such-page")

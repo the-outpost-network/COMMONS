@@ -91,6 +91,7 @@ def last(db, kind) -> DecisionLog:
 # --- after a vote closes -------------------------------------------------------------
 
 
+@pytest.mark.features("voting")
 def test_a_closed_vote_is_anchored_in_the_room(db, log_signer, people, room):
     closed_vote(db, log_signer, people)
     assert kinds(db)[-2:] == ["proposal.closed", "log.anchored"]

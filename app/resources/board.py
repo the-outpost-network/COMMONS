@@ -51,14 +51,14 @@ def page(
     levels = ledger.levels(db)
     return request.app.state.templates.TemplateResponse(
         request,
-        "home.html",
+        "board.html",
         {
             "current": current,
             "nav": "board",
             "levels": levels,
-            "open_vote": next(
-                (soonest(db, current.member) for soonest in features.parts(db, "next_vote")), None
-            ),
+            "sections": [
+                section(db, current.member) for section in features.parts(db, "board_sections")
+            ],
             "now": utcnow(),
             "stale_after": STALE_AFTER,
             "backdated_after": BACKDATED_AFTER,

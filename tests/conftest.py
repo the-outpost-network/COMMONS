@@ -12,12 +12,13 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.base import decision_log, members
+from app.base import decision_log, features, members
 from app.base.assistant_tools import YES_OR_NO
 from app.base.config import Settings
 from app.base.db import make_engine, make_sessionmaker, upgrade_database
 from app.base.llm import LLMError
 from app.base.main import create_app
+from app.base.models import ConfigKV
 from app.resources.chat import ENTRY_TYPES
 
 # A throwaway PostgreSQL: `make test-db` locally, a service container in CI.
@@ -395,10 +396,32 @@ def reset_database(engine, *, rebuild: bool = False) -> None:
         connection.exec_driver_sql(state.truncate)
 
 
+# `COMMONS_TEST_FEATURES=resources` runs the tests with only these features on;
+# tests marked `@pytest.mark.features(...)` with one that is off are skipped.
+ONLY_FEATURES = os.environ.get("COMMONS_TEST_FEATURES")
+
+
+def pytest_collection_modifyitems(config, items):
+    if ONLY_FEATURES is None:
+        return
+    on = set(ONLY_FEATURES.split(","))
+    for item in items:
+        for mark in item.iter_markers("features"):
+            off = [name for name in mark.args if name not in on]
+            if off:
+                item.add_marker(pytest.mark.skip(reason=f"needs {', '.join(off)}"))
+
+
 @pytest.fixture
 def clean_db(pg_engine):
     """An empty, fully migrated test schema (see `reset_database`)."""
     reset_database(pg_engine)
+    if ONLY_FEATURES is not None:
+        on = set(ONLY_FEATURES.split(","))
+        with make_sessionmaker(pg_engine)() as db, db.begin():
+            for name in features.INSTALLED:
+                if name not in on:
+                    db.add(ConfigKV(key=features.key(name), value_json=False))
     return pg_engine
 
 

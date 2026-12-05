@@ -1,7 +1,7 @@
 """The calendar page, the booking form and booking page, and the phone-calendar (ICS) link.
 
 Who may call which route is in tests/test_authz_matrix.py; the booking rules
-themselves are in tests/test_calendar.py. Here: what the pages show, that the
+themselves are in tests/rentals/test_calendar.py. Here: what the pages show, that the
 web uses the same rules (and the same refusals) as chat, that members only touch
 their own bookings and admins' changes are logged, and that the ICS link shows
 only the member's own bookings and stops working when revoked.

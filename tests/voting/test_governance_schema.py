@@ -484,7 +484,7 @@ def _alembic(engine, fn, revision):
     from alembic import command
     from alembic.config import Config
 
-    config = Config(str(Path(__file__).resolve().parent.parent / "alembic.ini"))
+    config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
     with engine.connect() as connection:
         config.attributes["connection"] = connection
         getattr(command, fn)(config, revision)

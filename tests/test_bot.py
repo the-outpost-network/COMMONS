@@ -1,7 +1,7 @@
 """Matrix bot: which messages it passes on, its call to the app, container setup.
 
 The Matrix wiring (bot/main.py) needs mautrix + libolm and a homeserver, so it
-is checked live. The assistant itself is tested in tests/test_assistant.py.
+is checked live. The assistant itself is tested in tests/base/test_assistant.py.
 """
 
 from __future__ import annotations

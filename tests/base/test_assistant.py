@@ -171,6 +171,7 @@ def test_the_message_replied_to_is_part_of_what_the_member_says(client, nora, fa
         assert "Buy a new pump?" in prompt[-1]["content"]
 
 
+@pytest.mark.features("voting")
 def test_a_quoted_ballot_stays_out_of_the_models_sight(client, nora, fake_llm) -> None:
     fake_llm.says("Which vote do you mean?")
     in_chat(client, "hm?", [], quoted="Recorded your vote: No on “Buy a new pump?”.")
@@ -187,6 +188,7 @@ def test_in_a_shared_room_the_model_reads_who_said_what(client, db, nora, fake_l
     assert "Adelia: the saw is blunt" in str(fake_llm.answer_calls[0])
 
 
+@pytest.mark.features("rentals", "voting")
 def test_the_answer_gets_the_current_state_in_a_user_turn(client, db, nora, fake_llm) -> None:
     from app.rentals import bookables
 
@@ -229,6 +231,7 @@ def test_the_models_own_check_catches_other_phrasings(client, nora, fake_llm) ->
     assert reply(client, "I'm in") == en.ASSISTANT_NOTHING_CHANGED
 
 
+@pytest.mark.features("rentals")
 def test_a_second_look_does_what_the_member_wanted(client, db, nora, fake_llm) -> None:
     from app.rentals import bookables
     from app.rentals.models import Booking
@@ -262,6 +265,7 @@ def test_invented_codes_and_links_are_not_sent(client, nora, fake_llm) -> None:
     assert not invents("call 0701234", "the caretaker is at 0701234")
 
 
+@pytest.mark.features("rentals")
 def test_what_is_missing_is_asked_in_the_models_words(client, db, nora, fake_llm) -> None:
     from app.rentals import bookables
 

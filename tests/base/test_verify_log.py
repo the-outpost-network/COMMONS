@@ -22,7 +22,7 @@ from app.base.models import ConfigKV
 from app.voting import governance
 from app.voting.governance import ABSTAIN
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "verify_log.py"
 NORA = f"@nora:{SERVER}"
 

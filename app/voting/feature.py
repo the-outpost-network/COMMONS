@@ -39,7 +39,7 @@ FEATURE = Feature(
         "feed_lines": feed_lines.LINES,
         "outbox": vote_chat.pending,
         "outbox_prepare": vote_chat.write_intros,
-        "next_vote": proposals.soonest_open,
+        "board_sections": proposals.board_section,
         "chat": chat.CHAT,
     },
 )

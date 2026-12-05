@@ -1088,7 +1088,7 @@ VOTE_CHAT_COUNTS = (
 VOTE_CHAT_CANCELLED = "Vote #{id} was cancelled: {question}\nReason: {reason}"
 
 
-# --- Votes tab (app/voting/proposals.py, templates/_vote.html) -------------------------
+# --- Votes tab (app/voting/proposals.py, app/voting/templates/_vote.html) -------------
 PROPOSALS_NAV = "Votes"
 VOTES_TITLE = "Votes"
 VOTES_SUMMARY = "{open} open · {eligible} members can vote · ballots are secret"
