@@ -1,9 +1,9 @@
 # Real-style chat messages and what they should mean.
 #
 # rules: true  -> the rule parser must understand it without the model
-#                 (checked in every test run, tests/test_chat_ledger.py).
+#                 (checked in every test run, tests/resources/test_chat_ledger.py).
 # rules: fix   -> the undo/correction rules must understand it
-#                 (tests/test_chat_fix.py).
+#                 (tests/resources/test_chat_fix.py).
 # The rules are what still works when the model server is down. How the real model
 # handles whole chats is measured with tests/conversations.yaml.
 #
@@ -202,7 +202,7 @@
   intent: vote
 
 # --- bookings (rules: the `booking` key is the action the rules must find, -----
-# tests/test_chat_booking.py). Bookable things in these cases: Theatre and
+# tests/rentals/test_chat_booking.py). Bookable things in these cases: Theatre and
 # Workshop (spaces), Car (vehicle), Saw (tool). Times are never taken from the
 # model; code reads them from the message.
 - text: "I want to use the theatre from 01.12.26 to 13.12.26 for a workshop"

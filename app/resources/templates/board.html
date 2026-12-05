@@ -1,29 +1,6 @@
 {% extends "base.html" %}
-{% from "_vote.html" import vote_card %}
 {% block scripts %}
   {% if logged %}<script src="/static/snackbar.js?v={{ asset_versions['snackbar.js'] }}" defer></script>{% endif %}
-{% endblock %}
-{% block page %}
-{% if current %}{{ super() }}{% else %}
-  <div class="wrap">
-    <div class="auth">
-      {# The community is the name here; Commons is the tool it uses. #}
-      <main class="box">
-        <div class="signin-head">
-          {% if community_name %}
-            <span class="wm">{{ en.WORDMARK }}</span>
-            <h1 class="signin-name">{{ community_name }}</h1>
-          {% else %}
-            <h1 class="signin-name">{{ en.WORDMARK }}</h1>
-          {% endif %}
-        </div>
-        <a class="btn" href="/auth/login">{{ en.SIGN_IN_WITH_MATRIX }}</a>
-        <p class="hint center">{{ en.SIGN_IN_ACCOUNT }} {{ en.SIGN_IN_NO_ACCOUNT }}</p>
-      </main>
-    </div>
-    {% include "_footer.html" %}
-  </div>
-{% endif %}
 {% endblock %}
 {% block content %}
   <section class="page-head">
@@ -140,12 +117,9 @@
     </section>
   {% endif %}
 
-  <section class="stack-4" id="open-vote" aria-labelledby="h-open-vote">
-    <div class="sect-h"><h2 id="h-open-vote">{{ en.VOTES_OPEN_VOTE }}</h2>
-      {% if open_vote %}<a class="small" href="/proposals">{{ en.VOTES_SEE_ALL }}</a>{% endif %}</div>
-    {% if open_vote %}{{ vote_card(open_vote, current, "board") }}
-    {% else %}<section class="card tight"><span class="empty">{{ en.VOTES_NONE_OPEN }} <a class="btn sm" href="/proposals/new">{{ en.VOTES_PROPOSE }}</a></span></section>{% endif %}
-  </section>
+  {% for section in sections %}
+    {% include section.template %}
+  {% endfor %}
 
   <section class="card tight" aria-label="{{ en.BOARD_RECENT }}">
     <h2>{{ en.BOARD_RECENT }}</h2>

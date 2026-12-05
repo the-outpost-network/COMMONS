@@ -15,7 +15,7 @@ from app.base.auth import SESSION_COOKIE, csrf_token_for
 from app.base.models import Session
 
 APP = Path(__file__).parent.parent / "app"
-VENDOR = APP / "static" / "vendor"
+VENDOR = APP / "base" / "static" / "vendor"
 
 
 @pytest.fixture
@@ -220,7 +220,7 @@ def test_htmx_is_kept_from_inline_code(client):
         assert setting in page
 
 
-@pytest.mark.parametrize("template", sorted((APP / "templates").glob("*.html")), ids=str)
+@pytest.mark.parametrize("template", sorted(APP.glob("*/templates/*.html")), ids=str)
 def test_templates_have_no_inline_code(template):
     """The CSP blocks inline styles, scripts and event handlers; none may creep in."""
     html = template.read_text()

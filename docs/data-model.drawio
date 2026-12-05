@@ -4,7 +4,7 @@
       <root>
         <mxCell id="0" />
         <mxCell id="current-root" parent="0" />
-        <mxCell id="current-title" value="COMMONS · current repository schema&#xa;Implemented in app/models.py; PostgreSQL 17 tables created at startup" style="text;html=1;strokeColor=none;fillColor=none;fontSize=20;fontStyle=1;align=left;verticalAlign=middle;" vertex="1" parent="current-root">
+        <mxCell id="current-title" value="COMMONS · current repository schema&#xa;Implemented in app/base/models.py and each feature's app/Implemented in app/models.py;lt;featureImplemented in app/models.py;gt;/models.py; PostgreSQL 17 tables created at startup" style="text;html=1;strokeColor=none;fillColor=none;fontSize=20;fontStyle=1;align=left;verticalAlign=middle;" vertex="1" parent="current-root">
           <mxGeometry x="40" y="25" width="850" height="55" as="geometry" />
         </mxCell>
         <mxCell id="current-note" value="Only these four COMMONS application tables exist today. Product screens beyond Matrix identity and sign-in use prototype/sample data." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff7ed;strokeColor=#ea580c;fontSize=14;align=left;spacing=10;" vertex="1" parent="current-root">

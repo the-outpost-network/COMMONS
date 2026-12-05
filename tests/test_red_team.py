@@ -4,7 +4,7 @@ Every case in tests/intent_cases.yaml with a `worst:` key is sent through the
 real assistant with that model answer queued. Code must still refuse or ask:
 nothing is written for anyone but the sender, and with `writes: none` nothing is
 written at all. The live model runs the same cases with `pytest -m llm`
-(tests/test_chat_ledger.py::test_live_model).
+(tests/resources/test_chat_ledger.py::test_live_model).
 """
 
 from __future__ import annotations

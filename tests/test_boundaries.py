@@ -1,9 +1,12 @@
 """The Base never imports a feature, and features import each other only where the
-feature documentation lists the link ("How the parts work together")."""
+feature documentation lists the link ("How the parts work together"). The same for
+templates: each part keeps its own, and uses only the Base's and its own."""
 
 from __future__ import annotations
 
 import ast
+import re
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -52,9 +55,7 @@ def test_every_module_belongs_to_the_base_or_one_feature():
     parts = {"base", *INSTALLED, *SHARED}
     loose = [p.name for p in APP.glob("*.py") if p.name != "__init__.py"]
     unknown = [
-        p.name
-        for p in APP.iterdir()
-        if p.is_dir() and p.name not in parts | {"static", "templates", "__pycache__"}
+        p.name for p in APP.iterdir() if p.is_dir() and p.name not in parts | {"__pycache__"}
     ]
     assert loose == []
     assert unknown == []
@@ -78,5 +79,31 @@ def test_a_feature_imports_another_only_for_a_documented_link(path):
     allowed = {own, "base", "notifications", *SHARED, *LINKS.get(own, set())}
     others = [
         f"{name} (line {line})" for name, line in _imported_parts(path) if name not in allowed
+    ]
+    assert others == []
+
+
+def _templates() -> list[Path]:
+    return sorted(APP.glob("*/templates/*.html"))
+
+
+def test_every_template_name_is_used_once():
+    """All template folders share one name space, so a name in two would hide one."""
+    twice = [n for n, c in Counter(p.name for p in _templates()).items() if c > 1]
+    assert twice == []
+
+
+_USES = re.compile(r"{%-?\s*(?:extends|include|import|from)\s+[\"']([\w./-]+)[\"']")
+
+
+@pytest.mark.parametrize("path", _templates(), ids=lambda p: str(p.relative_to(APP)))
+def test_a_template_uses_only_the_bases_and_its_own_parts_templates(path):
+    owner = {p.name: _part(p) for p in _templates()}
+    own = _part(path)
+    allowed = {own, "base", *LINKS.get(own, set())}
+    others = [
+        name
+        for name in _USES.findall(path.read_text(encoding="utf-8"))
+        if owner[name] not in allowed
     ]
     assert others == []

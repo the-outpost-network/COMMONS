@@ -46,7 +46,7 @@ def test_the_only_mount_is_the_static_folder(app):
     mounts = [m for m in mounts if isinstance(m, Mount)]
     assert [m.path for m in mounts] == ["/static"]
     assert isinstance(mounts[0].app, StaticFiles)
-    static = Path(app_module.__file__).parent / "static"
+    static = Path(app_module.__file__).parent / "base" / "static"
     assert sorted(p.name for p in static.iterdir()) == [
         "app.css",
         "app.js",

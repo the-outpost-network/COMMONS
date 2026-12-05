@@ -23,7 +23,7 @@ from app.rentals import bookables
 from app.rentals import community_file as rental_file
 from app.resources import categories
 
-EXAMPLE = Path(__file__).parent.parent / "community.yaml.example"
+EXAMPLE = Path(__file__).parents[2] / "community.yaml.example"
 LOG = logging.getLogger("test")
 
 

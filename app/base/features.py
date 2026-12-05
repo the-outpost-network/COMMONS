@@ -17,6 +17,7 @@ import importlib
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from functools import cache
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -67,6 +68,14 @@ class Feature:
     parts: Mapping[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class PageSection:
+    """A section a feature adds to a page of the Base or of another feature."""
+
+    template: str
+    data: Any = None
+
+
 def key(name: str) -> str:
     return KEY_PREFIX + name
 
@@ -74,6 +83,12 @@ def key(name: str) -> str:
 @cache
 def installed() -> tuple[Feature, ...]:
     return tuple(importlib.import_module(f"app.{n}.feature").FEATURE for n in INSTALLED)
+
+
+def template_dirs() -> list[Path]:
+    """Every installed feature's page templates (a feature that is off has no pages)."""
+    app_dir = Path(__file__).resolve().parents[1]
+    return [app_dir / n / "templates" for n in INSTALLED if (app_dir / n / "templates").is_dir()]
 
 
 def load_tables() -> None:

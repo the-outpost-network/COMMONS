@@ -18,7 +18,7 @@ from app.resources.models import ResourceEntry
 NORA = f"@nora:{SERVER}"
 ROOM = f"!dm:{SERVER}"
 AUTH = {"Authorization": f"Bearer {INTERNAL_TOKEN}"}
-CASES = yaml.safe_load((Path(__file__).parent / "intent_cases.yaml").read_text())
+CASES = yaml.safe_load((Path(__file__).parents[1] / "intent_cases.yaml").read_text())
 Spec = categories.CategorySpec
 
 

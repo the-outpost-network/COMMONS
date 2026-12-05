@@ -18,7 +18,7 @@ from app.base.main import create_app
 from app.base.weather import Forecast, WeatherError, WeatherService, describe, parse_smhi
 from app.i18n import en
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 TZ = ZoneInfo("Europe/Stockholm")
 NOW = datetime(2026, 11, 9, 12, 20, tzinfo=UTC)  # Monday, 13:20 local
 

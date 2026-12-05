@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block page %}
+  <div class="wrap">
+    <div class="auth">
+      {# The community is the name here; Commons is the tool it uses. #}
+      <main class="box">
+        <div class="signin-head">
+          {% if community_name %}
+            <span class="wm">{{ en.WORDMARK }}</span>
+            <h1 class="signin-name">{{ community_name }}</h1>
+          {% else %}
+            <h1 class="signin-name">{{ en.WORDMARK }}</h1>
+          {% endif %}
+        </div>
+        <a class="btn" href="/auth/login">{{ en.SIGN_IN_WITH_MATRIX }}</a>
+        <p class="hint center">{{ en.SIGN_IN_ACCOUNT }} {{ en.SIGN_IN_NO_ACCOUNT }}</p>
+      </main>
+    </div>
+    {% include "_footer.html" %}
+  </div>
+{% endblock %}

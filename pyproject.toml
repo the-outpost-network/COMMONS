@@ -74,6 +74,7 @@ pythonpath = ["."]
 addopts = ["-ra", "--strict-markers", "--strict-config", "-m", "not llm"]
 markers = [
     "llm: intent-parser evals against a live llama-server (tests/intent_cases.yaml)",
+    "features(*names): needs these features on (skipped when COMMONS_TEST_FEATURES leaves one off)",
 ]
 filterwarnings = [
     "error",
