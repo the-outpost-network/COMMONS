@@ -12,13 +12,14 @@ from sqlalchemy import func, select
 from tests.conftest import INTERNAL_TOKEN, SERVER, VOTING
 
 from app.base import members
-from app.base.assistant import intent_from_model, parse_rules
+from app.base.assistant import intent_from_model
 from app.base.community import Voting
 from app.base.llm import LLMError
 from app.base.models import ConfigKV, DecisionLog, utcnow
 from app.notifications import outbox as chat_outbox
 from app.notifications.models import ChatNotification
 from app.voting import governance, vote_chat
+from app.voting.chat import command
 from app.voting.models import Proposal, Vote
 from bot.notify import MAX_TRIES, Notifier
 
@@ -91,14 +92,14 @@ def outbox(client):
      "what can I vote on?", "are there any votes?"],
 )  # fmt: skip
 def test_list_phrasings(text):
-    assert parse_rules(text).name == "show_votes"
+    assert command(text).name == "show_votes"
 
 
 @pytest.mark.parametrize(
     "text", ["vote 12 1", "vote yes", "I vote yes on 12", "vote #12 abstain", "vote for option 2"]
 )
 def test_ballot_phrasings(text):
-    assert parse_rules(text).name == "cast_vote"
+    assert command(text).name == "cast_vote"
 
 
 @pytest.mark.parametrize("text", ["we used 2 m³ of firewood", "the vote was fun", "voters"])

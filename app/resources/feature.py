@@ -8,6 +8,7 @@ from app.resources import (
     admin_history,
     admin_resources,
     board,
+    chat,
     community_file,
     contributions,
     feed_lines,
@@ -29,5 +30,6 @@ FEATURE = Feature(
         "badge_counters": contributions.COUNTERS,
         "member_export": contributions.export,
         "community_yaml": community_file.SECTION,
+        "chat": chat.CHAT,
     },
 )

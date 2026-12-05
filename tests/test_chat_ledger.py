@@ -11,10 +11,10 @@ import yaml
 from tests.conftest import INTERNAL_TOKEN, MODEL_ENTRY_TYPES, SERVER
 
 from app.base import events, members
-from app.base.assistant import intent_from_model
 from app.base.models import utcnow
 from app.i18n import en
 from app.resources import categories, chat_ledger, ledger, units
+from app.resources.chat import log_request_from_model
 from app.resources.chat_ledger import LogRequest, parse_log_rule
 from app.resources.models import ResourceEntry
 
@@ -384,9 +384,9 @@ def test_rules_with_an_unknown_word_go_to_the_model(client, db, nora, resources,
 
 
 def test_what_the_model_fills_in_is_cut_and_checked():
-    req = intent_from_model(
+    req = log_request_from_model(
         {"tool": "log_entry", "about": "me", "resource": "x" * 500, "amount": "5"}, "t"
-    ).log
+    )
     assert req.resource == "x" * 60
     assert req.amount is None  # a string isn't a number
 

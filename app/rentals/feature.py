@@ -13,6 +13,7 @@ from app.i18n import en
 from app.rentals import (
     admin_bookable,
     bookables,
+    chat,
     community_file,
     contributions,
     feed_lines,
@@ -48,5 +49,6 @@ FEATURE = Feature(
         "badge_counters": contributions.COUNTERS,
         "member_export": contributions.export,
         "community_yaml": community_file.SECTION,
+        "chat": chat.CHAT,
     },
 )

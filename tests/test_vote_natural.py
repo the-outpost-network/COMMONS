@@ -8,9 +8,9 @@ from sqlalchemy import select
 from tests.conftest import INTERNAL_TOKEN, SERVER, VOTING
 
 from app.base import members
-from app.base.assistant_tools import VOTE
 from app.base.models import ConfigKV
 from app.voting import governance, vote_chat
+from app.voting.chat import VOTE
 from app.voting.models import Vote
 
 AUTH = {"Authorization": f"Bearer {INTERNAL_TOKEN}"}
