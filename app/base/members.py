@@ -20,6 +20,7 @@ Reactivation is not logged yet (there is no decision-log kind for it).
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from typing import Literal
 
@@ -358,3 +359,51 @@ def name_for(db: Session, matrix_user_id: str | None) -> str:
 def member_name(member: Member) -> str:
     """How a member is named on the calendar and in chat: display name, or "ana" from @ana:…"""
     return member.display_name or member.matrix_user_id.removeprefix("@").split(":", 1)[0]
+
+
+def other_member_named(db: Session, member: Member, text: str, action: str = "book") -> bool:
+    """ "book the car for Frida", "as @nora", "on behalf of Ana": booking is only for the sender.
+
+    "for him" / "for her" is someone else too. For cancelling, changing and giving
+    back, "Ana's" anywhere means Ana's booking ("for Ana's birthday" stays a note
+    when booking).
+    """
+    if re.search(r"\bfor\s+(?:him|her)\b", text, re.IGNORECASE):
+        return True
+    names: set[str] = set()
+    for other in db.scalars(select(Member).where(Member.id != member.id)):
+        names.add(other.matrix_user_id.removeprefix("@").split(":", 1)[0].casefold())
+        if other.display_name:
+            names.add(other.display_name.split()[0].casefold())
+    own = {member.matrix_user_id.removeprefix("@").split(":", 1)[0].casefold()}
+    if member.display_name:
+        own.add(member.display_name.split()[0].casefold())
+    for m in re.finditer(
+        r"\b(?:for|on\s+behalf\s+of|as|put)\s+(?:@(?P<mx>[\w.=-]+)|(?P<w>[^\W\d_][\w-]*)(?P<poss>['\u2019]s)?)",
+        text,
+        re.IGNORECASE,
+    ):
+        if m.group("mx"):
+            if m.group("mx").casefold() not in own:
+                return True
+        elif not m.group("poss") and m.group("w").casefold() in names - own:
+            return True
+    if action != "book":
+        for m in re.finditer(r"(?:@(?P<mx>[\w.=-]+)|\b(?P<w>[^\W\d_][\w-]*))'s\b", text):
+            word = (m.group("mx") or m.group("w")).casefold()
+            if word in names - own:
+                return True
+        # "Ana is done with the saw", "Frida brought the car back": another member
+        # is the one giving back, cancelling or changing, so it isn't the sender's
+        # booking to touch. ("Ana, ..." addresses her and doesn't count.)
+        for m in _SUBJECT.finditer(text):
+            word = (m.group("mx") or m.group("w")).casefold()
+            if word in names - own:
+                return True
+    return False
+
+
+# A name or Matrix id opening the message or a sentence, not followed by a comma.
+_SUBJECT = re.compile(
+    r"(?:^|[.!?;]\s+)(?:@(?P<mx>[\w.=-]+)|(?P<w>[^\W\d_][\w-]*))(?:\s*:[^\s]+)?\b(?!\s*[,:])"
+)

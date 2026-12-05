@@ -11,7 +11,7 @@ from fastapi import FastAPI
 
 from app.base.features import Feature, NavLink
 from app.i18n import en
-from app.voting import feed_lines, governance, internal, proposals, vote_chat
+from app.voting import chat, feed_lines, governance, internal, proposals, vote_chat
 
 
 @contextlib.asynccontextmanager
@@ -40,5 +40,6 @@ FEATURE = Feature(
         "outbox": vote_chat.pending,
         "outbox_prepare": vote_chat.write_intros,
         "next_vote": proposals.soonest_open,
+        "chat": chat.CHAT,
     },
 )

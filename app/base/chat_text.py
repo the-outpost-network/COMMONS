@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 _GREETING = re.compile(
     r"^(?:hi|hey|hello|hallo|hola|ola|moin|servus|good\s+(?:morning|evening))"
@@ -60,3 +61,8 @@ _REQUEST = re.compile(r"^(?:please\s+)?(?:can|could|would|will)\s+you\b", re.IGN
 def is_question(text: str) -> bool:
     text = without_greeting(text)
     return bool(_QUESTION.search(text)) and not _REQUEST.match(text)
+
+
+def clipped(value: Any, limit: int) -> str | None:
+    """What the model filled in, as text of at most `limit` characters, or None."""
+    return value.strip()[:limit] or None if isinstance(value, str) else None

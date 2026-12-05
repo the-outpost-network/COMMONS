@@ -20,6 +20,7 @@ from app.i18n import en
 from app.rentals import bookables
 from app.rentals import chat_booking as cb
 from app.rentals import rentals as cal
+from app.rentals.chat import booking_request_from_model
 from app.rentals.models import Booking
 
 NORA = f"@nora:{SERVER}"
@@ -392,11 +393,11 @@ def test_model_with_a_different_thing_than_the_message_asks(client, db, nora, th
 
 def test_model_booking_intents_are_validated():
     data = {"tool": "cancel_booking", "about": "me", "bookable": "x" * 500, "booking_ref": True}
-    intent = intent_from_model(data, "cancel it")
-    assert intent.booking.action == "cancel"
-    assert intent.booking.from_model
-    assert intent.booking.booking_ref is None
-    assert len(intent.booking.thing) == 60
+    booking = booking_request_from_model(data)
+    assert booking.action == "cancel"
+    assert booking.from_model
+    assert booking.booking_ref is None
+    assert len(booking.thing) == 60
     assert intent_from_model({"tool": "delete_booking"}, allowed={"book"}) is None
 
 

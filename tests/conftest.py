@@ -13,11 +13,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.base import decision_log, members
-from app.base.assistant_tools import ENTRY_TYPES, YES_OR_NO
+from app.base.assistant_tools import YES_OR_NO
 from app.base.config import Settings
 from app.base.db import make_engine, make_sessionmaker, upgrade_database
 from app.base.llm import LLMError
 from app.base.main import create_app
+from app.resources.chat import ENTRY_TYPES
 
 # A throwaway PostgreSQL: `make test-db` locally, a service container in CI.
 TEST_DATABASE_URL = os.environ.get(

@@ -19,16 +19,20 @@ from app.base.assistant import (
     parse_rules,
     said_in_exchange,
 )
-from app.base.assistant_tools import PROPOSE, VOTE, Choices, names, step_schema
+from app.base.assistant_tools import available, names, step_schema
 from app.base.llm import LLMClient, LLMError
 from app.base.matrix_admin import MatrixAdmin, MatrixAdminError
 from app.base.models import AuthEvent
 from app.i18n import en
+from app.rentals.chat import tools as rental_tools
+from app.resources.chat import tools as resource_tools
+from app.voting.chat import PROPOSE, VOTE
+from app.voting.chat import tools as vote_tools
 
 NORA = f"@nora:{SERVER}"
 ADELIA = f"@adelia:{SERVER}"
 ROOM = f"!dm:{SERVER}"
-SCHEMA = step_schema(Choices(), "Nora")
+SCHEMA = step_schema(available([]), "Nora")
 AUTH = {"Authorization": f"Bearer {INTERNAL_TOKEN}"}
 
 
@@ -339,7 +343,9 @@ def test_a_step_that_is_no_tool_does_nothing(client, nora, fake_llm, fake_matrix
 
 
 def test_the_model_can_only_name_what_exists() -> None:
-    c = Choices(resources=["Water"], things=["Van"], vote_ids=[13], vote_options=["Yes", "No"])
+    c = available(
+        [*vote_tools([13], ["Yes", "No"], []), *resource_tools(["Water"]), *rental_tools(["Van"])]
+    )
     steps = {
         s["properties"]["tool"]["const"]: s["properties"] for s in step_schema(c, "Nora")["anyOf"]
     }
@@ -348,9 +354,18 @@ def test_the_model_can_only_name_what_exists() -> None:
     assert steps[VOTE]["vote_ref"] == {"enum": [13]}
     assert "confirm" not in steps
     # Nothing set up, nothing to pick.
-    assert names(Choices()) == {"reply", "set_display_name"}
+    assert names(available([])) == {"reply", "set_display_name"}
     # Cancelling a vote, roles and settings are never the model's to choose.
-    everything = names(Choices(["Water"], ["Van"], [13], ["Yes"], ["Spending"], has_offer=True))
+    everything = names(
+        available(
+            [
+                *vote_tools([13], ["Yes"], ["Spending"]),
+                *resource_tools(["Water"]),
+                *rental_tools(["Van"]),
+            ],
+            has_offer=True,
+        )
+    )
     assert everything == {
         "reply", "confirm", VOTE, "log_entry", "correct_entry", "show_history", "book",
         "change_booking", "return_item", "cancel_booking", "set_display_name", PROPOSE,

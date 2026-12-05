@@ -12,10 +12,10 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from tests.conftest import INTERNAL_TOKEN, SERVER
 
 from app.base import events, members
-from app.base.assistant import intent_from_model
 from app.base.models import utcnow
 from app.i18n import en
 from app.resources import categories, chat_fix, ledger
+from app.resources.chat import fix_request_from_model
 from app.resources.chat_fix import FixRequest, parse_fix_rule
 from app.resources.models import ResourceEntry
 
@@ -337,12 +337,11 @@ def test_grounding():
     assert (g.entry_ref, g.amount, g.undo) == (42, None, True)
 
 
-def test_intent_from_model_builds_a_fix():
+def test_fix_request_from_model():
     data = {"tool": "correct_entry", "about": "me", "amount": 2, "entry_ref": None,
             "resource": "wood", "unit": "m³"}  # fmt: skip
-    intent = intent_from_model(data, "the wood should have been 2 m³")
-    assert intent.name == "correct_entry"
-    assert intent.fix == FixRequest(amount=2.0, resource="wood", unit="m³")
+    fix = fix_request_from_model(data, "the wood should have been 2 m³")
+    assert fix == FixRequest(amount=2.0, resource="wood", unit="m³")
 
 
 # -- the database ----------------------------------------------------------------
