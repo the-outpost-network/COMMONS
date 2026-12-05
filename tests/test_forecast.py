@@ -171,6 +171,7 @@ def log_readings(db, member, c, levels, end=NOW):
                 entry_type="reading",
                 amount=value,
                 occurred_at=first + timedelta(days=i),
+                created_at=first + timedelta(days=i),
             )
         )
     db.commit()
