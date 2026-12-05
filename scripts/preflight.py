@@ -111,7 +111,7 @@ def _git_files(root):
     by design; the check is about what reaches the repository.
     """
     import shutil
-    import subprocess
+    import subprocess  # nosec B404 - runs git with fixed arguments only
 
     git = shutil.which("git")
     if git is None or not os.path.exists(os.path.join(root, ".git")):
