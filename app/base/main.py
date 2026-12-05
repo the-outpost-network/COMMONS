@@ -12,12 +12,11 @@ from zoneinfo import ZoneInfo
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import Response
+from fastapi.responses import RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.badges import impact_page
 from app.base import (
     admin,
     anchors,
@@ -25,6 +24,7 @@ from app.base import (
     auth,
     community,
     decision_log,
+    features,
     internal,
     join,
     security,
@@ -37,17 +37,10 @@ from app.base.db import make_engine, make_sessionmaker, upgrade_database
 from app.base.llm import LLMClient
 from app.base.matrix_admin import MatrixAdmin
 from app.base.matrix_oauth import MatrixOAuth
+from app.base.members import member_name
 from app.base.ratelimit import RateLimiter
 from app.base.weather import WeatherService
-from app.calendar import calendar_page, phone_calendar
-from app.forecast import forecast
 from app.i18n import en
-from app.notifications import feed  # noqa: F401  (registers the feed writer on every session)
-from app.notifications.stream import EventHub
-from app.rentals import admin_bookable, reminders
-from app.rentals.rentals import member_name
-from app.resources import admin_history, admin_resources, board
-from app.voting import governance, proposals
 
 TEMPLATES = Path(__file__).parents[1] / "templates"
 
@@ -138,24 +131,6 @@ def create_app(
         app.state.assistant = Assistant(
             settings, model, names, weather_source, signer=app.state.log_signer
         )
-        app.state.event_hub.start(asyncio.get_running_loop())
-        # Proposals close at the end of their window, checked every minute.
-        closer_task = asyncio.create_task(
-            governance.run_closer(
-                app.state.sessionmaker,
-                app.state.log_signer,
-                tz=ZoneInfo(settings.timezone),
-            )
-        )
-        forecast_task = None
-        if settings.forecast_check_seconds > 0:
-            forecast_task = asyncio.create_task(
-                forecast.run_forever(
-                    app.state.sessionmaker,
-                    settings.forecast_check_seconds,
-                    ZoneInfo(settings.timezone),
-                )
-            )
         # The daily ledger digest and chain-head anchor in the community room.
         anchor_task = None
         if settings.anchor_check_seconds > 0:
@@ -167,22 +142,12 @@ def create_app(
                     settings.anchor_check_seconds,
                 )
             )
-        reminder_task = None
-        if settings.reminder_check_seconds > 0:
-            reminder_task = asyncio.create_task(
-                reminders.run_forever(app.state.sessionmaker, settings.reminder_check_seconds)
-            )
         try:
-            yield
+            async with features.running(app):
+                yield
         finally:
-            closer_task.cancel()
             if anchor_task is not None:
                 anchor_task.cancel()
-            if reminder_task is not None:
-                reminder_task.cancel()
-            if forecast_task is not None:
-                forecast_task.cancel()
-            app.state.event_hub.stop()
             if weather_task is not None:
                 weather_task.cancel()
             for owned in (weather_http, llm_http, None if http else client):
@@ -198,7 +163,6 @@ def create_app(
     app.state.settings = settings
     app.state.engine = engine
     app.state.sessionmaker = make_sessionmaker(engine)
-    app.state.event_hub = EventHub()
     app.state.templates = Jinja2Templates(directory=TEMPLATES)  # autoescape is on for .html
     app.state.templates.env.globals["community_name"] = None
     app.state.templates.env.globals["en"] = en
@@ -206,6 +170,9 @@ def create_app(
     # the AGPL asks us to offer network users (a plain link; nothing is fetched).
     app.state.templates.env.globals["short_name"] = member_name
     app.state.templates.env.globals["source_url"] = SOURCE_URL
+    # Menu entries of the Base and of the features that are on.
+    app.state.templates.env.globals["nav_links"] = lambda request: _links(request, "nav")
+    app.state.templates.env.globals["settings_links"] = lambda request: _links(request, "settings")
     # Content versions prevent old CSS/JS from being paired with new templates.
     app.state.templates.env.globals["asset_versions"] = {
         name: hashlib.sha256((STATIC / name).read_bytes()).hexdigest()[:12]
@@ -229,22 +196,13 @@ def create_app(
     app.state.pending_logins = auth.PendingLogins()
     app.state.fresh_invites = {}  # admin session -> new invite link, shown once
     app.state.login_limiter = RateLimiter(settings.login_rate_per_minute)
-    app.state.fresh_calendar_links = {}  # session -> new phone-calendar link, shown once
-    app.state.ics_limiter = RateLimiter(calendar_page.ICS_PER_MINUTE)
-    phone_calendar.redact_access_log()
     app.state.log = logging.getLogger("commons")
     app.include_router(auth.router)
     app.include_router(internal.router)
     app.include_router(admin.router)
-    app.include_router(admin_resources.router)
-    app.include_router(admin_history.router)
-    app.include_router(admin_bookable.router)
-    app.include_router(board.router)
-    app.include_router(proposals.router)
-    app.include_router(calendar_page.router)
-    app.include_router(impact_page.router)
     app.include_router(audit.router)
     app.include_router(join.router)
+    features.include(app)
 
     @app.get("/health", include_in_schema=False)
     def health() -> dict[str, str]:
@@ -253,9 +211,12 @@ def create_app(
 
     @app.get("/")
     def home(request: Request, current: MaybeSignedIn, db: DB, logged: int | None = None):
-        """Public: sign-in page; signed-in members see the village board."""
+        """Public: sign-in page; signed-in members see the first feature's start page."""
         if current is not None:
-            return board.page(request, db, current, logged=logged)
+            for feature in features.switched_on(db):
+                if feature.home is not None:
+                    return feature.home(request, db, current, logged=logged)
+            return RedirectResponse("/log", status_code=303)
         return app.state.templates.TemplateResponse(request, "home.html", {"current": None})
 
     # Starlette's class: it also covers unknown addresses (the router's 404), not
@@ -273,6 +234,18 @@ def create_app(
         return message_page(request, en.BAD_REQUEST, 400)
 
     return app
+
+
+BASE_NAV = (features.NavLink("/log", en.LOG_NAV, "log", 40),)
+BASE_SETTINGS = (features.NavLink("/admin/members", en.MEMBERS_TAB, "members", 90),)
+
+
+def _links(request: Request, kind: str) -> list[features.NavLink]:
+    links = list(BASE_NAV if kind == "nav" else BASE_SETTINGS)
+    with request.app.state.sessionmaker() as db:
+        for feature in features.switched_on(db):
+            links += feature.nav if kind == "nav" else feature.settings
+    return sorted(links, key=lambda link: link.position)
 
 
 def __getattr__(name: str):

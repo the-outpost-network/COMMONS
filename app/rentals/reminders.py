@@ -31,11 +31,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
+from app.base import community, features
 from app.base.events import Event, publish
 from app.base.models import utcnow
 from app.notifications.models import EventFeed
 from app.rentals import bookables
-from app.rentals import rentals as cal
 from app.rentals.models import Bookable, Booking
 
 log = logging.getLogger("commons.reminders")
@@ -105,7 +105,7 @@ def due(db: Session, now: datetime) -> list[Booking]:
 def send_due(db: Session, now: datetime | None = None) -> int:
     """Write the reminders that are due now; returns how many. Commits."""
     now = now or utcnow()
-    if is_quiet(now, bookables.settings(db), cal.timezone(db)):
+    if is_quiet(now, bookables.settings(db), community.timezone(db)):
         return 0
     found = due(db, now)
     for b in found:
@@ -122,6 +122,9 @@ def _check(sm: sessionmaker[Session]) -> int:
 async def run_forever(sm: sessionmaker[Session], every_seconds: float) -> None:
     """Background loop started by the app's lifespan; one app worker, so one loop."""
     while True:
+        if not await run_in_threadpool(features.is_on_now, sm, "rentals"):
+            await asyncio.sleep(every_seconds)
+            continue
         try:
             sent = await run_in_threadpool(_check, sm)
             if sent:

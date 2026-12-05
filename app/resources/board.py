@@ -15,12 +15,12 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse, Response
 
+from app.base import features
 from app.base.auth import DB, CsrfChecked, CurrentSession
 from app.base.members import admin_names as _admin_names
 from app.base.models import utcnow
 from app.i18n import en
 from app.resources import categories, ledger
-from app.voting import proposals
 
 router = APIRouter()
 
@@ -56,7 +56,9 @@ def page(
             "current": current,
             "nav": "board",
             "levels": levels,
-            "open_vote": proposals.soonest_open(db, current.member),
+            "open_vote": next(
+                (soonest(db, current.member) for soonest in features.parts(db, "next_vote")), None
+            ),
             "now": utcnow(),
             "stale_after": STALE_AFTER,
             "backdated_after": BACKDATED_AFTER,

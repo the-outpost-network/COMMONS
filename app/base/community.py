@@ -594,3 +594,8 @@ def get(db: Session, key: str) -> Any:
 def community_name(engine: Engine) -> str | None:
     with Session(engine) as db:
         return get(db, NAME_KEY)
+
+
+def timezone(db: Session) -> ZoneInfo:
+    """The community's time zone: days and times are shown and typed in it."""
+    return ZoneInfo(get(db, TIMEZONE_KEY) or "UTC")

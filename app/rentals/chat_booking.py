@@ -37,14 +37,15 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, object_session
 
+from app.base import community, members
 from app.base.chat_outcome import Outcome
+from app.base.chat_text import is_question, without_greeting
 from app.base.models import Member
 from app.base.textfmt import when_range
 from app.i18n import en
 from app.rentals import bookables
 from app.rentals import rentals as cal
 from app.rentals.models import Bookable, Booking
-from app.resources import chat_ledger
 
 ACTIONS = ("book", "availability", "mine", "list", "return", "cancel", "change")
 # Looking for the nearest free time gives up after this many tries.
@@ -565,7 +566,7 @@ def _clean(text: str) -> str:
     # NFKC turns full-width and other look-alike letters into plain ones, so a
     # name can't slip past the checks below in disguise.
     text = unicodedata.normalize("NFKC", text).translate(_INVISIBLE)
-    return chat_ledger.without_greeting(text.replace("\u2019", "'")).strip()
+    return without_greeting(text.replace("\u2019", "'")).strip()
 
 
 def parse_rule(db: Session, text: str) -> BookingRequest | None:
@@ -603,7 +604,7 @@ def _ref(text: str) -> int | None:
 
 
 def _who(b: Booking) -> str:
-    return cal.member_name(b.member)
+    return members.member_name(b.member)
 
 
 def _when(b: Booking, tz: ZoneInfo) -> str:
@@ -682,7 +683,7 @@ def next_free(
     db: Session, thing: Bookable, starts_at: datetime, ends_at: datetime | None, now: datetime
 ) -> tuple[datetime, datetime | None] | None:
     """The nearest time from `starts_at` on when `thing` is free for as long as asked."""
-    tz = cal.timezone(db)
+    tz = community.timezone(db)
     blocks = cal._blocks_until(db, starts_at, ends_at)
     length = blocks - starts_at
     whole_days = (
@@ -726,7 +727,7 @@ def _offer(
     destination: str | None,
     now: datetime,
 ) -> Outcome:
-    tz = cal.timezone(db)
+    tz = community.timezone(db)
     if blocking and blocking[0].member_id == member.id:
         return Outcome(
             en.CHAT_BOOK_YOURS_ALREADY.format(
@@ -754,7 +755,7 @@ def _book_now(
     destination: str | None,
     now: datetime,
 ) -> Outcome:
-    tz = cal.timezone(db)
+    tz = community.timezone(db)
     try:
         booking = cal.book(
             db,
@@ -832,7 +833,7 @@ def _book(
     now: datetime,
     earlier: tuple[str, ...] | list[str] = (),
 ) -> Outcome:
-    tz = cal.timezone(db)
+    tz = community.timezone(db)
     found, thing = _context(db, req, text)
     if thing is None:
         return Outcome(_which(db, found.things, verb="book"))
@@ -895,7 +896,7 @@ def _meant(thing: Bookable, text: str, req: BookingRequest) -> bool:
     After a list ("#1 Theatre … #3 Saw") nothing counts as meant: that's a guess. Neither
     does a question ("can I still cancel that?"): it may only want an answer.
     """
-    if chat_ledger.is_question(text):
+    if is_question(text):
         return False
     if named_here(thing, text):
         return True
@@ -907,7 +908,7 @@ def _meant(thing: Bookable, text: str, req: BookingRequest) -> bool:
 
 def _picked_here(booking: Booking, text: str, req: BookingRequest) -> bool:
     """Whether the member clearly meant this booking: its thing, or its number ("#12")."""
-    if chat_ledger.is_question(text):
+    if is_question(text):
         return False
     return _meant(booking.bookable, text, req) or _ref(text) == booking.id
 
@@ -948,7 +949,7 @@ def _availability_of(
     now: datetime,
     earlier: tuple[str, ...] | list[str],
 ) -> Outcome:
-    tz = cal.timezone(db)
+    tz = community.timezone(db)
     if not thing.is_active:
         return Outcome(en.BOOKING_ARCHIVED.format(name=thing.name).capitalize() + ".")
     try:
@@ -1001,7 +1002,7 @@ def _pick(
     none_msg: str,
 ) -> Booking | str:
     """The one booking the member means, or a question back."""
-    tz = cal.timezone(db)
+    tz = community.timezone(db)
     if req.booking_ref is not None:
         b = cal.get(db, req.booking_ref)
         if b is None or b.member_id != member.id:
@@ -1071,7 +1072,7 @@ def _cancel(db: Session, member: Member, req: BookingRequest, text: str, now: da
     )
     if isinstance(picked, str):
         return Outcome(picked)
-    tz = cal.timezone(db)
+    tz = community.timezone(db)
     if req.from_model and not _picked_here(picked, text, req):
         return Outcome(
             en.CHAT_BOOK_CONFIRM_CANCEL.format(name=picked.bookable.name, when=_when(picked, tz)),
@@ -1081,7 +1082,7 @@ def _cancel(db: Session, member: Member, req: BookingRequest, text: str, now: da
 
 
 def cancel_booking(db: Session, member: Member, booking: Booking, now: datetime) -> Outcome:
-    tz = cal.timezone(db)
+    tz = community.timezone(db)
     if booking.starts_at <= now and booking.member_id == member.id:
         return Outcome(en.CHAT_BOOK_ALREADY_STARTED.format(name=booking.bookable.name.lower()))
     try:
@@ -1097,7 +1098,7 @@ def cancel_booking(db: Session, member: Member, booking: Booking, now: datetime)
 
 
 def _change(db: Session, member: Member, req: BookingRequest, text: str, now: datetime) -> Outcome:
-    tz = cal.timezone(db)
+    tz = community.timezone(db)
     picked = _pick(
         db,
         member,
@@ -1140,7 +1141,7 @@ def _until_only(text: str) -> str:
 def change_end(
     db: Session, member: Member, booking: Booking, ends_at: datetime, now: datetime
 ) -> Outcome:
-    tz = cal.timezone(db)
+    tz = community.timezone(db)
     try:
         cal.change(db, member, booking, ends_at=ends_at, now=now)
     except cal.Conflict as e:
@@ -1176,7 +1177,7 @@ def handle(
         and other_member_named(db, member, text, req.action)
     ):
         return Outcome(en.CHAT_BOOK_ONLY_YOU)
-    tz = cal.timezone(db)
+    tz = community.timezone(db)
     if req.action == "list":
         return Outcome(_list(db))
     if req.action == "mine":

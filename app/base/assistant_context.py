@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
+from app.base import members
 from app.base.assistant_tools import VOTE, Choices
 from app.base.models import Member
 from app.base.textfmt import when_range
@@ -141,13 +142,13 @@ def _things(db: Session, now: datetime, tz: ZoneInfo) -> str:
             free.append(about)
             continue
         has = "; ".join(
-            f"{cal.member_name(b.member)} has it, {when_range(b.starts_at, b.ends_at, tz)}"
+            f"{members.member_name(b.member)} has it, {when_range(b.starts_at, b.ends_at, tz)}"
             for b in holders
         )
         line = f"- {about}: {has or 'free now'}"
         if ahead:
             line += ". Coming up: " + "; ".join(
-                f"{when_range(b.starts_at, b.ends_at, tz)} by {cal.member_name(b.member)}"
+                f"{when_range(b.starts_at, b.ends_at, tz)} by {members.member_name(b.member)}"
                 for b in ahead[:BOOKINGS_PER_THING]
             )
         lines.append(line)
@@ -186,7 +187,7 @@ def state(
     """
     votes = vote_chat.open_votes(db, now)[: vote_chat.MAX_LISTED]
     ended = vote_chat.recent_votes(db, now)
-    about = [f"{cal.member_name(member)} ({', '.join(sorted(member.role_names))})"]
+    about = [f"{members.member_name(member)} ({', '.join(sorted(member.role_names))})"]
     if direct:
         about += _own_votes(db, member, votes)
     own = chat_booking.own_lines(db, member, now, tz)

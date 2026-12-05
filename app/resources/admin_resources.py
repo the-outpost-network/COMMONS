@@ -18,6 +18,7 @@ from pydantic import ValidationError
 
 from app.base import config_log
 from app.base.auth import DB, Admin, AdminCsrfChecked, CurrentSession
+from app.base.forms import spec_errors
 from app.i18n import en
 from app.resources import categories
 from app.resources.models import KINDS, ResourceCategory
@@ -114,7 +115,7 @@ def _form_spec(form: dict[str, str]) -> tuple[categories.CategorySpec | None, di
     try:
         spec = categories.CategorySpec.model_validate(data)
     except ValidationError as e:
-        return None, {**categories.spec_errors(e), **errors}
+        return None, {**spec_errors(e), **errors}
     return (None, errors) if errors else (spec, {})
 
 

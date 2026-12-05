@@ -65,3 +65,8 @@ def set_room(
     publish(db, Event(ROOM_SET, {"room_id": room_id}))
     db.commit()
     return en.ROOM_SET
+
+
+def is_shared_room(db: Session, room_id: str) -> bool:
+    """The COMMONS room is never a private chat, even with just one member in it."""
+    return room_id == current(db)

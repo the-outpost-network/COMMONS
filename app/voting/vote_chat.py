@@ -20,17 +20,18 @@ import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from html import escape
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.base import decision_log
+from app.base import community_room, decision_log
 from app.base.models import DecisionLog, Member
 from app.i18n import en
+from app.notifications import outbox
 from app.notifications.models import ChatNotification
+from app.notifications.outbox import Block, Bold, render
 from app.voting import governance
 from app.voting.models import Proposal, ProposalMessage, Vote
 from app.voting.proposals import amount_text
@@ -42,8 +43,6 @@ RECENT = timedelta(days=14)
 MAX_RECENT = 3
 KEYCAPS = tuple(f"{n}\ufe0f\u20e3" for n in range(1, 7))  # 1️⃣ .. 6️⃣
 ABSTAIN_KEY = "\U0001f937"  # 🤷
-MAX_PENDING = 20
-MAX_AGE = timedelta(days=3)  # older undelivered messages are no longer news
 
 MAX_INTROS = 3  # per request from the bot; CPU inference is slow
 INTRO_TIMEOUT = 75.0  # the first answer after a pause took about a minute on the box
@@ -408,28 +407,6 @@ def cancel(
 # --- vote messages from the bot ------------------------------------------------
 
 
-class _Bold(str):
-    """A line shown in bold where the chat app supports it."""
-
-
-Block = list[str]
-
-
-def _render(blocks: list[Block]) -> tuple[str, str]:
-    """Plain text and escaped HTML of the same message; all values are escaped here."""
-    used = [[line for line in block if line] for block in blocks]
-    used = [block for block in used if block]
-    text = "\n\n".join("\n".join(block) for block in used)
-    parts = []
-    for block in used:
-        lines = [
-            f"<strong>{escape(line)}</strong>" if isinstance(line, _Bold) else escape(line)
-            for line in block
-        ]
-        parts.append("<p>" + "<br>".join(lines) + "</p>")
-    return text, "".join(parts)
-
-
 def _proposer(p: Proposal) -> str:
     if p.anonymous:
         return en.VOTES_ANONYMOUS
@@ -446,7 +423,7 @@ def _invitation(db: Session, n: ChatNotification, p: Proposal, tz: ZoneInfo) -> 
         if n.kind == "opened"
         else en.VOTE_MSG_REMINDER.format(id=p.id, time=f"{p.closes_at.astimezone(tz):%H:%M}")
     )
-    top: Block = [head, _Bold(p.question), _intro(n)]
+    top: Block = [head, Bold(p.question), _intro(n)]
     if n.kind == "reminder":
         top.append(en.VOTE_CHAT_NOT_VOTED)
     amount = amount_text(p)
@@ -457,7 +434,7 @@ def _invitation(db: Session, n: ChatNotification, p: Proposal, tz: ZoneInfo) -> 
         en.VOTE_MSG_BY.format(name=_proposer(p), type=type_name),
     ]
     options: Block = [
-        _Bold(en.VOTE_MSG_OPTIONS),
+        Bold(en.VOTE_MSG_OPTIONS),
         *(f"{KEYCAPS[i]} {o.label}" for i, o in enumerate(p.options)),
     ]
     closes: Block = [en.VOTE_CHAT_CLOSES.format(when=when_text(p.closes_at, tz))]
@@ -491,23 +468,23 @@ def _result(db: Session, n: ChatNotification, p: Proposal) -> list[Block]:
                 seq=entry.seq,
             )
         )
-    return [[head.format(id=p.id), _Bold(p.question), _intro(n)], [_Bold(outcome)], counts]
+    return [[head.format(id=p.id), Bold(p.question), _intro(n)], [Bold(outcome)], counts]
 
 
 def _message(db: Session, n: ChatNotification, p: Proposal, tz: ZoneInfo) -> tuple[str, str]:
     if n.kind == "closed":
-        return _render(_result(db, n, p))
+        return render(_result(db, n, p))
     if n.kind == "cancelled":
-        return _render(
+        return render(
             [
-                [en.VOTE_MSG_CANCELLED.format(id=p.id), _Bold(p.question), _intro(n)],
+                [en.VOTE_MSG_CANCELLED.format(id=p.id), Bold(p.question), _intro(n)],
                 [
                     en.VOTE_MSG_REASON.format(reason=n.reworded_reason or p.cancel_reason),
                     en.VOTE_MSG_REWORDED if n.reworded_reason else "",
                 ],
             ]
         )
-    return _render(_invitation(db, n, p, tz))
+    return render(_invitation(db, n, p, tz))
 
 
 def _recipients(db: Session, n: ChatNotification, p: Proposal) -> list[str]:
@@ -528,24 +505,27 @@ def _reminders_allowed(db: Session, now: datetime, tz: ZoneInfo) -> bool:
     return governance.in_reminder_window(rules, now, tz)
 
 
-def _sendable(db: Session, now: datetime, tz: ZoneInfo) -> list[tuple[ChatNotification, Proposal]]:
-    """Undelivered messages that may go out now, oldest first."""
-    rows = db.execute(
-        select(ChatNotification, Proposal)
-        .outerjoin(Proposal, Proposal.id == ChatNotification.proposal_id)
-        .where(
-            ChatNotification.delivered_at.is_(None), ChatNotification.created_at >= now - MAX_AGE
-        )
-        .order_by(ChatNotification.id)
-    ).all()
+def _sendable(
+    db: Session, rows: list[ChatNotification], now: datetime, tz: ZoneInfo
+) -> list[tuple[ChatNotification, Proposal]]:
+    """The vote messages among `rows` that may go out now, oldest first."""
+    votes = [n for n in rows if n.proposal_id is not None]
+    found = (
+        {
+            p.id: p
+            for p in db.scalars(
+                select(Proposal).where(Proposal.id.in_({n.proposal_id for n in votes}))
+            )
+        }
+        if votes
+        else {}
+    )
+    pairs = [(n, found[n.proposal_id]) for n in votes if n.proposal_id in found]
     # If the bot was away, only the latest reminder of a vote is still worth sending.
-    latest = {n.proposal_id: n.id for n, _ in rows if n.kind == "reminder"}
+    latest = {n.proposal_id: n.id for n, _ in pairs if n.kind == "reminder"}
     reminders_ok = bool(latest) and _reminders_allowed(db, now, tz)
     out = []
-    for n, p in rows:
-        if n.kind == "welcome":
-            out.append((n, p))
-            continue
+    for n, p in pairs:
         if n.kind in ("opened", "reminder") and (p.status != "open" or p.closes_at <= now):
             continue
         if n.kind == "reminder" and (not reminders_ok or latest[n.proposal_id] != n.id):
@@ -629,8 +609,8 @@ async def write_intros(db: Session, llm: Any, now: datetime, tz: ZoneInfo) -> No
     """Let the model write the opening line of waiting messages, a few per call."""
     waiting = [
         (n.id, n.kind, p.question, [o.label for o in p.options], p.cancel_reason)
-        for n, p in _sendable(db, now, tz)
-        if n.intro is None and n.kind != "welcome"
+        for n, p in _sendable(db, outbox.waiting(db, now), now, tz)
+        if n.intro is None
     ][:MAX_INTROS]
     db.rollback()  # no open transaction while the model is thinking
     started = time.monotonic()
@@ -645,42 +625,29 @@ async def write_intros(db: Session, llm: Any, now: datetime, tz: ZoneInfo) -> No
         db.commit()
 
 
-def pending(db: Session, *, now: datetime, tz: ZoneInfo) -> list[dict[str, Any]]:
-    """Messages ready for the bot. Invitations to a vote that has ended are not sent."""
-    out: list[dict[str, Any]] = []
-    for n, p in _sendable(db, now, tz):
-        if n.kind == "welcome":
-            item = _welcome_item(db, n)
-            if item is not None:
-                out.append(item)
-            continue
+def pending(
+    db: Session, rows: list[ChatNotification], *, now: datetime, tz: ZoneInfo
+) -> dict[int, dict[str, Any]]:
+    """The vote messages among the outbox's waiting rows that may go out now.
+
+    Invitations to a vote that has ended are not sent.
+    """
+    out: dict[int, dict[str, Any]] = {}
+    for n, p in _sendable(db, rows, now, tz):
         if n.intro is None:
             continue
         text, html = _message(db, n, p, tz)
         taps = n.kind in ("opened", "reminder")
-        out.append(
-            {
-                "id": n.id,
-                "text": text,
-                "html": html,
-                "recipients": _recipients(db, n, p),
-                "proposal_id": p.id,
-                # Pre-react with these, and report the message so taps can be mapped.
-                "keys": tap_keys(p) if taps else [],
-            }
-        )
-        if len(out) == MAX_PENDING:
-            break
+        out[n.id] = {
+            "id": n.id,
+            "text": text,
+            "html": html,
+            "recipients": _recipients(db, n, p),
+            "proposal_id": p.id,
+            # Pre-react with these, and report the message so taps can be mapped.
+            "keys": tap_keys(p) if taps else [],
+        }
     return out
-
-
-def mark_delivered(db: Session, notification_id: int, now: datetime) -> bool:
-    n = db.get(ChatNotification, notification_id)
-    if n is None:
-        return False
-    if n.delivered_at is None:
-        n.delivered_at = now
-    return True
 
 
 # --- the COMMONS room and taps in direct chats -------------------------------------
@@ -694,9 +661,9 @@ def announcement(db: Session, p: Proposal, tz: ZoneInfo) -> tuple[str, str]:
     """The room post for a new vote. It never takes ballots: those stay in direct chats."""
     amount = amount_text(p)
     type_name = governance.type_names(db).get(p.vote_type, p.vote_type)
-    return _render(
+    return render(
         [
-            [en.VOTE_ROOM_HEAD.format(id=p.id), _Bold(p.question)],
+            [en.VOTE_ROOM_HEAD.format(id=p.id), Bold(p.question)],
             [
                 en.VOTE_MSG_WHY.format(why=p.why) if p.why else "",
                 en.VOTE_CHAT_AMOUNT.format(amount=amount) if amount is not None else "",
@@ -711,15 +678,15 @@ def announcement(db: Session, p: Proposal, tz: ZoneInfo) -> tuple[str, str]:
 
 def room_result(db: Session, p: Proposal) -> tuple[str, str]:
     if p.status == "cancelled":
-        return _render(
+        return render(
             [
-                [en.VOTE_MSG_CANCELLED.format(id=p.id), _Bold(p.question)],
+                [en.VOTE_MSG_CANCELLED.format(id=p.id), Bold(p.question)],
                 [en.VOTE_MSG_REASON.format(reason=p.cancel_reason)],
             ]
         )
     blocks = _result(db, ChatNotification(kind="closed", intro=""), p)
     blocks[0] = [b for b in blocks[0] if b]
-    return _render(blocks)
+    return render(blocks)
 
 
 def announced(db: Session, proposal_id: int) -> ProposalMessage | None:
@@ -786,13 +753,6 @@ def _choice_for_key(p: Proposal, key: str) -> governance.Choice | None:
     return None
 
 
-def is_shared_room(db: Session, room_id: str) -> bool:
-    """The COMMONS room is never a private chat, even with just one member in it."""
-    from app.base import community_room
-
-    return room_id == community_room.current(db)
-
-
 def tap(
     db: Session,
     member: Member,
@@ -805,7 +765,7 @@ def tap(
     tz: ZoneInfo,
 ) -> str | None:
     """A reaction on a vote message in `member`'s own direct chat; None = not a ballot."""
-    if is_shared_room(db, room_id):
+    if community_room.is_shared_room(db, room_id):
         return None
     message = db.scalar(
         select(ProposalMessage).where(
@@ -961,36 +921,3 @@ def confirm_ballot(
     if p is None:
         return en.VOTE_CHAT_WHICH
     return _record(db, member, p, choice, signer, now, tz)
-
-
-# --- welcome ---------------------------------------------------------------------
-
-WELCOME_WAIT_TRIES = 3 * 24 * 60 * 4  # the bot keeps waiting for the invite to be accepted
-
-
-def _welcome_item(db: Session, n: ChatNotification) -> dict[str, Any] | None:
-    """A new member's first private message, and an invite to the COMMONS room."""
-    from app.base import community_room
-
-    member = db.get(Member, n.member_id)
-    if member is None or not member.is_active:
-        return None
-    name = member.display_name or member.matrix_user_id.removeprefix("@").split(":", 1)[0]
-    text, html = _render(
-        [
-            [_Bold(en.WELCOME_HEAD.format(name=name)), en.WELCOME_INTRO],
-            [_Bold(en.WELCOME_WHAT), *en.WELCOME_LINES],
-            [en.WELCOME_VOTES],
-            [en.WELCOME_HELP],
-        ]
-    )
-    return {
-        "id": n.id,
-        "text": text,
-        "html": html,
-        "recipients": [member.matrix_user_id],
-        "proposal_id": None,
-        "keys": [],
-        "invite_to": community_room.current(db),
-        "max_tries": WELCOME_WAIT_TRIES,
-    }

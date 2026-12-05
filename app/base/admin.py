@@ -22,9 +22,9 @@ from fastapi.responses import RedirectResponse, Response
 from app.base import invites, members
 from app.base.auth import DB, Admin, AdminCsrfChecked, CurrentSession
 from app.base.matrix_admin import MatrixAdminError
+from app.base.members import member_name
 from app.base.models import ROLES, Member
 from app.i18n import en
-from app.rentals.rentals import member_name
 
 router = APIRouter(prefix="/admin")
 

@@ -27,13 +27,11 @@
         {% set top_role = en.ROLE_NAMES.admin if is_admin else (en.ROLE_NAMES.board if "board" in m.role_names else en.ROLE_NAMES.member) %}
         {% set me = short_name(m) %}
         <nav class="tabs" aria-label="Main">
-          <a href="/" class="{{ 'on' if nav == 'board' }}" {% if nav == 'board' %}aria-current="page"{% endif %}>{{ en.NAV_BOARD }}</a>
-          <a href="/calendar" class="{{ 'on' if nav == 'calendar' }}" {% if nav == 'calendar' %}aria-current="page"{% endif %}>{{ en.CAL_NAV }}</a>
-          <a href="/proposals" class="{{ 'on' if nav == 'proposals' }}" {% if nav == 'proposals' %}aria-current="page"{% endif %}>{{ en.PROPOSALS_NAV }}</a>
-          <a href="/log" class="{{ 'on' if nav == 'log' }}" {% if nav == 'log' %}aria-current="page"{% endif %}>{{ en.LOG_NAV }}</a>
-          <a href="/me" class="{{ 'on' if nav == 'me' }}" {% if nav == 'me' %}aria-current="page"{% endif %}>{{ en.ME_NAV }}</a>
+          {% for link in nav_links(request) %}
+            <a href="{{ link.href }}" class="{{ 'on' if nav == link.key }}" {% if nav == link.key %}aria-current="page"{% endif %}>{{ link.label }}</a>
+          {% endfor %}
           {% if is_admin %}
-            <a href="/admin/resources" class="{{ 'on' if nav == 'settings' }}" {% if nav == 'settings' %}aria-current="page"{% endif %}>{{ en.NAV_SETTINGS }}</a>
+            <a href="{{ settings_links(request)[0].href }}" class="{{ 'on' if nav == 'settings' }}" {% if nav == 'settings' %}aria-current="page"{% endif %}>{{ en.NAV_SETTINGS }}</a>
           {% endif %}
         </nav>
         <details class="acct-wrap">

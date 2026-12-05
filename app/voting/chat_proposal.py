@@ -21,10 +21,10 @@ from sqlalchemy.orm import Session
 
 from app.base import decision_log
 from app.base.chat_outcome import Outcome
+from app.base.chat_text import numbers_in
 from app.base.community import Voting
 from app.base.models import Member
 from app.i18n import en
-from app.resources import chat_ledger
 from app.voting import governance, vote_chat
 
 
@@ -94,7 +94,7 @@ def _amount(value: Any, said: str) -> Decimal | None:
     if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
         return None
     thousands = {float(n.replace(",", ".")) * 1000 for n in _THOUSANDS.findall(said)}
-    if float(value) not in chat_ledger.numbers_in(said) | thousands:
+    if float(value) not in numbers_in(said) | thousands:
         return None
     try:
         return Decimal(str(value))

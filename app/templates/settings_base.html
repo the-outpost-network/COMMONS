@@ -6,9 +6,9 @@
   </section>
   <div class="layout">
     <nav class="side" aria-label="Settings sections">
-      <a href="/admin/resources" class="{{ 'on' if section == 'resources' }}" {% if section == 'resources' %}aria-current="page"{% endif %}>Resources</a>
-      <a href="/admin/bookable" class="{{ 'on' if section == 'bookable' }}" {% if section == 'bookable' %}aria-current="page"{% endif %}>{{ en.BOOKABLE_TITLE }}</a>
-      <a href="/admin/members" class="{{ 'on' if section == 'members' }}" {% if section == 'members' %}aria-current="page"{% endif %}>Members</a>
+      {% for link in settings_links(request) %}
+        <a href="{{ link.href }}" class="{{ 'on' if section == link.key }}" {% if section == link.key %}aria-current="page"{% endif %}>{{ link.label }}</a>
+      {% endfor %}
     </nav>
     <div class="smain">
       {% if done %}<div class="ok-box" role="status">{{ done }}</div>{% endif %}

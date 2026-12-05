@@ -27,7 +27,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.base import decision_log
+from app.base import decision_log, features
 from app.base.matrix_oauth import USER_ID_RE
 from app.base.models import ROLES, AuthEvent, Member, MemberRole, utcnow
 from app.base.models import Session as WebSession
@@ -109,17 +109,9 @@ def ensure_member(db: Session, matrix_user_id: str, server_name: str) -> Member 
 
 
 def queue_welcome(db: Session, member: Member) -> None:
-    """Ask the bot to open a private chat with a new member and say hello (once)."""
-    from app.notifications.models import ChatNotification
-
-    exists = db.scalar(
-        select(ChatNotification.id).where(
-            ChatNotification.kind == "welcome", ChatNotification.member_id == member.id
-        )
-    )
-    if exists is None:
-        db.add(ChatNotification(kind="welcome", member_id=member.id, created_at=utcnow()))
-        db.flush()
+    """Have the features that greet new members do so (once)."""
+    for welcome in features.parts(db, "welcome"):
+        welcome(db, member)
 
 
 def add_member(
@@ -310,8 +302,6 @@ def has_active_admin(db: Session) -> bool:
 
 def admin_names(db: Session) -> list[str]:
     """The active admins' names, for "ask Ada or Frida" on pages with nothing set up yet."""
-    from app.rentals.rentals import member_name  # app.rentals.rentals imports this module
-
     admins = db.scalars(
         select(Member)
         .join(MemberRole, MemberRole.member_id == Member.id)
@@ -363,3 +353,8 @@ def name_for(db: Session, matrix_user_id: str | None) -> str:
     if member is not None and member.display_name:
         return member.display_name
     return matrix_user_id.removeprefix("@").split(":", 1)[0]
+
+
+def member_name(member: Member) -> str:
+    """How a member is named on the calendar and in chat: display name, or "ana" from @ana:…"""
+    return member.display_name or member.matrix_user_id.removeprefix("@").split(":", 1)[0]

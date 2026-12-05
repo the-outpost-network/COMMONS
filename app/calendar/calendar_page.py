@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
+from app.base import community, members
 from app.base.auth import DB, CsrfChecked, CurrentSession, SignedIn
 from app.base.members import admin_names
 from app.base.models import utcnow
@@ -50,7 +51,7 @@ def _render(request: Request, current: CurrentSession, template: str, status=200
     return request.app.state.templates.TemplateResponse(
         request,
         template,
-        {"current": current, "nav": "calendar", "loc": loc, "who": cal.member_name, **context},
+        {"current": current, "nav": "calendar", "loc": loc, "who": members.member_name, **context},
         status_code=status,
     )
 
@@ -108,7 +109,7 @@ def calendar_page(
     thing: str | None = None,
 ) -> Response:
     """Members: month or week view of all bookings, filterable by type or thing."""
-    tz = cal.timezone(db)
+    tz = community.timezone(db)
     now = utcnow()
     kind = view if view in calendar_view.VIEWS else "month"
     anchor = calendar_view.parse_day(day, now.astimezone(tz).date())
@@ -138,8 +139,8 @@ def _clash(db, current: CurrentSession, e: cal.Conflict) -> tuple[str, dict | No
     if not e.blocking:
         return _sentence(str(e)), None
     b = e.blocking[0]
-    tz = cal.timezone(db)
-    who = en.CAL_YOU if b.member_id == current.member.id else cal.member_name(b.member)
+    tz = community.timezone(db)
+    who = en.CAL_YOU if b.member_id == current.member.id else members.member_name(b.member)
     if b.ends_at is None:  # someone has it with no end: "Saw is with ana since 14:00"
         text = _sentence(str(e))
     else:
@@ -176,7 +177,7 @@ def new_booking(
     request: Request, db: DB, current: SignedIn, thing: str | None = None, day: str | None = None
 ) -> Response:
     """Members: the booking form, optionally with a thing and a day filled in."""
-    tz = cal.timezone(db)
+    tz = community.timezone(db)
     start = ""
     if day:
         d = calendar_view.parse_day(day, utcnow().astimezone(tz).date())
@@ -190,7 +191,7 @@ def new_booking(
 async def create_booking(request: Request, db: DB, current: CsrfChecked) -> Response:
     """Members: book a thing as themselves (same rules as chat)."""
     form = await _submitted(request)
-    tz = cal.timezone(db)
+    tz = community.timezone(db)
     thing = bookables.by_slug(db, form["thing"]) if form["thing"] else None
     if thing is None or not thing.is_active:
         return _new_form(request, db, current, form, en.CAL_PICK_THING, 400)
@@ -247,7 +248,7 @@ def _sentence(message: str) -> str:
 def _booking_page(
     request, db, current, booking, *, form=None, error=None, done=None, status=200, clash=None
 ) -> Response:
-    tz = cal.timezone(db)
+    tz = community.timezone(db)
     now = utcnow()
     own = booking.member_id == current.member.id
     is_admin = _is_admin(current)
@@ -305,7 +306,7 @@ async def change_booking(
     """Members: change their own booking; admins anyone's (logged)."""
     booking = _booking(db, booking_id)
     form = await _submitted(request)
-    tz = cal.timezone(db)
+    tz = community.timezone(db)
     now = utcnow()
     changes: dict = {"note": form["note"] or None}
     if booking.bookable.type == "vehicle":
@@ -403,7 +404,7 @@ def phone_page(request: Request, db: DB, current: SignedIn, done: str | None = N
         token=token,
         link=_take_link(request, current) if token else None,
         done=en.PHONE_DONE.get(done or ""),
-        tz=cal.timezone(db),
+        tz=community.timezone(db),
     )
     response.headers["Cache-Control"] = "no-store"
     return response

@@ -26,13 +26,13 @@ the level counts from zero (adds minus uses), and says so (`from_zero`).
 from __future__ import annotations
 
 import math
-import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.base.chat_text import parse_number
 from app.base.events import Event, publish
 from app.base.models import Member, utcnow
 from app.resources import categories
@@ -67,13 +67,8 @@ class NotAllowed(LedgerError):
 
 def parse_amount(raw: str) -> float:
     """A typed number: "800", "2.5", "2,5" (decimal comma), "1,500" (thousands)."""
-    text = raw.strip().replace(" ", "").replace("\u202f", "")
-    if re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", text):
-        text = text.replace(",", "")
-    elif re.fullmatch(r"\d+,\d+", text):
-        text = text.replace(",", ".")
     try:
-        return float(text)
+        return parse_number(raw)
     except ValueError as e:
         raise LedgerError("the amount must be a number", field="amount") from e
 

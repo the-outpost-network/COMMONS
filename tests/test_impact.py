@@ -108,7 +108,7 @@ def test_streak_is_the_longest_run_of_days_in_vienna(db, world, nora):
     for t in (base, base + H, base + D + H, base + 3 * D):
         log(db, nora, world["water"], t)
     db.commit()
-    moments = impact._streak_moments(db, nora, cal.timezone(db), utcnow())
+    moments = impact._streak_moments(db, nora, community.timezone(db), utcnow())
     # Stockholm days: 1, 2, 3 Dec in a row (the 2nd-day entry is the 23:30 UTC one), then 4 Dec.
     assert moments == [base, base + H, base + D + H, base + 3 * D]
 
@@ -118,7 +118,7 @@ def test_streak_restarts_after_a_gap(db, world, nora):
     for t in (base, base + D, base + 5 * D, base + 6 * D, base + 7 * D):
         log(db, nora, world["water"], t)
     db.commit()
-    moments = impact._streak_moments(db, nora, cal.timezone(db), utcnow())
+    moments = impact._streak_moments(db, nora, community.timezone(db), utcnow())
     assert moments == [base, base + D, base + 7 * D]  # best run reached 3 on the 3rd day in a row
 
 

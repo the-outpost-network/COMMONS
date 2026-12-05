@@ -403,7 +403,7 @@ def seed(
         raise SeedRefused("the database is not empty")
     community.seed(db, demo_config(config), signer)
     community.mark_demo(db, signer)
-    tz = calendar.timezone(db)
+    tz = community.timezone(db)
     people = [
         members.add_member(
             db,

@@ -46,6 +46,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
+from app.base import features
 from app.base.events import Event, publish
 from app.base.models import utcnow
 from app.base.textfmt import number
@@ -385,6 +386,9 @@ def run_due(sm: sessionmaker[Session], tz: ZoneInfo, now: datetime | None = None
 async def run_forever(sm: sessionmaker[Session], every_seconds: float, tz: ZoneInfo) -> None:
     """Background loop started by the app's lifespan; one app worker, so one loop."""
     while True:
+        if not await run_in_threadpool(features.is_on_now, sm, "forecast"):
+            await asyncio.sleep(every_seconds)
+            continue
         try:
             await run_in_threadpool(run_due, sm, tz)
         except Exception:

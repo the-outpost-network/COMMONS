@@ -16,6 +16,7 @@ from app.base.assistant import intent_from_model, parse_rules
 from app.base.community import Voting
 from app.base.llm import LLMError
 from app.base.models import ConfigKV, DecisionLog, utcnow
+from app.notifications import outbox as chat_outbox
 from app.notifications.models import ChatNotification
 from app.voting import governance, vote_chat
 from app.voting.models import Proposal, Vote
@@ -425,7 +426,7 @@ def closing_day(p, hour, minute=0):
 def reminders_at(db, fake_llm, when):
     db.expire_all()
     anyio.run(vote_chat.write_intros, db, fake_llm, when, TZ)
-    items = vote_chat.pending(db, now=when, tz=TZ)
+    items = chat_outbox.pending(db, now=when, tz=TZ)
     return [i for i in items if "closes today" in i["text"]]
 
 
@@ -443,7 +444,7 @@ def test_reminders_at_9_and_18_on_the_closing_day_for_non_voters(
     (first,) = reminders_at(db, fake_llm, morning)
     assert f"Vote #{p.id} closes today at 23:59" in first["text"]
     assert first["recipients"] == [ANNA, CARA]
-    vote_chat.mark_delivered(db, first["id"], morning)
+    chat_outbox.mark_delivered(db, first["id"], morning)
     db.commit()
 
     say(client, f"vote {p.id} 2", sender=ANNA)

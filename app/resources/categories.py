@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -112,22 +112,6 @@ class CategorySpec(BaseModel):
 
     def words(self) -> set[str]:
         return {self.slug, normalize_word(self.name), *self.aliases}
-
-
-def spec_errors(e: ValidationError) -> dict[str, str]:
-    """Pydantic errors as {field: readable message} (field "" = whole category)."""
-    out: dict[str, str] = {}
-    for err in e.errors():
-        loc = str(err["loc"][0]) if err["loc"] else ""
-        msg = err["msg"].removeprefix("Value error, ")
-        if err["type"] == "string_too_short":
-            msg = "Required."
-        elif err["type"] == "string_too_long":
-            msg = f"At most {err['ctx']['max_length']} characters."
-        # Shown under the field: always a sentence, like "Required.".
-        msg = msg[:1].upper() + msg[1:]
-        out.setdefault(loc, msg if msg.endswith((".", "?", "!")) else msg + ".")
-    return out
 
 
 def spec_from(category: ResourceCategory) -> CategorySpec:
