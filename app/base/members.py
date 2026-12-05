@@ -29,8 +29,8 @@ from sqlalchemy.orm import Session
 
 from app.base import decision_log
 from app.base.matrix_oauth import USER_ID_RE
-from app.models import ROLES, AuthEvent, Member, MemberRole, utcnow
-from app.models import Session as WebSession
+from app.base.models import ROLES, AuthEvent, Member, MemberRole, utcnow
+from app.base.models import Session as WebSession
 
 # Where an admin action came from; recorded in the decision-log payload.
 Channel = Literal["web", "cli"]
@@ -110,7 +110,7 @@ def ensure_member(db: Session, matrix_user_id: str, server_name: str) -> Member 
 
 def queue_welcome(db: Session, member: Member) -> None:
     """Ask the bot to open a private chat with a new member and say hello (once)."""
-    from app.models import ChatNotification
+    from app.notifications.models import ChatNotification
 
     exists = db.scalar(
         select(ChatNotification.id).where(

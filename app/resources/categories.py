@@ -21,7 +21,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models import KINDS, ResourceAlias, ResourceCategory, utcnow
+from app.base.models import utcnow
+from app.resources.models import KINDS, ResourceAlias, ResourceCategory
 
 SLUG_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
 ALIAS_RE = re.compile(r"^[\w][\w .'-]{0,39}$")

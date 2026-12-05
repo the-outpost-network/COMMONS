@@ -11,9 +11,9 @@ from tests.conftest import PUBLIC, SERVER, sign_in
 
 from app.base import members
 from app.base.auth import SESSION_COOKIE, hash_token, require_member, require_role
+from app.base.models import AuthEvent, Session, utcnow
 from app.base.ratelimit import RateLimiter
 from app.i18n import en
-from app.models import AuthEvent, Session, utcnow
 
 
 def events(db):

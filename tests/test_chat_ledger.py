@@ -12,10 +12,11 @@ from tests.conftest import INTERNAL_TOKEN, MODEL_ENTRY_TYPES, SERVER
 
 from app.base import events, members
 from app.base.assistant import intent_from_model
+from app.base.models import utcnow
 from app.i18n import en
-from app.models import ResourceEntry, utcnow
 from app.resources import categories, chat_ledger, ledger, units
 from app.resources.chat_ledger import LogRequest, parse_log_rule
+from app.resources.models import ResourceEntry
 
 NORA = f"@nora:{SERVER}"
 ROOM = f"!dm:{SERVER}"

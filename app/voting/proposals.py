@@ -24,18 +24,17 @@ from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import case, select
 
 from app.base.auth import DB, BoardCsrfChecked, CsrfChecked, CurrentSession, SignedIn
+from app.base.models import DecisionLog, Member
 from app.i18n import en
-from app.models import (
+from app.voting import governance
+from app.voting.models import (
     MAX_OPTIONS,
     MAX_THRESHOLD_PCT,
     MIN_OPTIONS,
     MIN_THRESHOLD_PCT,
-    DecisionLog,
-    Member,
     Proposal,
     Vote,
 )
-from app.voting import governance
 
 router = APIRouter(prefix="/proposals")
 

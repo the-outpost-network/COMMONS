@@ -13,9 +13,10 @@ from sqlalchemy import select
 from tests.conftest import INTERNAL_TOKEN, SERVER
 
 from app.base import community_room, events, members
+from app.base.models import ConfigKV, DecisionLog, utcnow
 from app.i18n import en
-from app.models import ConfigKV, DecisionLog, EventFeed, utcnow
 from app.notifications import feed, stream
+from app.notifications.models import EventFeed
 from app.resources import categories, ledger
 
 NORA = f"@nora:{SERVER}"

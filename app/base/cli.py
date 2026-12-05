@@ -31,7 +31,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from app.base import anchors, community, decision_log, members
-from app.models import ROLES
+from app.base.models import ROLES
 
 
 class CliError(Exception):

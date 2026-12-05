@@ -34,7 +34,9 @@ from sqlalchemy import Connection, Engine, select, text
 
 from app.base.config import load_settings, read_secret
 from app.base.db import make_engine
-from app.models import Bookable, Booking, Member, ResourceCategory, ResourceEntry
+from app.base.models import Member
+from app.rentals.models import Bookable, Booking
+from app.resources.models import ResourceCategory, ResourceEntry
 
 CHANNELS = ("matrix", "web", "sensor")
 EXIT_REFUSED = 2

@@ -24,8 +24,10 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.base.auth import hash_token
+from app.base.models import Member, utcnow
+from app.calendar.models import CalendarToken
 from app.i18n import en
-from app.models import Booking, CalendarToken, Member, utcnow
+from app.rentals.models import Booking
 
 # How far back the feed goes; everything ahead is included.
 PAST = timedelta(days=30)

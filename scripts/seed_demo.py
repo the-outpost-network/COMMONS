@@ -56,11 +56,14 @@ from app.base import community, decision_log, members
 from app.base.config import load_settings, read_secret
 from app.base.db import make_engine, make_sessionmaker, upgrade_database
 from app.base.events import PENDING
-from app.models import Bookable, ChatNotification, Member, ResourceCategory
+from app.base.models import Member
+from app.notifications.models import ChatNotification
 from app.rentals import bookables
 from app.rentals import rentals as calendar
 from app.rentals.bookables import ThingSpec
+from app.rentals.models import Bookable
 from app.resources import categories, ledger
+from app.resources.models import ResourceCategory
 from app.voting import governance
 
 DAYS = 3

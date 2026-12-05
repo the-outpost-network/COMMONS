@@ -34,9 +34,10 @@ from starlette.concurrency import run_in_threadpool
 
 from app.base import community, decision_log
 from app.base.events import Event, publish
-from app.models import DecisionLog, ResourceEntry, utcnow
+from app.base.models import DecisionLog, utcnow
 from app.notifications.stream import ROOM_KEY
 from app.rentals import bookables
+from app.resources.models import ResourceEntry
 
 log = logging.getLogger("commons.anchors")
 

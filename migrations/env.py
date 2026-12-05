@@ -4,12 +4,14 @@ from logging.config import fileConfig
 
 from alembic import context
 
-from app.models import Base
+from app.base import features
+from app.base.models import Base
 
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
+features.load_tables()
 target_metadata = Base.metadata
 
 

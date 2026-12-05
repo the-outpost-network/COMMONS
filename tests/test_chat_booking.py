@@ -15,11 +15,12 @@ from tests.conftest import INTERNAL_TOKEN, SERVER
 from app.base import members
 from app.base.assistant import intent_from_model
 from app.base.llm import LLMError
+from app.base.models import utcnow
 from app.i18n import en
-from app.models import Booking, utcnow
 from app.rentals import bookables
 from app.rentals import chat_booking as cb
 from app.rentals import rentals as cal
+from app.rentals.models import Booking
 
 NORA = f"@nora:{SERVER}"
 ANA = f"@ana:{SERVER}"

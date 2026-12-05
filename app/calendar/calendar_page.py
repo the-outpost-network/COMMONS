@@ -22,13 +22,14 @@ from fastapi.responses import RedirectResponse, Response
 
 from app.base.auth import DB, CsrfChecked, CurrentSession, SignedIn
 from app.base.members import admin_names
+from app.base.models import utcnow
 from app.base.ratelimit import RateLimiter, client_ip
 from app.base.textfmt import web_time, when_range
 from app.calendar import calendar_view, phone_calendar
 from app.i18n import en
-from app.models import Booking, utcnow
 from app.rentals import bookables
 from app.rentals import rentals as cal
+from app.rentals.models import Booking
 
 router = APIRouter(prefix="/calendar")
 FIELDS = ("thing", "start", "end", "note", "destination", "reason")

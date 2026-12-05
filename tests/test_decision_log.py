@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from app.base import decision_log as dl
 from app.base import members
 from app.base.db import make_sessionmaker
-from app.models import DecisionLog
+from app.base.models import DecisionLog
 
 
 @pytest.fixture

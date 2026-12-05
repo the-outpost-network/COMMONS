@@ -28,9 +28,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.base import decision_log
+from app.base.models import DecisionLog, Member
 from app.i18n import en
-from app.models import ChatNotification, DecisionLog, Member, Proposal, ProposalMessage, Vote
+from app.notifications.models import ChatNotification
 from app.voting import governance
+from app.voting.models import Proposal, ProposalMessage, Vote
 from app.voting.proposals import amount_text
 
 log = logging.getLogger("commons.vote_chat")

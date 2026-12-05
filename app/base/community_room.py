@@ -15,8 +15,8 @@ from sqlalchemy.orm import Session
 
 from app.base import decision_log
 from app.base.events import Event, publish
+from app.base.models import ConfigKV, Member, utcnow
 from app.i18n import en
-from app.models import ConfigKV, Member, utcnow
 from app.notifications.stream import ROOM_KEY, ROOM_SET
 
 # "COMMONS, use this room for updates", "@commons: make this the community room".

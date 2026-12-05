@@ -14,11 +14,12 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
+from app.base.models import Member
 from app.base.textfmt import ago, number
 from app.forecast import forecast
 from app.i18n import en
-from app.models import Member, ResourceCategory, ResourceEntry
 from app.resources import categories, chat_ledger, ledger
+from app.resources.models import ResourceCategory, ResourceEntry
 
 HISTORY_DEFAULT = 5
 HISTORY_MAX = 20

@@ -22,11 +22,12 @@ from sqlalchemy import func, select, text
 from tests.conftest import INTERNAL_TOKEN, SERVER, sign_in
 
 from app.badges import impact
+from app.badges.models import BadgeRule, MemberBadge
 from app.base import community, members
 from app.base.assistant import parse_rules
 from app.base.db import upgrade_database
+from app.base.models import ConfigKV, utcnow
 from app.i18n import en
-from app.models import BadgeRule, ConfigKV, MemberBadge, utcnow
 from app.rentals import bookables
 from app.rentals import rentals as cal
 from app.resources import categories, ledger

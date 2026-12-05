@@ -33,7 +33,7 @@ from sqlalchemy.orm import Session
 
 from app.base import decision_log
 from app.base.matrix_admin import MatrixAdmin
-from app.models import Invite, Member, utcnow
+from app.base.models import Invite, Member, utcnow
 
 # No 0/O, 1/I/L: easy to read aloud and to type on a phone. 20 characters from
 # 31 symbols is about 99 bits, far beyond guessing.

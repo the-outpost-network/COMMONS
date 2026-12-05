@@ -13,18 +13,12 @@ from tests.conftest import INTERNAL_TOKEN, SERVER, VOTING
 
 from app.base import community_room, members
 from app.base.assistant import SlidingWindowLimit
-from app.models import (
-    Booking,
-    ChatNotification,
-    ConfigKV,
-    DecisionLog,
-    EventFeed,
-    ProposalMessage,
-    Vote,
-    utcnow,
-)
+from app.base.models import ConfigKV, DecisionLog, utcnow
+from app.notifications.models import ChatNotification, EventFeed
 from app.rentals import bookables
+from app.rentals.models import Booking
 from app.voting import governance
+from app.voting.models import ProposalMessage, Vote
 from bot.feed import RoomFeed
 from bot.notify import Notifier
 

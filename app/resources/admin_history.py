@@ -13,10 +13,11 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 
 from app.base.auth import DB, Admin
+from app.base.models import utcnow
 from app.i18n import en
-from app.models import ResourceCategory, utcnow
 from app.rentals import rentals as calendar
 from app.resources import categories, history
+from app.resources.models import ResourceCategory
 
 router = APIRouter(prefix="/admin/resources")
 

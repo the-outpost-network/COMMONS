@@ -32,8 +32,9 @@ from sqlalchemy import select
 
 from app.base import anchors, decision_log
 from app.base.auth import DB, SignedIn
+from app.base.models import DecisionLog, Member, SigningKey
 from app.i18n import en
-from app.models import Bookable, DecisionLog, Member, SigningKey
+from app.rentals.models import Bookable
 from app.rentals.rentals import member_name
 
 router = APIRouter()

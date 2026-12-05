@@ -14,9 +14,10 @@ from tests.conftest import VOTING
 
 from app.base import decision_log, events, members
 from app.base.db import make_sessionmaker
-from app.models import ConfigKV, DecisionLog, Proposal, Vote, utcnow
+from app.base.models import ConfigKV, DecisionLog, utcnow
 from app.voting import governance
 from app.voting.governance import ABSTAIN, GovernanceError, NotAllowed
+from app.voting.models import Proposal, Vote
 
 STOCKHOLM = ZoneInfo("Europe/Stockholm")
 

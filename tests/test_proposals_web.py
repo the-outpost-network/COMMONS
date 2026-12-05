@@ -14,8 +14,9 @@ from sqlalchemy.exc import DBAPIError
 from tests.conftest import SERVER, VOTING, sign_in
 
 from app.base import members, textfmt
-from app.models import ConfigKV, DecisionLog, Member, Proposal, Vote, utcnow
+from app.base.models import ConfigKV, DecisionLog, Member, utcnow
 from app.voting import governance, proposals
+from app.voting.models import Proposal, Vote
 
 BASE = "https://commons.example.test"
 

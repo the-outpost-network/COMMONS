@@ -28,7 +28,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models import THING_TYPES, Bookable, ConfigKV, utcnow
+from app.base.models import ConfigKV, utcnow
+from app.rentals.models import THING_TYPES, Bookable
 
 SLUG_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
 SETTINGS_KEY = "bookings"

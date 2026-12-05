@@ -18,12 +18,14 @@ from sqlalchemy import func, select
 from tests.conftest import INTERNAL_TOKEN, MODEL_ENTRY_TYPES, SERVER
 
 from app.base import community, members
+from app.base.models import ConfigKV, utcnow
 from app.i18n import en
-from app.models import Booking, ConfigKV, ResourceEntry, utcnow
 from app.rentals import bookables
 from app.rentals import rentals as cal
+from app.rentals.models import Booking
 from app.resources import categories
 from app.resources.categories import CategorySpec
+from app.resources.models import ResourceEntry
 
 NORA = f"@nora:{SERVER}"
 ROOM = f"!dm:{SERVER}"

@@ -14,10 +14,12 @@ from tests.conftest import SERVER
 
 from app.base import decision_log as dl
 from app.base import events, members
+from app.base.models import ConfigKV, DecisionLog, Member, utcnow
 from app.base.textfmt import DASH
-from app.models import Bookable, Booking, ConfigKV, DecisionLog, EventFeed, Member, utcnow
+from app.notifications.models import EventFeed
 from app.rentals import bookables
 from app.rentals import rentals as cal
+from app.rentals.models import Bookable, Booking
 
 NOW = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
 STOCKHOLM = ZoneInfo("Europe/Stockholm")

@@ -22,8 +22,8 @@ from sqlalchemy.orm import Session
 from app.base import decision_log
 from app.base.chat_outcome import Outcome
 from app.base.community import Voting
+from app.base.models import Member
 from app.i18n import en
-from app.models import Member
 from app.resources import chat_ledger
 from app.voting import governance, vote_chat
 

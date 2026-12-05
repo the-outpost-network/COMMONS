@@ -12,21 +12,15 @@ from pathlib import Path
 import pytest
 from sqlalchemy import func, select, text
 
+from app.badges.models import MemberBadge
 from app.base import community, decision_log
 from app.base.db import make_engine, make_sessionmaker, upgrade_database
-from app.models import (
-    Bookable,
-    Booking,
-    ChatNotification,
-    ConfigKV,
-    EventFeed,
-    Member,
-    MemberBadge,
-    Proposal,
-    ResourceEntry,
-    Vote,
-)
+from app.base.models import ConfigKV, Member
+from app.notifications.models import ChatNotification, EventFeed
+from app.rentals.models import Bookable, Booking
 from app.resources import categories, ledger
+from app.resources.models import ResourceEntry
+from app.voting.models import Proposal, Vote
 
 ROOT = Path(__file__).resolve().parents[1]
 AS_OF = date(2026, 11, 18)

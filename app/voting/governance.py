@@ -57,17 +57,16 @@ from app.base import anchors, community, decision_log
 from app.base.chain_verify import NO_DECISION, Result, tally  # noqa: F401  (re-exported)
 from app.base.config import Settings
 from app.base.events import Event, publish
-from app.models import (
+from app.base.models import Member, utcnow
+from app.notifications.models import ChatNotification
+from app.voting.models import (
     MAX_OPTIONS,
     MAX_THRESHOLD_PCT,
     MIN_OPTIONS,
     MIN_THRESHOLD_PCT,
-    ChatNotification,
-    Member,
     Proposal,
     ProposalOption,
     Vote,
-    utcnow,
 )
 
 log = logging.getLogger("commons.governance")

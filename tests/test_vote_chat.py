@@ -15,8 +15,10 @@ from app.base import members
 from app.base.assistant import intent_from_model, parse_rules
 from app.base.community import Voting
 from app.base.llm import LLMError
-from app.models import ChatNotification, ConfigKV, DecisionLog, Proposal, Vote, utcnow
+from app.base.models import ConfigKV, DecisionLog, utcnow
+from app.notifications.models import ChatNotification
 from app.voting import governance, vote_chat
+from app.voting.models import Proposal, Vote
 from bot.notify import MAX_TRIES, Notifier
 
 TZ = ZoneInfo("Europe/Stockholm")

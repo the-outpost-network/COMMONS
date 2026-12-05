@@ -10,10 +10,12 @@ from tests.conftest import INTERNAL_TOKEN, SERVER, VOTING
 
 from app.base import members
 from app.base.assistant_tools import PROPOSE, VOTE
+from app.base.models import ConfigKV, DecisionLog, utcnow
 from app.i18n import en
-from app.models import ChatNotification, ConfigKV, DecisionLog, Proposal, utcnow
+from app.notifications.models import ChatNotification
 from app.rentals import bookables
 from app.voting.chat_proposal import agrees
+from app.voting.models import Proposal
 
 AUTH = {"Authorization": f"Bearer {INTERNAL_TOKEN}"}
 BEN = f"@ben:{SERVER}"

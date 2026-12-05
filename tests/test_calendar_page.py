@@ -20,11 +20,12 @@ from sqlalchemy import select
 from tests.conftest import SERVER, sign_in
 
 from app.base import members
+from app.base.models import ConfigKV, DecisionLog, utcnow
 from app.calendar import calendar_view, phone_calendar
 from app.i18n import en
-from app.models import Booking, ConfigKV, DecisionLog, utcnow
 from app.rentals import bookables
 from app.rentals import rentals as cal
+from app.rentals.models import Booking
 
 STOCKHOLM = ZoneInfo("Europe/Stockholm")
 H = timedelta(hours=1)

@@ -19,8 +19,8 @@ from pydantic import ValidationError
 from app.base import config_log
 from app.base.auth import DB, Admin, AdminCsrfChecked, CurrentSession
 from app.i18n import en
-from app.models import KINDS, ResourceCategory
 from app.resources import categories
+from app.resources.models import KINDS, ResourceCategory
 
 router = APIRouter(prefix="/admin/resources")
 

@@ -32,9 +32,11 @@ from sqlalchemy.orm import Session, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
 from app.base.events import Event, publish
-from app.models import Bookable, Booking, EventFeed, utcnow
+from app.base.models import utcnow
+from app.notifications.models import EventFeed
 from app.rentals import bookables
 from app.rentals import rentals as cal
+from app.rentals.models import Bookable, Booking
 
 log = logging.getLogger("commons.reminders")
 

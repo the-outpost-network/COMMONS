@@ -19,7 +19,7 @@ import pytest
 from tests.conftest import SERVER, sign_in
 
 from app.base import members
-from app.models import ConfigKV, utcnow
+from app.base.models import ConfigKV, utcnow
 from app.resources import categories, history, ledger
 from app.resources.categories import CategorySpec as Spec
 

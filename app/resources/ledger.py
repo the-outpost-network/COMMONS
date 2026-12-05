@@ -34,15 +34,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.base.events import Event, publish
-from app.models import (
+from app.base.models import Member, utcnow
+from app.resources import categories
+from app.resources.models import (
     EDIT_WINDOW_MINUTES,
     ENTRY_CHANNELS,
-    Member,
     ResourceCategory,
     ResourceEntry,
-    utcnow,
 )
-from app.resources import categories
 
 EDIT_WINDOW = timedelta(minutes=EDIT_WINDOW_MINUTES)
 MAX_PAST = timedelta(days=30)

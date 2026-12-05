@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, time, timedelta, tzinfo
 
-from app.models import utcnow
+from app.base.models import utcnow
 
 
 def number(value: float | int | None) -> str:

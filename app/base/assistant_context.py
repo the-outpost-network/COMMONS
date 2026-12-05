@@ -17,13 +17,14 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from app.base.assistant_tools import VOTE, Choices
+from app.base.models import Member
 from app.base.textfmt import when_range
 from app.i18n import en
-from app.models import Member, Proposal
 from app.rentals import bookables, chat_booking
 from app.rentals import rentals as cal
 from app.resources import categories, chat_levels
 from app.voting import chat_proposal, governance, vote_chat
+from app.voting.models import Proposal
 
 CHAT_CHARS = 5000
 STATE_CHARS = 4500

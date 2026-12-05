@@ -47,9 +47,9 @@ from app.base.chat_outcome import Outcome
 from app.base.config import Settings
 from app.base.llm import LLMError
 from app.base.matrix_admin import MatrixAdminError
+from app.base.models import AuthEvent, Member, utcnow
 from app.base.weather import Forecast, describe
 from app.i18n import en
-from app.models import AuthEvent, Member, Proposal, utcnow
 from app.rentals import chat_booking
 from app.rentals.chat_booking import BookingRequest, Pending
 from app.resources import chat_fix, chat_ledger, chat_levels
@@ -58,6 +58,7 @@ from app.resources.chat_ledger import LogRequest
 from app.resources.chat_levels import Question
 from app.voting import chat_proposal, vote_chat
 from app.voting.chat_proposal import Draft
+from app.voting.models import Proposal
 from app.voting.vote_chat import BallotRequest, CancelRequest, VoteRequest
 
 log = logging.getLogger("commons.assistant")

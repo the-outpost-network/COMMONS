@@ -14,10 +14,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.badges.models import BadgeRule
 from app.base import community
 from app.base import decision_log as dl
 from app.base.main import create_app
-from app.models import BadgeRule, ConfigKV, DecisionLog
+from app.base.models import ConfigKV, DecisionLog
 from app.rentals import bookables
 from app.resources import categories
 
