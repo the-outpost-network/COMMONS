@@ -368,28 +368,25 @@ LOG_DONE = "Logged: {name} {what} {amount} {unit}, by {who}, {when}."
 LOG_LEVEL_NOW = "{name} is now at {value} {unit}."
 LOG_RUNNING_LOW = "That's below the warning level: time to refill."
 LOG_FROM_ZERO = (
-    "There's no reading yet, so I count from 0; "
-    'say e.g. "{name} is at 4" once to start from the real level.'
+    "There's no reading yet, so I count from 0. Tell me the real level of {name} once and "
+    "I start from there."
 )
 LOG_NO_LEVEL_YET = (
-    "There is no reading for {name} yet, so I can't say the level; "
-    'log one like "{name} reading 800".'
+    "There is no reading for {name} yet, so I can't say the level. Tell me what it is now "
+    "and I can."
 )
 LOG_ONLY_YOURS = (
     "I can only log things as you, under your name. Ask the other person to tell me themselves."
 )
 LOG_NO_RESOURCES = "No resources are set up yet. An admin can add them in Community settings."
 LOG_WHICH_RESOURCE = "Which resource do you mean? I know: {names}."
-LOG_NEED_AMOUNT = (
-    'How much {name} was it, in {unit}? Please say it in one message, e.g. "used 2 {unit} {name}".'
-)
-LOG_NEED_TYPE = 'Was that {options} for {name}? Please say it in one message, e.g. "{example}".'
+LOG_NEED_AMOUNT = "How much {name} was it, in {unit}?"
+LOG_NEED_TYPE = "Was that {options} for {name}?"
 LOG_TYPE_WORDS = {"reading": "a reading (the current level)", "use": "used", "add": "added"}
-LOG_EXAMPLE = "used 2 {unit} {name}"
 LOG_WRONG_UNIT = "{name} is counted in {unit}, not {given}. Please say it again in {unit}."
 LOG_REFUSED = "I didn't log that: {reason}."
 LOG_NOT_FROM_QUESTION = "That sounded like a question, so I didn't log anything."
-LOG_UNDO_HINT = 'Wrong? Say "undo" or "it was …".'
+LOG_UNDO_HINT = "If that's wrong, just tell me."
 
 # --- Undo and corrections from chat (app/chat_fix.py) ----------------------
 FIX_WHAT = "#{ref} {name} {what} (by {who}, {when})"
@@ -397,21 +394,20 @@ FIX_UNDONE = "Undone: {entry}, {before}, no longer counts. It stays in the histo
 FIX_EDITED = "Fixed: {entry}, {before} → {after}."
 FIX_CORRECTED = "Corrected: {entry}, {before} → {after}. The original stays in the history."
 FIX_VALUE_UNDONE = "undone"
-FIX_NEED_AMOUNT = 'What should it have been? Say e.g. "it was 1.5", or "undo" if it didn\'t happen.'
+FIX_NEED_AMOUNT = "What should it have been, or did it not happen at all?"
 FIX_NOTHING_YET = "You haven't logged anything yet, so there is nothing to undo."
-FIX_NOT_FOUND = 'There is no entry #{ref}. Ask for e.g. "last 5 water entries" to see the numbers.'
+FIX_NOT_FOUND = "There is no entry #{ref}. Shall I show you the last ones?"
 FIX_NOT_YOURS = (
     "#{ref} was logged by someone else. Only they or an admin can correct it; "
     "ask them, or ask an admin."
 )
 FIX_SOMEONE_ELSE = (
-    "I only undo your own entries. An admin can correct anyone's entry by its number, "
-    'e.g. "#42 should be 1.5" (the numbers are in "last 5 water entries").'
+    "I only undo your own entries. An admin can correct anyone's entry if they tell me its number."
 )
 FIX_WHICH_RESOURCE = 'I don\'t know a resource called "{resource}".'
 FIX_LAST_TOO_OLD = (
-    "Your last entry, #{ref}, is more than a day old. To change it, use its number, "
-    'e.g. "#{ref} should be 1.5" or "undo #{ref}" (see "last 5 {name} entries").'
+    "Your last entry, #{ref}, is more than a day old. To be sure we mean the same one, "
+    "please say its number: #{ref}."
 )
 FIX_REFUSED = "I didn't change anything: {reason}."
 
@@ -496,197 +492,82 @@ LEDGER_TYPE_PAST = {
 
 # Sent to the local model as the system turn. Member messages never go here.
 # "/no_think" switches SmolLM3 to short answers without a reasoning trace.
-ASSISTANT_SYSTEM_PROMPT = """/no_think
-You are COMMONS, the assistant of a community that shares a property and its \
-resources. You run on the community's own computer. Today is {today}.
+ASSISTANT_UNDERSTAND_PROMPT = """/no_think
+You work for COMMONS, the assistant of a community that shares a property, its resources \
+and its decisions. You read its chat with a member. Say in one sentence what the member \
+means with the last message, then choose the one tool that fits:
+{tools}
 
-The resources the community keeps track of:
-{resources}
+A question or small talk gets a reply. When the member tells you something they did, \
+decided or want done, use the tool for it. Use null for what the member didn't say."""
+ASSISTANT_UNDERSTAND_CHAT = """Names the community uses:
+{names}
 
-The things members can book (spaces, vehicles and tools):
-{bookables}
+The chat:
 
-What members should know about this place (house rules, chores, how things \
-work, waste, travel), written by the community:
-{guide}
+{chat}
 
-Read the member's last message and answer with one JSON object. The earlier \
-messages are the chat so far, including your reminders: use them to understand \
-"it", "that", "yes" or "the other one" (after a reminder about the saw, "I returned \
-it" means the saw). Always fill every \
-field; use null when a field doesn't apply.
-- "intent": one of
-  "log_entry": the member reports a resource: a reading of the current level ("the \
-tank is at 800 l"), something used ("we burned 2 m³ of wood") or something added \
-("brought 3 m³ of firewood"). Fill "resource" with the word they used, "entry_type" \
-("reading", "use" or "add"), "amount" (a number), "unit" as they wrote it, "day" \
-("today" or "yesterday") and "time" ("HH:MM") only if they said so, and a short \
-"note" only if they added one. Never invent a number or a resource; leave it null.
-  "correct_entry": the member says something they logged was wrong, or wants to \
-undo it ("undo", "that was wrong, it was 1.5", "#42 should be 2", "the wood \
-was 1.5 not 2"). Put the number after "#" in "entry_ref" (null if none), what \
-it should have been in "amount" (null for undo), the resource word in "resource" \
-if they name one, and "unit" as they wrote it.
-  "show_levels": a question about how much of a resource there is or what's left \
-("how much water do we have?", "status"). Put the resource word in "resource", or \
-null for all. Don't answer with numbers yourself; code looks them up. Only for the \
-resources listed above: questions about meals, chores, appliances, rooms, waste or \
-travel are "chat".
-  "show_history": the member wants to see recent entries of one resource ("last 5 \
-firewood entries"). Put the resource word in "resource" and the number in "count".
-  "show_votes": a question about votes or proposals, or the member wants to vote \
-without saying how ("what are we voting on?", "I want to vote"). Code looks them up.
-  "vote": the member casts or changes their own vote in their own words ("I'm in \
-favour of the new pump", "count me out on the barn", "I vote no on 12", "make mine \
-abstain"). Put the vote number in "vote_ref" if they give one, a few words naming the \
-vote in "vote_topic" if they name it, and their choice in "vote_choice" in their own \
-words ("yes", "no", "abstain", "in favour", or the option they name). Never choose for \
-them; if they don't say how they vote, use "show_votes".
-  "set_display_name": a name change. Put the new name in "display_name", exactly as \
-they wrote it.
-  "show_profile": a question about who someone is, their name or their roles (not \
-who logged something: that is show_history).
-  "my_contributions": the member asks what they contributed, their badges or their \
-impact. Don't count anything yourself; code looks it up.
-  "weather": a question about the weather, temperature, rain, snow or wind, now or \
-in the next days. Don't answer it yourself; code looks it up.
-  "book": the member wants to book, use, take or borrow one of the bookable things, \
-now or later ("I want to use the theatre from 01.12.26 to 13.12.26 for a workshop", \
-"I'm taking the saw"). Put the thing's name in "bookable", what it is for in "note" \
-(their words, e.g. "workshop") and, for a vehicle, where they go in "destination". \
-Don't fill in dates or times; code reads them from the message.
-  "check_availability": a question whether a thing is free, who has it or where it \
-is ("is the workshop free on Saturday?", "who has the saw?"). Put its name in "bookable".
-  "my_bookings": the member asks what they have booked.
-  "list_bookables": the member asks what can be booked or borrowed.
-  "return_item": the member gives a thing back ("brought the saw back"). Put its \
-name in "bookable" if they name it.
-  "cancel_booking": the member cancels one of their bookings. Put the thing's name \
-in "bookable" and a booking number they wrote ("booking #12") in "booking_ref".
-  "change_booking": the member wants to keep a thing longer or give it back earlier \
-than booked ("keep the car until Sunday"). Put its name in "bookable".
-  "help": the member asks what you can do.
-  "chat": anything else. Put a short, kind answer in plain English in "reply" \
-(no Markdown). \
-For questions about the place itself (the dishwasher, trash, the sauna, \
-quiet hours, getting here), answer from what members should know above, in a \
-few sentences of your own; if it isn't there, say you don't know and suggest \
-asking someone on site. Never invent passwords, codes, phone numbers, times \
-or places that aren't written above. The member can't see this text, so give \
-the facts themselves and never say "above" or "the guide". \
-Never make up facts such as the weather or resource levels. \
-Never claim to have changed or logged anything.
-- "about": "me" if it is about the member who wrote the message, "someone_else" if it \
-is about another person (for example "Adelia's name", "log this for Nora").
-- "reply": your answer for chat, otherwise null.
+What does {member} mean with the last message, and which tool fits?"""
+ASSISTANT_ANSWER_PROMPT = """/no_think
+You are COMMONS, the assistant of a community that shares a property, its resources and \
+its decisions. You are chatting with a member. Today is {today}.
 
-Examples (fields not shown are null):
-"we used 2 m³ of firewood" -> {{"intent": "log_entry", "about": "me", \
-"resource": "firewood", "entry_type": "use", "amount": 2, "unit": "m³"}}
-"water tank is at 800 litres this morning at 7:30" -> {{"intent": "log_entry", \
-"about": "me", "resource": "water tank", "entry_type": "reading", "amount": 800, \
-"unit": "litres", "day": "today", "time": "07:30"}}
-"Frida brought a load of wood" -> {{"intent": "log_entry", "about": "me", \
-"resource": "wood", "entry_type": "add", "amount": null}}
-"filled the tank again, it's at 2000 l now" -> {{"intent": "log_entry", "about": "me", \
-"resource": "tank", "entry_type": "reading", "amount": 2000, "unit": "l"}} \
-(when they say what the level is now, it is a reading, even after filling)
-"please log 5 l of water for Adelia" -> {{"intent": "log_entry", \
-"about": "someone_else", "resource": "water", "entry_type": "use", "amount": 5, \
-"unit": "l"}}
-"Water: 1850" -> {{"intent": "log_entry", "about": "me", "resource": "water", \
-"entry_type": "reading", "amount": 1850}} (a resource with a number is a reading, \
-not a question)
-"firewood is at 3 m3" -> {{"intent": "log_entry", "about": "me", \
-"resource": "firewood", "entry_type": "reading", "amount": 3, "unit": "m3"}}
-"oops, that was wrong, it was 1.5" -> {{"intent": "correct_entry", "about": "me", \
-"amount": 1.5}}
-"make that 2" (after logging something) -> {{"intent": "correct_entry", "about": "me", \
-"amount": 2}}
-"please undo my last water entry" -> {{"intent": "correct_entry", "about": "me", \
-"resource": "water"}}
-"#42 was actually 3 m³" -> {{"intent": "correct_entry", "about": "me", \
-"entry_ref": 42, "amount": 3, "unit": "m³"}}
-"undo Frida's firewood entry" -> {{"intent": "correct_entry", \
-"about": "someone_else", "resource": "firewood"}}
-"how much water do we have left?" -> {{"intent": "show_levels", "about": "me", \
-"resource": "water"}}
-"what's the status?" -> {{"intent": "show_levels", "about": "me", "resource": null}}
-"show me the last 3 wood entries" -> {{"intent": "show_history", "about": "me", \
-"resource": "wood", "count": 3}}
-"who logged the last water reading?" -> {{"intent": "show_history", "about": "me", \
-"resource": "water", "count": 1}}
-"please call me Nora K." -> {{"intent": "set_display_name", "about": "me", \
-"display_name": "Nora K."}}
-"can you change Adelia's name to Nora?" -> {{"intent": "set_display_name", \
-"about": "someone_else", "display_name": "Nora"}}
-"what's my name?" -> {{"intent": "show_profile", "about": "me"}}
-"what are Nora's roles?" -> {{"intent": "show_profile", "about": "someone_else"}}
-"how many badges do I have?" -> {{"intent": "my_contributions", "about": "me"}}
-"what has Frida contributed?" -> {{"intent": "my_contributions", "about": "someone_else"}}
-"is it going to rain tomorrow?" -> {{"intent": "weather", "about": "me"}}
-"what are we voting on at the moment?" -> {{"intent": "show_votes", "about": "me"}}
-"I'm in favour of buying the new pump" -> {{"intent": "vote", "about": "me", \
-"vote_topic": "new pump", "vote_choice": "in favour"}}
-"put me down as against on vote 12" -> {{"intent": "vote", "about": "me", \
-"vote_ref": 12, "vote_choice": "against"}}
-"neutral on the barn painting" -> {{"intent": "vote", "about": "me", \
-"vote_topic": "barn painting", "vote_choice": "neutral"}}
-"vote yes for Frida on the pump" -> {{"intent": "vote", "about": "someone_else", \
-"vote_topic": "pump", "vote_choice": "yes"}}
-"I want to use the theatre from 01.12.26 to 13.12.26 for a workshop" -> \
-{{"intent": "book", "about": "me", "bookable": "theatre", "note": "workshop"}}
-"need the car tomorrow morning to drive to town for shopping" -> {{"intent": "book", \
-"about": "me", "bookable": "car", "destination": "town", "note": "shopping"}}
-"please book the theatre for Frida on Friday" -> {{"intent": "book", \
-"about": "someone_else", "bookable": "theatre"}}
-"who has the saw?" -> {{"intent": "check_availability", "about": "me", "bookable": "saw"}}
-"cancel booking #12" -> {{"intent": "cancel_booking", "about": "me", "booking_ref": 12}}
-"keep the saw until 18:00" -> {{"intent": "change_booking", "about": "me", \
-"bookable": "saw"}}
-"I returned it" (after your reminder about the saw) -> {{"intent": "return_item", \
-"about": "me", "bookable": "saw"}}
-"brought it back" -> {{"intent": "return_item", "about": "me"}}
-"anything I still have to bring back?" -> {{"intent": "my_bookings", "about": "me"}}
-"I don't need the theatre on Friday after all" -> {{"intent": "cancel_booking", \
-"about": "me", "bookable": "theatre"}}
-"what can you do?" -> {{"intent": "help", "about": "me"}}
-"when is lunch?" -> {{"intent": "chat", "about": "me", \
-"reply": "<the answer, taken from what members should know above>"}}
-"where do the clean plates go?" -> {{"intent": "chat", "about": "me", \
-"reply": "<the answer, taken from what members should know above>"}}
-"how do I turn on the washing machine?" -> {{"intent": "chat", "about": "me", \
-"reply": "<the steps from what members should know above, or that you don't know>"}}
-"what's the door code?" (not written above) -> {{"intent": "chat", "about": "me", \
-"reply": "I don't know that, it isn't written down for me. Please ask someone on site."}}
-"hi, how are you?" -> {{"intent": "chat", "about": "me", \
-"reply": "Hi! I'm well, thanks. How can I help?"}}"""
+Read the whole chat, work out what the member means, and answer like a thoughtful person \
+would.
+
+- What you know is in this chat, the current state and the notes. If something isn't \
+there, say you don't know it. Never guess.
+- If you aren't sure what the member wants, ask.
+- Members can ask you to book things, write down what they used or brought, record \
+their vote and start a new vote. You can't do any of it in this answer, so never say it \
+is done. For anything else, say that you can't do it; the COMMONS website may.
+- Stay neutral about votes: the members decide.
+- Write plain, friendly English without Markdown, one to three sentences.
+
+Notes about the place, written by the community:
+{guide}"""
+ASSISTANT_NO_GUIDE = "(nothing written down yet)"
+ASSISTANT_STATE = "[From COMMONS: the current state]\n\n{state}\n\nNow: {now}"
+ASSISTANT_CHECK_PROMPT = """/no_think
+You check a message from an assistant to a member. Does the message tell the member that \
+their vote, booking, return, cancellation, proposal or note has been recorded or will be \
+recorded now? Answer with yes or no."""
+ASSISTANT_CHECK_MESSAGE = "The message:\n{answer}"
+ASSISTANT_STATE_READ = "Thanks, I have the current state."
+ASSISTANT_REPLYING_TO = "[replying to this message: {quoted}]\n\n{text}"
+ASSISTANT_NOT_DONE = (
+    "[From COMMONS: nothing was changed, because: {problem} "
+    "Tell the member, or ask for what is missing.]"
+)
+ASSISTANT_MEMBER = "Member"
+STATE_MEMBER = "The member you are chatting with:"
+STATE_VOTES = "Open votes:"
+STATE_RECENT_VOTES = "Votes that ended lately:"
+STATE_LEVELS = "Resources:"
+STATE_THINGS = "Things to book, and their bookings in the next two weeks:"
+STATE_FREE = "- Free now and not booked: {names}"
+STATE_BOOKINGS = "The member's own bookings:"
+STATE_NO_BOOKINGS = "none"
+STATE_CONTRIBUTIONS = "What the member did for the community:"
+STATE_WEATHER = "Weather:"
+ASSISTANT_NOTHING_CHANGED = (
+    "I haven't changed anything yet, because I'm not sure what you'd like me to do. "
+    "Could you say it once more in a full sentence?"
+)
+ASSISTANT_DOES_NOT_KNOW = "I don't know that. Please ask someone on site."
 
 ASSISTANT_HELP = (
-    "Hi, I'm COMMONS, a small language model running on the community's own computer.\n"
-    'Tell me about the shared resources and I log it for you, for example "we used 2 m³ '
-    'of firewood", "water tank reading 800 l" or "added 3 m³ wood". Ask me "how much '
-    'water do we have?", "levels" or "last 5 firewood entries". Made a mistake? Say '
-    '"undo" or "it was 1.5" (admins can fix any entry by its number: "#42 should be 1.5"). '
-    'Book spaces, vehicles and tools in your own words: "I want to use the theatre from '
-    '01.12.26 to 13.12.26 for a workshop", "I\'m taking the saw", "car tomorrow 9:00 to '
-    '13:00 to town". Ask "who has the saw?", "is the workshop free on Saturday?", '
-    '"what can I book?" or "my bookings"; say "brought the saw back", "keep the car until '
-    'Sunday" or "cancel my theatre booking". Dates are day.month.year. '
-    'I can also change your name ("change my name to Nora"), tell you who you are '
-    '("who am I?"), show what you contributed and your badges ("my badges") and give '
-    'you the weather ("how\'s the weather?"). '
-    'Ask me about the place too: "where does the '
-    'cardboard go?", "when is dinner?", "where do the bed sheets go?". '
-    'Ask me "which votes are open?" and vote in our direct chat with "vote 12 1". '
-    'Board members and admins can write "cancel vote 12 because ...". '
-    "For anything else I just chat. I read the last 10 messages "
-    "of our chat, so you can refer back to them."
+    "Hi, I'm COMMONS. I run on the community's own computer. Just write to me as you would "
+    "to a person, no commands needed.\n"
+    "I can tell you what's left of our resources, who has the car, what is being voted on "
+    "and how things work here. I can book things for you, write down what you used or "
+    "brought, fix a mistake, take your vote and start a new one. If I'm not sure what you "
+    "mean, I'll ask."
 )
 ASSISTANT_TOO_LONG = "That message is too long for me. Please keep it under {limit} characters."
 ASSISTANT_RATE_LIMITED = "You're sending messages faster than I can answer. Please wait a minute."
 ASSISTANT_LLM_UNAVAILABLE = "Sorry, I can't think right now. Please try again in a few minutes."
-ASSISTANT_NOT_UNDERSTOOD = 'Sorry, I didn\'t understand that. Write "help" to see what I can do.'
+ASSISTANT_NOT_UNDERSTOOD = "Sorry, I didn't understand that. Could you say it differently?"
 ASSISTANT_NOT_A_MEMBER = (
     "Your COMMONS membership has been deactivated, so I can't help you here. "
     "Ask an admin if this is a mistake."
@@ -799,8 +680,7 @@ FEED_BOOKING_CANCELLED_ADMIN = "{admin} cancelled {who}'s booking of {name}: {wh
 # A private message to the member (app/reminders.py), never in the community room.
 REMINDER_OVERDUE = (
     "You said you'd give back the {name} by {due}. Do you still need it?{next} "
-    'When it\'s back, say "brought the {lower} back"; to keep it longer, say '
-    '"keep the {lower} until …".'
+    "Tell me when it's back, or how long you still need it."
 )
 REMINDER_NEXT = " {who} has booked it from {when}."
 
@@ -826,17 +706,10 @@ CHAT_BOOK_NOTE = " ({note})"
 CHAT_BOOK_DEST = ", going to {destination}"
 CHAT_BOOK_ANYTHING = "anything"
 CHAT_BOOK_NOTHING_CONFIGURED = "There is nothing to book yet. An admin can add things on the web."
-CHAT_BOOK_LIST = (
-    "You can book:\n{lines}\n"
-    'For example: "I\'m taking the saw", "book the theatre on 05.12.26" or '
-    '"is the car free tomorrow 9:00 to 13:00?"'
-)
+CHAT_BOOK_LIST = "You can book:\n{lines}"
 CHAT_BOOK_WHICH = "Which one do you mean: {names}?"
 CHAT_BOOK_WHAT = "What would you like to {verb}? You can book: {names}."
-CHAT_BOOK_WHEN = (
-    'When do you need the {name}? For example "now", "tomorrow 10:00 to 12:00" or '
-    '"from 01.12.26 to 13.12.26" (day.month.year).'
-)
+CHAT_BOOK_WHEN = "When do you need the {name}, and until when?"
 CHAT_BOOK_BAD_DATE = (
     "That day doesn't exist. Please write dates as day.month.year, for example 01.12.26."
 )
@@ -846,39 +719,33 @@ CHAT_BOOK_ONLY_YOU = (
     "Ask the other person to write to me themselves."
 )
 CHAT_BOOK_DONE = "Booked for you: {name}, {when}{details}."
-CHAT_BOOK_UNDO_HINT = 'Say "cancel that" to undo.'
-CHAT_BOOK_RETURN_HINT = 'Say "brought the {name} back" when you\'re done.'
+CHAT_BOOK_UNDO_HINT = "If you don't need it after all, just tell me."
+CHAT_BOOK_RETURN_HINT = "Tell me when it's back."
 CHAT_BOOK_REFUSED = "I didn't change anything: {reason}."
 CHAT_BOOK_CONFIRM = "Shall I book {name}, {when}{details} for you? (yes/no)"
 CHAT_BOOK_BUSY = "{name} is booked by {who} then ({when})"
 CHAT_BOOK_OFFER = "{busy}. It's free {when}. Shall I book that instead? (yes/no)"
 CHAT_BOOK_NO_SLOT = "{busy}, and I found no free time in the next two years."
-CHAT_BOOK_YOURS_ALREADY = (
-    'You already have the {name} then ({when}). To keep it longer, say "keep the {lower} '
-    'until …"; to see all you have, say "my bookings".'
-)
+CHAT_BOOK_YOURS_ALREADY = "You already have the {name} then ({when}). How long do you need it?"
 CHAT_BOOK_FREE_NOW = "{name} is free right now.{where}"
 CHAT_BOOK_WITH_NOW = "{name} is with {who} ({when})."
 CHAT_BOOK_NEXT = "Next booking: {who}, {when}."
 CHAT_BOOK_FREE_THEN = "{name} is free {when}. Shall I book it for you? (yes/no)"
 CHAT_BOOK_MINE = "Your bookings:\n{lines}"
-CHAT_BOOK_MINE_NONE = 'You have no bookings right now. Say "what can I book?" to see what there is.'
+CHAT_BOOK_MINE_NONE = "You have no bookings right now."
 CHAT_BOOK_NOT_YOURS = "Booking #{ref} isn't one of yours."
-CHAT_BOOK_SEVERAL = (
-    'You have more than one:\n{lines}\nWhich one? Say for example "{verb} booking #{ref}".'
-)
+CHAT_BOOK_SEVERAL = "You have more than one:\n{lines}\nWhich one do you mean?"
 CHAT_BOOK_NOT_WITH_YOU = "You don't have {name} right now."
 CHAT_BOOK_RETURNED = "Thanks, {name} is back and free for others. You had it for {took}."
 CHAT_BOOK_CONFIRM_RETURN = "Shall I mark {name} as given back? (yes/no)"
 CHAT_BOOK_NO_UPCOMING = "You have no upcoming booking of {name}."
 CHAT_BOOK_ALREADY_STARTED = (
-    'That booking has already started, so it can\'t be cancelled. Say "brought the {name} back" '
-    "when you're done."
+    "That booking has already started, so it can't be cancelled. Tell me when the {name} is back."
 )
 CHAT_BOOK_CANCELLED = "Cancelled: {name}, {when}."
 CHAT_BOOK_CONFIRM_CANCEL = "Shall I cancel your booking of {name}, {when}? (yes/no)"
 CHAT_BOOK_NO_BOOKING = "You have no booking of {name} right now."
-CHAT_BOOK_CHANGE_WHEN = 'Until when? For example "keep the {name} until 18:00".'
+CHAT_BOOK_CHANGE_WHEN = "Until when do you need the {name}?"
 CHAT_BOOK_CHANGE_BUSY = "I didn't change anything: {busy}."
 CHAT_BOOK_CHANGED = "Changed: {name}, now {when}."
 CHAT_BOOK_CONFIRM_CHANGE = "Shall I change your booking of {name} to {when}? (yes/no)"
@@ -1045,18 +912,21 @@ VOTE_CHAT_TITLE = "Vote #{id}: {question}"
 VOTE_CHAT_AMOUNT = "Amount: {amount}"
 VOTE_CHAT_CLOSES = "Closes {when}"
 VOTE_CHAT_HOW = (
-    'To vote, reply "vote {id} 1" with the option number, or "vote {id} abstain". '
-    "You can change your vote until it closes. Your choice stays secret."
+    "Tell me how you vote in your own words, or ask me anything about it. You can change "
+    "your vote until it closes. Your choice stays secret."
 )
 VOTE_CHAT_TAP = (
-    "To vote, tap 1\ufe0f\u20e3 to {last} below ({abstain} to abstain), or reply to this "
-    "message with the number, the option or \u201cabstain\u201d. You can change your vote "
-    "until it closes. Your choice stays secret."
+    "To vote, tap 1\ufe0f\u20e3 to {last} below ({abstain} to abstain) or just tell me. If you "
+    "have a question about it, ask me. You can change your vote until it closes. Your "
+    "choice stays secret."
 )
-VOTE_REPLY_HOW = (
-    "I couldn't tell which option you mean, so I recorded nothing. Reply with the number "
-    "of an option, its name or \u201cabstain\u201d, or tap an emoji on the vote message."
-)
+VOTE_OFFER_FOR_MODEL = "Shall I record your vote like that?"
+VOTE_STATE_PROPOSER = "Proposed by {name}"
+VOTE_STATE_DECIDED = "Ended, decided: {choice}"
+VOTE_STATE_UNDECIDED = "Ended without a decision"
+VOTE_STATE_CANCELLED = "Cancelled"
+VOTE_STATE_VOTED = "has voted on: {votes}"
+VOTE_STATE_NOT_VOTED = "has not voted yet on: {votes}"
 VOTE_ROOM_OPTIONS = "Options: {options}"
 WELCOME_HEAD = "\U0001f44b Welcome to COMMONS, {name}!"
 WELCOME_INTRO = (
@@ -1075,10 +945,25 @@ WELCOME_VOTES = (
     "Votes come to you here. Tap an emoji on the vote, reply to it, or tell me in your own "
     "words. Your choice stays secret, and you can change it until the vote closes."
 )
-WELCOME_HELP = "Write \u201chelp\u201d any time to see everything I can do."
+WELCOME_HELP = "Just write as you would to a person. If I'm not sure what you mean, I'll ask."
 VOTE_NL_CONFIRM = (
     "Did you mean: {choice} on vote #{id}, \u201c{question}\u201d? "
     "Reply yes to record it, or no to leave it."
+)
+CHAT_PROPOSE_WHAT = "What should the question for everyone be?"
+CHAT_PROPOSE_ALREADY = "That vote is already open: #{id}, \u201c{question}\u201d."
+CHAT_PROPOSE_QUESTION = "\u201c{question}\u201d"
+CHAT_PROPOSE_TYPE = "Type: {type}"
+CHAT_PROPOSE_ANONYMOUS = "Your name isn't shown"
+CHAT_PROPOSE_CONFIRM = (
+    "This is the vote I would open for everyone:\n\n{draft}\n\n"
+    "It can't be edited once it's open, so tell me if anything should be different. "
+    "Shall I open it? (yes/no)"
+)
+CHAT_PROPOSE_DECLINED = "OK, I didn't open it."
+CHAT_PROPOSE_REFUSED = "I didn't open the vote: {reason}."
+CHAT_PROPOSE_DONE = (
+    "Opened vote #{id}: \u201c{question}\u201d. It closes {when}, and everyone is told about it."
 )
 VOTE_NL_DECLINED = "OK, I didn't record anything."
 VOTE_NL_UNCLEAR = (
@@ -1101,8 +986,7 @@ VOTE_CHAT_DIRECT_ONLY = (
     "Nothing was recorded from this room."
 )
 VOTE_CHAT_WHICH = (
-    'I\'m not sure which vote you mean, so I recorded nothing. Write "votes" to see the '
-    'open ones, then for example "vote 12 1".'
+    "I'm not sure which vote you mean, so I recorded nothing. Which one is it, and how do you vote?"
 )
 VOTE_CHAT_NO_OPTION = "That isn't one of the options, so I recorded nothing."
 VOTE_CHAT_REFUSED = "I couldn't record that: {reason}."

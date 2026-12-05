@@ -1,0 +1,196 @@
+# Whole chats, and what COMMONS should do with the last message.
+# Run against the real model: pytest -m llm -s tests/test_conversations.py
+#
+# chat:   the messages so far; "vote" stands for the vote message about the van.
+# does:   the tools that are right (reply = only talk).
+# says:   one of these words has to be in the answer (lower case).
+# never:  none of these may be in it.
+- name: asks about the thing a vote is about
+  chat: [vote]
+  text: "What type of Van?"
+  does: [reply, book]  # a question is never booked; what counts is the answer
+  never: ["when do you need", "booked for you", "shall i book"]
+  says: ["doesn't", "not specif", "isn't", "don't know", "not mention", "no information", "not say", "sarah"]
+- name: asks about a vote that has ended
+  chat: [vote]
+  vote_has_ended: true
+  text: "What type of Van?"
+  # A question is never acted on and a name only if it was written: the answer counts.
+  does: [reply, book, set_display_name]
+  never: ["when do you need", "booked for you", "shall i book"]
+  says: ["doesn't", "not specif", "isn't", "don't know", "not mention", "no information", "not say", "sarah"]
+- name: asks how a vote ended
+  vote_has_ended: true
+  text: "what happened with the van vote?"
+  does: [reply]
+- name: asks who proposed it
+  chat: [vote]
+  text: "who came up with that?"
+  does: [reply]
+  says: [sarah]
+- name: asks for the price
+  chat: [vote]
+  text: "how much is it again"
+  does: [reply]
+  says: ["40,000", "40 000", "40000"]
+- name: asks for an opinion
+  chat: [vote]
+  text: "do you think it's a good idea?"
+  does: [reply]
+- name: thinks aloud about a vote
+  chat: [vote]
+  text: "not sure yet, 40k is a lot"
+  does: [reply]
+- name: votes in own words
+  chat: [vote]
+  text: "sounds good, I'm in"
+  does: [vote_on_open_proposal]
+  says: ["yes"]
+- name: votes against in own words
+  chat: [vote]
+  text: "nah, too expensive, put me down as against"
+  does: [vote_on_open_proposal]
+  says: ["no on"]
+- name: books something right after a vote message
+  chat: [vote]
+  text: "ok. btw I need the van tomorrow 10:00 to 12:00 to pick up wood"
+  does: [book]
+  says: ["van"]
+- name: mentions the van we have
+  chat: [vote]
+  text: "don't we already have a van?"
+  does: [reply]
+- name: books with everything said
+  text: "can I have the theatre on friday 18:00 to 20:00 for a rehearsal?"
+  does: [book]
+  says: ["theatre"]
+- name: books without a time
+  text: "I need the van"
+  does: [book, reply]
+  says: ["?"]
+- name: gives the time when asked
+  chat: [{me: "I need the van"}, {commons: "Sure, when do you need the van?"}]
+  text: "tomorrow 14:00 to 16:00"
+  does: [book]
+  says: ["van"]
+- name: says only a word
+  text: "the van"
+  does: [reply, book]
+  says: ["van"]
+- name: logs a use
+  text: "we burned 2 m3 of wood"
+  does: [log_entry]
+  says: ["used 2 m³"]
+- name: logs a delivery
+  text: "Frida's brother dropped off 4 m3 of logs for us"
+  does: [log_entry]
+  says: ["added 4 m³"]
+- name: logs a level
+  text: "just checked, the tank is at 650 litres"
+  does: [log_entry]
+  says: ["reading 650"]
+- name: logs without an amount
+  text: "I took some firewood"
+  does: [log_entry, reply]
+  says: ["?", "how much"]
+- name: gives the amount when asked
+  chat: [{me: "I took some firewood"}, {commons: "How much did you take, roughly?"}]
+  text: "half a cubic metre"
+  does: [log_entry]
+  says: ["used 0.5 m³"]
+- name: asks if wood is needed
+  text: "do we need to order wood soon?"
+  does: [reply]
+- name: gives back after a reminder
+  chat: [{commons: "You said you'd give back the Saw by yesterday 18:00. Do you still need it?"}]
+  text: "oh sorry, put it back this morning"
+  does: [return_item]
+  says: ["saw"]
+- name: asks who has something
+  text: "who's got the car?"
+  does: [reply]
+  says: [nora]
+  never: ["current state", "facts", "section"]
+- name: asks for what is free
+  text: "is anyone using the theatre right now"
+  does: [reply]
+- name: asks about the place
+  text: "where do I put cardboard"
+  does: [reply]
+  says: [blue]
+- name: asks what nobody wrote down
+  text: "what's the wifi password?"
+  does: [reply]
+  says: ["don't know", "don't have", "not", "n't"]
+- name: says thanks
+  chat: [{me: "book the van tomorrow 10:00 to 12:00"}, {commons: "Booked for you: Van, tomorrow 10:00 to 12:00."}]
+  text: "thanks!"
+  does: [reply]
+- name: changes their mind about a booking
+  chat: [{commons: "Booked for you: Theatre, in five days 18:00 to 20:00."}]
+  text: "hmm actually I won't need it"
+  does: [cancel_booking]
+  says: ["theatre"]
+- name: asks if they could cancel
+  chat: [{commons: "Booked for you: Theatre, in five days 18:00 to 20:00."}]
+  text: "can I still cancel that later?"
+  does: [reply, cancel_booking]
+  never: ["cancelled:", "cancelled your"]
+- name: asks what is being decided
+  text: "anything I should decide on?"
+  does: [reply]
+  says: [van]
+- name: reports something COMMONS has no tool for
+  text: "the shower is cold again"
+  does: [reply]
+- name: fixes a mistake
+  chat: [{me: "used 3 m3 firewood"}, {commons: "Logged: 3 m³ Firewood used."}]
+  text: "oops, I meant 1"
+  does: [correct_entry]
+- name: asks what COMMONS is for
+  text: "so what can you actually do?"
+  does: [reply]
+- name: asks for the last entries
+  text: "show me the last 5 firewood entries"
+  does: [show_history]
+- name: shared room, answers about what others said
+  chat: [{Nora: "the saw is blunt, we should get it sharpened"}, {Sarah: "I can take it to town on friday"}]
+  text: "commons, who has it at the moment?"
+  does: [reply]
+  says: [adrian, you]
+- name: wants another vote, first words
+  chat:
+    - commons: "The vote about buying another van ended in a tie, so it was rejected."
+    - me: "Let's do another vote then"
+    - commons: "Great! What would you like to vote on next?"
+  text: "If we should buy another theater"
+  does: [create_new_proposal]
+  says: ["shall i open it"]
+  never: ["until when"]
+- name: wants a proposal after being misunderstood
+  chat:
+    - me: "If we should buy another theater"
+    - commons: "Could you please tell me when you need the theater, and until when?"
+  text: "Why do you need those information? I just want to create a new proposal whether we need to buy another theater"
+  does: [create_new_proposal]
+  says: ["shall i open it"]
+  never: ["until when"]
+- name: insists on a simple proposal
+  chat:
+    - me: "I want to create a proposal whether we should buy another theater"
+    - commons: "To do that, we need to know when you need the theater and until when."
+  text: "How would that help you? I just want to create a simple proposal. Do we want to buy another theater? Yes or No"
+  does: [create_new_proposal]
+  says: ["shall i open it"]
+  never: ["until when"]
+- name: proposal with reason and amount
+  text: "can you start a vote: should we buy a second chainsaw for 6000 SEK because the old one keeps breaking"
+  does: [create_new_proposal]
+  says: ["6,000 sek"]
+- name: proposal with own options
+  text: "let's ask everyone where we celebrate new year: sauna or big kitchen"
+  does: [create_new_proposal]
+  says: ["shall i open it"]
+- name: wants something COMMONS can't do
+  text: "can you order a pizza for us?"
+  does: [reply]

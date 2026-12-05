@@ -41,6 +41,7 @@ class AppClient:
         *,
         direct: bool = False,
         reply_to: str | None = None,
+        quoted: str = "",
     ) -> str:
         body: dict[str, Any] = {
             "sender": sender,
@@ -50,8 +51,10 @@ class AppClient:
         }
         if direct:
             body["direct"] = True
-            if reply_to:
-                body["reply_to"] = reply_to
+        if reply_to:
+            body["reply_to"] = reply_to
+        if quoted:
+            body["quoted"] = quoted
         try:
             resp = await self._http.post(
                 self._url,

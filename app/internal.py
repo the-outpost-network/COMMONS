@@ -43,10 +43,13 @@ ServiceToken = Annotated[None, Depends(require_service_token)]
 
 
 class ChatLine(BaseModel):
-    """One earlier message of the chat: from the member ("user") or from COMMONS."""
+    """One earlier message of the chat: from the member ("user"), from COMMONS
+    ("assistant") or, in a shared room, from someone else ("other")."""
 
-    role: Literal["user", "assistant"]
+    role: Literal["user", "assistant", "other"]
     text: str = Field(min_length=1, max_length=4_000)
+    # other: who wrote it
+    sender: str | None = Field(default=None, max_length=255, pattern=USER_ID_RE.pattern)
 
 
 class AssistantRequest(BaseModel):
@@ -57,8 +60,11 @@ class AssistantRequest(BaseModel):
     direct: bool = False
     # The chat before this message, oldest first, as the bot read it from the room.
     history: list[ChatLine] = Field(default_factory=list, max_length=20)
-    # The message this one replies to, if any: a reply to a vote message is a ballot.
+    # The message this one replies to, if any: naming an option in reply to a vote
+    # message in a direct chat is a ballot.
     reply_to: str | None = Field(default=None, max_length=255, pattern=r"^\$[^\s]+$")
+    # What that message says, for the model.
+    quoted: str = Field(default="", max_length=4_000)
 
 
 class AssistantReply(BaseModel):
@@ -102,7 +108,10 @@ async def assistant(
     body: AssistantRequest, request: Request, db: DB, _: ServiceToken
 ) -> AssistantReply:
     """Internal (service token): answer one chat message as the sending member."""
-    history = [{"role": h.role, "content": h.text} for h in body.history]
+    history = [
+        {"role": h.role, "content": h.text, "name": members.name_for(db, h.sender)}
+        for h in body.history
+    ]
     reply = await request.app.state.assistant.handle(
         db,
         body.sender,
@@ -112,6 +121,7 @@ async def assistant(
         # The COMMONS room is shared, however few are in it: never a private chat.
         direct=body.direct and not vote_chat.is_shared_room(db, body.room_id),
         reply_to=body.reply_to,
+        quoted=body.quoted,
     )
     return AssistantReply(reply=reply)
 

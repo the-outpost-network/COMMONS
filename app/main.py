@@ -41,7 +41,7 @@ from app import (
     security,
     textfmt,
 )
-from app.assistant import Assistant, JSONCompleter, SlidingWindowLimit, Weather
+from app.assistant import Assistant, ChatModel, SlidingWindowLimit, Weather
 from app.auth import DB, MaybeSignedIn, message_page
 from app.calendar import member_name
 from app.config import Settings, check_secrets, load_settings, read_secret
@@ -67,7 +67,7 @@ def create_app(
     http: httpx.AsyncClient | None = None,
     require_secrets: bool = True,
     *,
-    llm: JSONCompleter | None = None,
+    llm: ChatModel | None = None,
     internal_token: str | None = None,
     admin_client_secret: str | None = None,
     weather: Weather | None = None,

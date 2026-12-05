@@ -4,8 +4,8 @@
 #                 (checked in every test run, tests/test_chat_ledger.py).
 # rules: fix   -> the undo/correction rules must understand it
 #                 (tests/test_chat_fix.py).
-# Every case also runs against the live model with `pytest -m llm`
-# (needs COMMONS_TEST_LLM_URL and COMMONS_TEST_LLM_KEY; see the test file).
+# The rules are what still works when the model server is down. How the real model
+# handles whole chats is measured with tests/conversations.yaml.
 #
 # Resources in these cases: Water (l, chat words: tank, water tank) and
 # Firewood (m³, chat words: wood, logs).

@@ -213,19 +213,28 @@ services:
       - 0.0.0.0
       - --port
       - "8080"
-      # 8k tokens: instructions (~2k) + the community guide (~2k) + the chat so
-      # far (~1.5k) + the answer. The KV cache is kept in 8 bits (flash attention
-      # needed for that), which keeps the container well under its 3 GB limit.
+      # For all slots below together. The longest prompt is an answer: the community
+      # guide (~2k) + the current state (~1.5k) + the chat so far (~1.5k) + the answer.
+      # The KV cache is kept in 8 bits (flash attention needed for that), which keeps the
+      # container under its 3 GB limit.
       - --ctx-size
-      - "8192"
+      - "12288"
+      - --kv-unified
       - --flash-attn
       - "on"
       - --cache-type-k
       - q8_0
       - --cache-type-v
       - q8_0
+      # A slot each for understanding a message, answering it and checking the answer, so
+      # each keeps its own instructions in the cache. On a CPU that saves seconds per
+      # message.
       - --parallel
-      - "1"
+      - "3"
+      # Keeps old prompts in RAM, by default up to 8 GB: far over this container's
+      # limit, so the server would be killed after enough different chats.
+      - --cache-ram
+      - "0"
       - --threads
       - "${COMMONS_LLM_THREADS:-4}"
       - --jinja
@@ -252,7 +261,7 @@ services:
     environment:
       COMMONS_BOT_HOMESERVER_URL: "http://matrix:8008"
       COMMONS_BOT_USER_ID: "@commons:${COMMONS_HOSTS:-localhost}"
-      COMMONS_BOT_DEVICE_ID: COMMONSBOT
+      COMMONS_BOT_DEVICE_ID: "${COMMONS_BOT_DEVICE_ID:-COMMONSBOT}"
       COMMONS_BOT_APP_URL: "http://app:8000"
     volumes:
       # Encryption keys (crypto store) and the cross-signing recovery key. Back up encrypted.

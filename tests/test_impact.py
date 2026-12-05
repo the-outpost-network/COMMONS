@@ -436,6 +436,9 @@ def test_chat_summary_is_about_the_sender(client, db, world, nora, fake_llm, log
     assert text_.rstrip().endswith("/me")
 
 
-def test_chat_refuses_someone_elses_contributions(client, db, world, nora, fake_llm):
-    fake_llm.queue("my_contributions", about="someone_else")
-    assert say(client, "what has Frida contributed?") == en.ASSISTANT_ONLY_YOURS
+def test_the_model_only_gets_the_senders_contributions(client, db, world, nora, fake_llm):
+    fake_llm.says("I only know what you did yourself.")
+    say(client, "what has Frida contributed?")
+    state = fake_llm.answer_calls[0][1]["content"]
+    assert state.count(en.STATE_CONTRIBUTIONS) == 1
+    assert state.split(en.STATE_CONTRIBUTIONS)[1].strip().startswith("You")

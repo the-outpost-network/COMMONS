@@ -208,12 +208,10 @@ def test_weather_rule_answers_when_the_model_is_down(weather_client, fake_llm) -
     assert "SMHI" in text
 
 
-def test_weather_intent_from_the_model_uses_codes_numbers(weather_client, fake_llm) -> None:
-    # Even if the model tried to answer, only code-written numbers are sent.
-    fake_llm.queue("weather", reply="It's 25 °C and sunny!")
-    text = ask(weather_client, "do I need a jacket tomorrow?")
-    assert "25 °C" not in text
-    assert "-3 °C" in text
+def test_the_model_answers_from_the_real_forecast(weather_client, fake_llm) -> None:
+    fake_llm.says("Yes, it will be freezing.")
+    assert ask(weather_client, "do I need a jacket tomorrow?") == "Yes, it will be freezing."
+    assert "-3 °C" in fake_llm.answer_calls[0][1]["content"]
 
 
 def test_weather_not_configured(client, nora, fake_llm) -> None:

@@ -63,7 +63,7 @@ from bot.app_client import AppClient, AppError, follow_events
 from bot.config import BotSettings, load_settings, read_secret
 from bot.dm import DirectMessages
 from bot.feed import LastId, RoomFeed
-from bot.history import LIMIT, recent
+from bot.history import LIMIT, TEXT_MAX, recent
 from bot.notify import Notifier
 from bot.rooms import should_answer
 
@@ -168,8 +168,9 @@ class CommonsBot:
         typing = asyncio.create_task(self._keep_typing(evt.room_id))
         try:
             try:
-                history = await self._history(evt)
                 reply_to = content.get_reply_to()
+                history = await self._history(evt)
+                quoted = await self._text_of(evt.room_id, reply_to) if reply_to else ""
                 reply = await self.app.ask(
                     evt.sender,
                     evt.room_id,
@@ -177,6 +178,7 @@ class CommonsBot:
                     history,
                     direct=joined <= 2,
                     reply_to=str(reply_to) if reply_to else None,
+                    quoted=quoted,
                 )
             except AppError as e:
                 log.warning("COMMONS did not answer: %s", e)
@@ -192,7 +194,7 @@ class CommonsBot:
         await self.client.send_message(evt.room_id, out)
 
     async def _history(self, evt: MessageEvent) -> list[dict[str, str]]:
-        """The last messages of this chat (the member's and COMMONS'), oldest first.
+        """The last messages of this chat, oldest first.
 
         Reads back page by page until it has LIMIT real messages: deleted
         messages and the deletion markers take up room in the timeline too.
@@ -223,6 +225,15 @@ class CommonsBot:
         return recent(
             lines, current_event_id=str(evt.event_id), member=str(evt.sender), bot=self.s.user_id
         )
+
+    async def _text_of(self, room_id: RoomID, event_id: EventID) -> str:
+        """The message a member replied to; it may be older than the chat history."""
+        try:
+            line = await self._line(await self.client.get_event(room_id, event_id))
+        except MatrixError as e:
+            log.warning("could not read the message replied to: %s", e.errcode)
+            return ""
+        return line[2].strip()[:TEXT_MAX] if line is not None else ""
 
     async def _line(self, e) -> tuple[str, str, str] | None:
         """(event id, sender, text) for a text message, else None (deleted, edits, images …)."""

@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import decision_log, members
+from app.assistant_tools import ENTRY_TYPES, YES_OR_NO
 from app.config import Settings
 from app.db import make_engine, make_sessionmaker, upgrade_database
 from app.llm import LLMError
@@ -451,31 +452,46 @@ def app(settings: Settings, fake_matrix: FakeMatrix, fake_llm: FakeLLM):
     app.state.engine.dispose()
 
 
+# The ledger's types -> the words the model picks from.
+MODEL_ENTRY_TYPES = {code: word for word, code in ENTRY_TYPES.items()}
+
+
 class FakeLLM:
-    """Stands in for llama-server: returns queued intent objects (or raises)."""
+    """Stands in for llama-server: the steps it picks and the answers it writes.
+
+    Nothing queued means the model server is down.
+    """
 
     def __init__(self) -> None:
-        self.calls: list[list[dict[str, str]]] = []
+        self.calls: list[list[dict[str, str]]] = []  # prompts for a step
+        self.answer_calls: list[list[dict[str, str]]] = []  # prompts for an answer
         self.replies: list[dict | Exception] = []
+        self.answers: list[str | Exception] = []
+        self.sounds_done = False  # what it says when asked to check an answer
 
-    def queue(
-        self,
-        intent: str,
-        display_name: str | None = None,
-        reply: str | None = None,
-        about: str = "me",
-    ):
-        self.replies.append(
-            {"intent": intent, "about": about, "display_name": display_name, "reply": reply}
-        )
+    def says(self, answer: str) -> None:
+        """The model only wants to talk, and says this."""
+        self.replies.append({"tool": "reply"})
+        self.answers.append(answer)
+
+    def picks(self, tool: str, about: str = "me", **slots) -> None:
+        self.replies.append({"tool": tool, "about": about, **slots})
 
     async def complete_json(self, messages: list[dict[str, str]], schema: dict) -> dict:
+        if schema == YES_OR_NO:
+            return {"answer": "yes" if self.sounds_done else "no"}
         self.calls.append(messages)
-        # Nothing queued: the model server is down, so the rules answer.
         reply = self.replies.pop(0) if self.replies else LLMError("no reply queued")
         if isinstance(reply, Exception):
             raise reply
         return reply
+
+    async def complete_text(self, messages: list[dict[str, str]]) -> str:
+        self.answer_calls.append(messages)
+        answer = self.answers.pop(0) if self.answers else LLMError("no answer queued")
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
 
 @pytest.fixture

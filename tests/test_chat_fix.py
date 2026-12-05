@@ -12,7 +12,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from tests.conftest import INTERNAL_TOKEN, SERVER
 
 from app import categories, chat_fix, events, ledger, members
-from app.assistant import INTENT_SCHEMA, intent_from_model
+from app.assistant import intent_from_model
 from app.chat_fix import FixRequest, parse_fix_rule
 from app.i18n import en
 from app.models import ResourceEntry, utcnow
@@ -82,7 +82,7 @@ def rows(db) -> list[ResourceEntry]:
 def model_says(fake_llm, about: str = "me", **slots):
     keys = ("resource", "entry_type", "amount", "unit", "day", "time", "note", "entry_ref")
     fake_llm.replies.append(
-        {"intent": "correct_entry", "about": about, "display_name": None, "reply": None,
+        {"tool": "correct_entry", "about": about, "display_name": None, "reply": None,
          "count": None, **{k: slots.get(k) for k in keys}}
     )  # fmt: skip
 
@@ -108,11 +108,6 @@ def test_rules_understand(case):
 )  # fmt: skip
 def test_rules_leave_the_rest(text):
     assert parse_fix_rule(text) is None
-
-
-def test_schema_offers_correct_entry():
-    assert "correct_entry" in INTENT_SCHEMA["properties"]["intent"]["enum"]
-    assert "entry_ref" in INTENT_SCHEMA["required"]
 
 
 # -- the author, inside and outside the window ----------------------------------
@@ -341,7 +336,7 @@ def test_grounding():
 
 
 def test_intent_from_model_builds_a_fix():
-    data = {"intent": "correct_entry", "about": "me", "amount": 2, "entry_ref": None,
+    data = {"tool": "correct_entry", "about": "me", "amount": 2, "entry_ref": None,
             "resource": "wood", "unit": "m³"}  # fmt: skip
     intent = intent_from_model(data, "the wood should have been 2 m³")
     assert intent.name == "correct_entry"

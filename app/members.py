@@ -353,3 +353,13 @@ def store_display_name(db: Session, member: Member, name: str | None) -> bool:
     member.display_name = name
     db.flush()
     return True
+
+
+def name_for(db: Session, matrix_user_id: str | None) -> str:
+    """What to call the person behind a Matrix id, member or not."""
+    if not matrix_user_id:
+        return ""
+    member = get_by_matrix_id(db, matrix_user_id)
+    if member is not None and member.display_name:
+        return member.display_name
+    return matrix_user_id.removeprefix("@").split(":", 1)[0]
