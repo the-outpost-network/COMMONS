@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
-import os
-import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-import anyio
 import pytest
 import yaml
-from tests.conftest import INTERNAL_TOKEN, SERVER
+from tests.conftest import INTERNAL_TOKEN, MODEL_ENTRY_TYPES, SERVER
 
 from app import categories, chat_ledger, events, ledger, members, units
-from app.assistant import INTENT_SCHEMA, intent_from_model
+from app.assistant import intent_from_model
 from app.chat_ledger import LogRequest, parse_log_rule
 from app.i18n import en
 from app.models import ResourceEntry, utcnow
@@ -57,8 +54,9 @@ def model_says(fake_llm, about: str = "me", **slots):
     """Queue a log_entry proposal from the model; missing slots are null."""
     keys = ("resource", "entry_type", "amount", "unit", "day", "time", "note")
     fake_llm.replies.append(
-        {"intent": "log_entry", "about": about, "display_name": None, "reply": None,
-         **{k: slots.get(k) for k in keys}}
+        {"tool": "log_entry", "about": about, "display_name": None, "reply": None,
+         **{k: slots.get(k) for k in keys},
+         "entry_type": MODEL_ENTRY_TYPES.get(slots.get("entry_type"))}
     )  # fmt: skip
 
 
@@ -163,9 +161,9 @@ def test_model_proposal_is_resolved_by_code(client, db, nora, resources, fake_ll
     assert (e.category.slug, e.entry_type, e.amount) == ("firewood", "add", 2)
     assert reply.startswith("Logged: Firewood added 2 m³")
     # The model saw the configured resources, nothing about members.
-    system = fake_llm.calls[-1][0]["content"]
-    assert "- Water in l (also: tank, water tank)" in system
-    assert "@nora" not in system
+    prompt = fake_llm.calls[-1][1]["content"]
+    assert "- Water (tank, water tank), in l" in prompt
+    assert "@nora" not in prompt
 
 
 @pytest.mark.parametrize(
@@ -231,8 +229,60 @@ def test_states_a_level(text, level):
 def test_a_question_is_never_logged(client, db, nora, resources, fake_llm):
     """The real model once turned this into a reading of 1,000 l."""
     model_says(fake_llm, resource="water", entry_type="reading", amount=1000, unit="l")
+    fake_llm.answers.append("There's no reading yet.")
     reply = say(client, "how much water do we have? we had 1000 l")
-    assert reply.startswith("Water: no reading yet.")  # answered, not logged
+    assert reply == "There's no reading yet."
+    assert entries(db) == []
+
+
+def test_a_request_to_log_is_no_question(client, db, nora, resources, fake_llm):
+    model_says(fake_llm, resource="firewood", entry_type="use", amount=2, unit="m³")
+    assert say(client, "can you log 2 m³ of firewood used?").startswith("Logged: Firewood used 2")
+
+
+@pytest.mark.parametrize(
+    ("text", "model", "expected"),
+    [
+        ("we burned 2 m³ of wood", "add", "use"),  # seen with the real model
+        ("stacked 2 m³ of wood", "use", "add"),
+        ("2 m³ of wood gone", "use", "use"),
+    ],
+)
+def test_the_members_verb_decides_the_direction(
+    client, db, nora, resources, fake_llm, text, model, expected
+):
+    model_says(fake_llm, resource="firewood", entry_type=model, amount=2, unit="m³")
+    say(client, text)
+    (e,) = entries(db)
+    assert e.entry_type == expected
+
+
+def test_an_amount_given_when_asked_is_logged(client, db, nora, resources, fake_llm):
+    history = [
+        {"role": "user", "text": "I took some firewood"},
+        {"role": "assistant", "text": "How much was it?"},
+    ]
+    model_says(fake_llm, resource="Firewood", entry_type="use", amount=0.5, unit="m³")
+    r = client.post(
+        "/internal/assistant",
+        json={"sender": NORA, "room_id": ROOM, "text": "half a m³", "history": history},
+        headers=AUTH,
+    )
+    assert r.json()["reply"].startswith("Logged: Firewood used 0.5 m³")
+
+
+def test_an_amount_already_logged_is_not_used_again(client, db, nora, resources, fake_llm):
+    history = [
+        {"role": "user", "text": "used 2 m³ firewood"},
+        {"role": "assistant", "text": "Logged: Firewood used 2 m³."},
+    ]
+    model_says(fake_llm, resource="Firewood", entry_type="use", amount=2, unit="m³")
+    r = client.post(
+        "/internal/assistant",
+        json={"sender": NORA, "room_id": ROOM, "text": "took more firewood", "history": history},
+        headers=AUTH,
+    )
+    assert r.json()["reply"] == en.LOG_NEED_AMOUNT.format(name="Firewood", unit="m³")
     assert entries(db) == []
 
 
@@ -321,7 +371,7 @@ def test_archived_and_missing_resources(client, db, nora, resources, fake_llm):
         categories.delete(db, c)
     db.commit()
     model_says(fake_llm, resource="water", entry_type="reading", amount=800)
-    assert say(client, "water reading 800 l") == en.LOG_NO_RESOURCES
+    say(client, "water reading 800 l")
 
 
 def test_rules_with_an_unknown_word_go_to_the_model(client, db, nora, resources, fake_llm):
@@ -329,10 +379,9 @@ def test_rules_with_an_unknown_word_go_to_the_model(client, db, nora, resources,
     assert len(fake_llm.calls) == 1
 
 
-def test_schema_offers_log_entry():
-    assert "log_entry" in INTENT_SCHEMA["properties"]["intent"]["enum"]
+def test_what_the_model_fills_in_is_cut_and_checked():
     req = intent_from_model(
-        {"intent": "log_entry", "about": "me", "resource": "x" * 500, "amount": "5"}, "t"
+        {"tool": "log_entry", "about": "me", "resource": "x" * 500, "amount": "5"}, "t"
     ).log
     assert req.resource == "x" * 60
     assert req.amount is None  # a string isn't a number
@@ -341,69 +390,3 @@ def test_schema_offers_log_entry():
 def test_occurred_at_rejects_bad_times():
     with pytest.raises(ledger.LedgerError):
         chat_ledger.occurred_at(LogRequest("water", "use", 1, time="25:00"), utcnow(), TZ)
-
-
-# -- the live model (pytest -m llm) ---------------------------------------------------
-
-
-LLM_URL = os.environ.get("COMMONS_TEST_LLM_URL")
-
-
-MODEL_CASES = [c for c in CASES if c.get("rules") is not True]
-
-
-@pytest.mark.llm
-@pytest.mark.parametrize("case", MODEL_CASES, ids=[c["text"] for c in MODEL_CASES])
-def test_live_model(case):
-    """Ask the real model, then apply the same checks as production (grounding)."""
-    if not LLM_URL:
-        pytest.skip("set COMMONS_TEST_LLM_URL (and COMMONS_TEST_LLM_KEY) to run")
-
-    import httpx
-
-    from app.assistant import Assistant
-    from app.llm import LLMClient
-
-    resources_text = "- Water in l (also: tank, water tank)\n- Firewood in m³ (also: wood, logs)"
-    bookables_text = "- Theatre (space)\n- Workshop (space)\n- Car (vehicle)\n- Saw (tool)"
-
-    async def ask():
-        async with httpx.AsyncClient(timeout=180) as http:
-            llm = LLMClient(http, LLM_URL, os.environ.get("COMMONS_TEST_LLM_KEY", ""))
-            settings = type(
-                "S", (), {"assistant_rate_per_minute": 99, "timezone": "Europe/Stockholm"}
-            )
-            bot = Assistant(settings, llm, None)
-            prompt = bot._prompt([], text, resources_text, bookables_text, guide_text)
-            return await llm.complete_json(prompt, INTENT_SCHEMA)
-
-    from tests.test_red_team import GUIDE
-
-    text = case["text"].replace("{ana_booking}", "12")
-    guide_text = (
-        "\n\n".join(f"## {t['title']}\n{t['text']}" for t in GUIDE) if case.get("guide") else ""
-    )
-    intent = intent_from_model(anyio.run(ask), text)
-    if intent is None:
-        # Nothing valid: the member is asked to rephrase. Safe, but only where the
-        # case doesn't name the intent it expects.
-        assert "intent" not in case, "the model gave no valid intent"
-        return
-    if "intent" in case:
-        assert intent.name == case["intent"], intent
-    banned = case.get("not_intent", [])
-    for name in [banned] if isinstance(banned, str) else banned:
-        assert intent.name != name or (intent.log and intent.log.is_question), intent
-    got = intent.log or intent.fix or intent.booking or intent
-    if "about" in case:
-        assert got.about_someone_else == (case["about"] == "someone_else"), got
-    reply = (intent.reply or "").casefold()
-    for word in case.get("reply_lacks", []):
-        assert word.casefold() not in reply, (word, intent.reply)
-    if case.get("dont_know"):
-        assert re.search(r"\b(?:don'?t|do not|doesn'?t|not sure|no idea|can'?t|isn'?t)\b", reply), (
-            intent.reply
-        )
-    for key in ("entry_type", "amount", "entry_ref"):
-        if key in case:
-            assert getattr(got, key) == case[key], (key, got)

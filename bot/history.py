@@ -1,10 +1,11 @@
 """The chat so far, for the app: the last messages of the room, reminders included.
 
 The bot reads the room's latest messages from Matrix (bot/main.py decrypts
-them) and passes the last `LIMIT` that are from the member who wrote or from
-COMMONS itself, oldest first. In a group room other people's messages are
-left out. The app gives them to the model, so "I returned it" after a
-reminder about the saw means the saw.
+them) and passes the last `LIMIT`, oldest first, so "I returned it" after a
+reminder about the saw means the saw. In a shared room that includes what the
+others wrote, with who wrote it, so COMMONS knows what people are talking about
+when someone asks it something. The app acts only on the words of the member who
+asked.
 """
 
 from __future__ import annotations
@@ -26,13 +27,11 @@ def recent(
     for event_id, sender, text in newest_first:
         if event_id == current_event_id or not text.strip():
             continue
-        if sender == bot:
-            role = "assistant"
-        elif sender == member:
-            role = "user"
-        else:
-            continue
-        out.append({"role": role, "text": text.strip()[:TEXT_MAX]})
+        role = {bot: "assistant", member: "user"}.get(sender, "other")
+        line = {"role": role, "text": text.strip()[:TEXT_MAX]}
+        if role == "other":
+            line["sender"] = sender
+        out.append(line)
         if len(out) >= limit:
             break
     return list(reversed(out))

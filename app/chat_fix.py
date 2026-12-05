@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from app import categories, chat_ledger, ledger, units
+from app.chat_outcome import Outcome
 from app.i18n import en
 from app.models import Member, ResourceEntry
 from app.textfmt import number
@@ -185,25 +186,27 @@ def _find(db: Session, member: Member, req: FixRequest, now: datetime) -> Resour
     return entry
 
 
-def fix(db: Session, member: Member, req: FixRequest, *, now: datetime, tz: ZoneInfo) -> str:
+def fix(db: Session, member: Member, req: FixRequest, *, now: datetime, tz: ZoneInfo) -> Outcome:
     """Undo or correct an entry as `member` and say what changed (or ask)."""
     if req.amount is None and not req.undo:
-        return en.FIX_NEED_AMOUNT
+        return Outcome(en.FIX_NEED_AMOUNT)
     found = _find(db, member, req, now)
     if isinstance(found, str):
-        return found
+        return Outcome(found)
     entry = found
     category = entry.category
     if req.unit and not units.same(req.unit, category.unit):
-        return en.LOG_WRONG_UNIT.format(name=category.name, unit=category.unit, given=req.unit)
+        return Outcome(
+            en.LOG_WRONG_UNIT.format(name=category.name, unit=category.unit, given=req.unit)
+        )
     try:
         done = ledger.fix_entry(db, member, entry, req.amount, channel="matrix", now=now)
     except ledger.NotAllowed:
         db.rollback()
-        return en.FIX_NOT_YOURS.format(ref=entry.id)
+        return Outcome(en.FIX_NOT_YOURS.format(ref=entry.id))
     except ledger.LedgerError as e:
         db.rollback()
-        return en.FIX_REFUSED.format(reason=str(e))
+        return Outcome(en.FIX_REFUSED.format(reason=str(e)))
     db.commit()
     what = en.FIX_WHAT.format(
         ref=entry.id,
@@ -221,4 +224,4 @@ def fix(db: Session, member: Member, req: FixRequest, *, now: datetime, tz: Zone
             after=_value(done.after, category.unit),
         )
     level = chat_ledger.level_text(db, category, now)
-    return f"{reply} {level}" if level else reply
+    return Outcome(f"{reply} {level}" if level else reply, done=True)

@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from app import categories, ledger, units
+from app.chat_outcome import Outcome
 from app.i18n import en
 from app.models import Member, ResourceCategory
 from app.textfmt import number
@@ -152,8 +153,13 @@ def numbers_in(text: str) -> set[float]:
     return found
 
 
+# "can you log 2 m³ of wood?" asks COMMONS to do it; it isn't a question about the wood.
+_REQUEST = re.compile(r"^(?:please\s+)?(?:can|could|would|will)\s+you\b", re.IGNORECASE)
+
+
 def is_question(text: str) -> bool:
-    return bool(_QUESTION.search(text.strip()))
+    text = without_greeting(text)
+    return bool(_QUESTION.search(text)) and not _REQUEST.match(text)
 
 
 # "it's at 2000 l now", "the tank shows 800", "3 m³ left": the member states the
@@ -182,8 +188,13 @@ def grounded(req: LogRequest, text: str) -> LogRequest:
     time = req.time if req.time and req.time.zfill(5) in times else None
     day = req.day if req.day == "yesterday" and "yesterday" in text.lower() else None
     entry_type = req.entry_type
-    if entry_type in ("use", "add") and states_a_level(text):
-        entry_type = "reading"
+    if entry_type in ("use", "add"):
+        # "burned" never adds, whatever the model made of it.
+        used, added = (re.search(rf"\b(?:{v})\b", text, re.IGNORECASE) for v in (_USE, _ADD))
+        if bool(used) != bool(added):
+            entry_type = "use" if used else "add"
+        if states_a_level(text):
+            entry_type = "reading"
     return LogRequest(
         resource=req.resource,
         entry_type=entry_type,
@@ -279,30 +290,33 @@ def _names(cats: list[ResourceCategory]) -> str:
 # --- acting -----------------------------------------------------------------------
 
 
-def log(db: Session, member: Member, req: LogRequest, *, now: datetime, tz: ZoneInfo) -> str:
+def log(db: Session, member: Member, req: LogRequest, *, now: datetime, tz: ZoneInfo) -> Outcome:
     """Log `req` as `member` and say what happened (or ask what's missing)."""
     if req.about_someone_else:
-        return en.LOG_ONLY_YOURS
+        return Outcome(en.LOG_ONLY_YOURS)
     if req.is_question:
-        return en.LOG_NOT_FROM_QUESTION  # the assistant answers it instead
+        return Outcome(en.LOG_NOT_FROM_QUESTION)  # the assistant answers it instead
     active = categories.list_active(db)
     if not active:
-        return en.LOG_NO_RESOURCES
+        return Outcome(en.LOG_NO_RESOURCES)
     category = resolve(db, req.resource)
     if category is None or (req.text is not None and not named_in(category, req.text, active)):
         # A resource the message doesn't name is the model's guess: ask, never log it.
-        return en.LOG_WHICH_RESOURCE.format(names=_names(active))
+        return Outcome(en.LOG_WHICH_RESOURCE.format(names=_names(active)))
     allowed = ledger.TYPES_FOR_KIND[category.kind]
     if req.amount is None or isinstance(req.amount, bool):
-        return en.LOG_NEED_AMOUNT.format(name=category.name, unit=category.unit)
+        return Outcome(en.LOG_NEED_AMOUNT.format(name=category.name, unit=category.unit))
     if req.entry_type not in allowed:
-        return en.LOG_NEED_TYPE.format(
-            name=category.name,
-            options=" / ".join(en.LOG_TYPE_WORDS[t] for t in allowed),
-            example=en.LOG_EXAMPLE.format(unit=category.unit, name=category.name.lower()),
+        return Outcome(
+            en.LOG_NEED_TYPE.format(
+                name=category.name,
+                options=" / ".join(en.LOG_TYPE_WORDS[t] for t in allowed),
+            )
         )
     if req.unit and not units.same(req.unit, category.unit):
-        return en.LOG_WRONG_UNIT.format(name=category.name, unit=category.unit, given=req.unit)
+        return Outcome(
+            en.LOG_WRONG_UNIT.format(name=category.name, unit=category.unit, given=req.unit)
+        )
     try:
         entry = ledger.add_entry(
             db,
@@ -317,7 +331,7 @@ def log(db: Session, member: Member, req: LogRequest, *, now: datetime, tz: Zone
         )
     except ledger.LedgerError as e:
         db.rollback()
-        return en.LOG_REFUSED.format(reason=str(e))
+        return Outcome(en.LOG_REFUSED.format(reason=str(e)))
     db.commit()
     reply = en.LOG_DONE.format(
         amount=number(entry.amount),
@@ -330,7 +344,7 @@ def log(db: Session, member: Member, req: LogRequest, *, now: datetime, tz: Zone
     level = level_text(db, category, now)
     if level:
         reply += " " + level
-    return reply + " " + en.LOG_UNDO_HINT
+    return Outcome(reply + " " + en.LOG_UNDO_HINT, done=True)
 
 
 def when_text(dt: datetime, now: datetime, tz: ZoneInfo) -> str:
@@ -354,12 +368,3 @@ def level_text(db: Session, category: ResourceCategory, now: datetime) -> str:
     if category.kind == "stock":
         return en.LOG_NO_LEVEL_YET.format(name=category.name)
     return ""
-
-
-def resources_for_prompt(db: Session) -> str:
-    """The configured resources for the model: names, units and chat words only."""
-    lines = []
-    for c in categories.list_active(db):
-        words = f" (also: {', '.join(c.alias_names)})" if c.alias_names else ""
-        lines.append(f"- {c.name} in {c.unit}{words}")
-    return "\n".join(lines) or "- (none configured yet)"

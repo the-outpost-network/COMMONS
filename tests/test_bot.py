@@ -149,7 +149,7 @@ def test_model_checksum_is_recorded() -> None:
     assert sums[1] == "SmolLM3-Q4_K_M.gguf"
 
 
-def test_history_keeps_the_members_and_commons_messages_oldest_first() -> None:
+def test_history_is_oldest_first_and_says_who_wrote() -> None:
     from bot.history import recent
 
     bot, nora, ana = "@commons:x", "@nora:x", "@ana:x"
@@ -162,6 +162,7 @@ def test_history_keeps_the_members_and_commons_messages_oldest_first() -> None:
     ]
     assert recent(newest_first, current_event_id="$now", member=nora, bot=bot) == [
         {"role": "user", "text": "I'm taking the saw till 15:30"},
+        {"role": "other", "text": "someone else in a group room", "sender": ana},
         {"role": "assistant", "text": "You said you'd give back the Saw by 15:30."},
     ]
     many = [(f"${n}", nora, f"m{n}") for n in range(30, 0, -1)]

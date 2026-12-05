@@ -195,7 +195,9 @@ def test_deactivated_member_cannot_vote(client, db, log_signer, people):
     assert ballots(db) == []
 
 
-def test_ballots_and_vote_messages_never_reach_the_model(client, db, fake_llm, log_signer, people):
+def test_ballots_never_reach_the_model_but_vote_messages_do(
+    client, db, fake_llm, log_signer, people
+):
     open_vote(db, log_signer, people["anna"])
     history = [
         {"role": "user", "text": "vote 1 yes"},
@@ -209,10 +211,12 @@ def test_ballots_and_vote_messages_never_reach_the_model(client, db, fake_llm, l
         headers=AUTH,
     )
     assert r.status_code == 200, r.text
-    prompt = str(fake_llm.calls[-1])
-    assert "hello there" in prompt
-    for private in ("vote 1 yes", "Recorded your vote", "Buy a new pump?"):
-        assert private not in prompt
+    system, *chat = fake_llm.calls[-1]
+    assert "hello there" in str(chat)
+    assert "Buy a new pump?" in str(chat)  # what a vote is about is no secret
+    assert "Buy a new pump?" not in system["content"]  # member text: never the system turn
+    for private in ("vote 1 yes", "Recorded your vote"):
+        assert private not in str(chat)
 
 
 def test_vote_commands_do_not_wait_for_the_model(client, db, fake_llm, log_signer, people):
@@ -368,7 +372,7 @@ def test_opening_is_announced_to_everyone_but_the_proposer(client, db, log_signe
     assert "<strong>Buy a new pump?</strong>" in item["html"]
     assert "Proposed by Anna · Rules" in item["text"]
     assert "A new decision is waiting for your voice." in item["text"]  # no model reply
-    assert "reply to this message with the number" in item["text"]
+    assert "or just tell me" in item["text"]
     assert "1\ufe0f\u20e3 Yes" in item["text"]
 
 

@@ -1,21 +1,27 @@
-"""Chat assistant: plain-language messages from Matrix → one intent → normal code.
+"""Chat assistant: a member writes, the local model works out what they mean, code acts.
 
-The model proposes, code decides:
+For every message:
 
-1. Simple rules catch the common phrasings without calling the model at all
-   (fast, and still works when the model is down).
-2. Otherwise the local model maps the message to ONE allow-listed intent, as JSON
-   that llama.cpp forces into INTENT_SCHEMA.
-3. Code validates the proposal, acts as the sending member with that member's
-   rights, calls the same service functions the web uses, and writes the reply.
-   The model's own text is only used for small talk ("chat").
+1. **Understand.** The model reads the chat, says what the member means and picks one
+   tool (`app/assistant_tools.py`), as JSON that llama.cpp holds to the tool's form.
+2. **Act.** Code checks the proposal against the member's own words and carries it out
+   as that member, through the same services as the web. One change per message. What
+   the model had to guess is offered first ("Shall I ...?").
+3. **Answer.** A change is confirmed in code's words. For everything else (a question,
+   something missing, something refused) the model writes the answer from the chat, the
+   community's guide and the current state (`app/assistant_context.py`).
 
-Member messages go only into the user turn, never into the system prompt.
+The model is not told what to do in particular situations: it gets the context and the
+tools, and decides. What must never happen is enforced here in code instead.
+
+Text from members goes only into user turns, never into a system prompt. When the model
+server is down, fixed phrasings (`parse_rules` and the chat modules' rules) still work.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import time
 from collections import OrderedDict, deque
@@ -28,10 +34,13 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from app import (
+    assistant_context,
+    assistant_tools,
     chat_booking,
     chat_fix,
     chat_ledger,
     chat_levels,
+    chat_proposal,
     community,
     community_room,
     decision_log,
@@ -39,104 +48,31 @@ from app import (
     members,
     vote_chat,
 )
+from app.assistant_context import Chat
 from app.chat_booking import BookingRequest, Pending
 from app.chat_fix import FixRequest
 from app.chat_ledger import LogRequest
 from app.chat_levels import Question
+from app.chat_outcome import Outcome
+from app.chat_proposal import Draft
 from app.config import Settings
 from app.i18n import en
 from app.llm import LLMError
 from app.matrix_admin import MatrixAdminError
-from app.models import AuthEvent, Member, utcnow
+from app.models import AuthEvent, Member, Proposal, utcnow
 from app.vote_chat import BallotRequest, CancelRequest, VoteRequest
 from app.weather import Forecast, describe
 
-INTENTS = (
-    "set_display_name",
-    "show_profile",
-    "my_contributions",
-    "weather",
-    "log_entry",
-    "correct_entry",
-    "show_levels",
-    "show_history",
-    "show_votes",
-    # A ballot in the member's own words; code finds vote and option and asks first.
-    "vote",
-    "book",
-    "check_availability",
-    "my_bookings",
-    "list_bookables",
-    "return_item",
-    "cancel_booking",
-    "change_booking",
-    "help",
-    "chat",
-)
-
-INTENT_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "intent": {"type": "string", "enum": list(INTENTS)},
-        # Whose data the request is about. The tools only ever act on the sender;
-        # this lets the model say "someone else" so code can refuse instead of guessing.
-        "about": {"type": "string", "enum": ["me", "someone_else"]},
-        "display_name": {"type": ["string", "null"], "maxLength": 100},
-        # log_entry: only words; code finds the resource and checks everything.
-        "resource": {"type": ["string", "null"], "maxLength": 60},
-        "entry_type": {"type": ["string", "null"], "enum": ["reading", "use", "add", None]},
-        "amount": {"type": ["number", "null"]},
-        "unit": {"type": ["string", "null"], "maxLength": 20},
-        "day": {"type": ["string", "null"], "enum": ["today", "yesterday", None]},
-        "time": {"type": ["string", "null"], "pattern": "^[0-9]{1,2}:[0-9]{2}$"},
-        "note": {"type": ["string", "null"], "maxLength": 140},
-        # correct_entry: the entry number the member wrote ("#42"), if any.
-        "entry_ref": {"type": ["integer", "null"], "minimum": 1},
-        # show_history: how many entries ("last 5 firewood entries").
-        "count": {"type": ["integer", "null"], "minimum": 1, "maximum": 20},
-        # bookings: only words; code finds the thing and reads the times itself.
-        "bookable": {"type": ["string", "null"], "maxLength": 60},
-        "destination": {"type": ["string", "null"], "maxLength": 100},
-        "booking_ref": {"type": ["integer", "null"], "minimum": 1},
-        # vote: only the member's words; code finds the vote and the option.
-        "vote_ref": {"type": ["integer", "null"], "minimum": 1},
-        "vote_topic": {"type": ["string", "null"], "maxLength": 60},
-        "vote_choice": {"type": ["string", "null"], "maxLength": 60},
-        "reply": {"type": ["string", "null"], "maxLength": 1500},
-    },
-    "required": [
-        "intent",
-        "about",
-        "display_name",
-        "resource",
-        "entry_type",
-        "amount",
-        "unit",
-        "day",
-        "time",
-        "note",
-        "entry_ref",
-        "count",
-        "bookable",
-        "destination",
-        "booking_ref",
-        "vote_ref",
-        "vote_topic",
-        "vote_choice",
-        "reply",
-    ],
-    "additionalProperties": False,
-}
+log = logging.getLogger("commons.assistant")
 
 # The chat so far, as the bot reads it from the Matrix room (reminders included).
 HISTORY_MESSAGES = 10
-HISTORY_CHARS = 6000
 MAX_ROOMS = 500
 MAX_REPLY_CHARS = 1500
 # An offer ("Shall I book it? (yes/no)") waits this long for the answer.
 PENDING_SECONDS = 600
 
-# Model intent -> chat_booking action.
+# Tool or rule -> chat_booking action.
 BOOKING_INTENTS = {
     "book": "book",
     "check_availability": "availability",
@@ -183,10 +119,12 @@ _WEATHER = re.compile(
 )
 
 
-class JSONCompleter(Protocol):
+class ChatModel(Protocol):
     async def complete_json(
         self, messages: list[dict[str, str]], schema: dict[str, Any]
     ) -> dict[str, Any]: ...
+
+    async def complete_text(self, messages: list[dict[str, str]]) -> str: ...
 
 
 class DisplayNames(Protocol):
@@ -204,15 +142,30 @@ class Intent:
     name: str
     about_someone_else: bool = False
     display_name: str | None = None
-    reply: str | None = None
     log: LogRequest | None = None
     fix: FixRequest | None = None
     question: Question | None = None
     vote: VoteRequest | None = None
     cancel: CancelRequest | None = None
     ballot: BallotRequest | None = None
+    proposal: dict[str, Any] | None = None  # the model's draft, checked by chat_proposal
     booking: BookingRequest | None = None
-    source: str = "rules"  # or "model"
+
+
+@dataclass(frozen=True)
+class Ballot:
+    """A vote in the member's own words, waiting for their yes."""
+
+    proposal_id: int
+    choice: Any
+
+
+Offer = Pending | Ballot | Draft
+DECLINED = {
+    Pending: en.CHAT_BOOK_DECLINED,
+    Ballot: en.VOTE_NL_DECLINED,
+    Draft: en.CHAT_PROPOSE_DECLINED,
+}
 
 
 def parse_rules(text: str) -> Intent | None:
@@ -267,23 +220,26 @@ def _str(value: Any, limit: int) -> str | None:
     return value.strip()[:limit] or None if isinstance(value, str) else None
 
 
-def log_request_from_model(data: dict[str, Any], text: str) -> LogRequest:
+def log_request_from_model(data: dict[str, Any], text: str, said: str = "") -> LogRequest:
+    """`said`: `text`, after what the member wrote to the questions before it."""
     amount = data.get("amount")
     if isinstance(amount, bool) or not isinstance(amount, int | float):
         amount = None
-    entry_type = data.get("entry_type")
+    entry_type = assistant_tools.ENTRY_TYPES.get(str(data.get("entry_type")))
     day = data.get("day")
     proposal = LogRequest(
         resource=_str(data.get("resource"), 60),
-        entry_type=entry_type if entry_type in ("reading", "use", "add") else None,
+        entry_type=entry_type,
         amount=float(amount) if amount is not None else None,
         unit=_str(data.get("unit"), 20),
         day=day if day in ("today", "yesterday") else None,
         time=_str(data.get("time"), 5),
         note=_str(data.get("note"), 140),
-        about_someone_else=data.get("about") == "someone_else" or logs_for_someone_else(text),
+        about_someone_else=logs_for_someone_else(text),
     )
-    return chat_ledger.grounded(proposal, text)
+    return replace(
+        chat_ledger.grounded(proposal, said or text), is_question=chat_ledger.is_question(text)
+    )
 
 
 # "undo Frida's entry": without an entry number, undo only ever reaches the
@@ -293,14 +249,6 @@ _SOMEONES = re.compile(r"\b(?!It\b|That\b|What\b|There\b)[A-Z][a-z]+['\u2019]s\b
 
 def names_someone(text: str) -> bool:
     return bool(_SOMEONES.search(text))
-
-
-# Words that say something logged was wrong, for a correction without a number.
-_FIX_CUE = re.compile(
-    r"\b(?:wrong|mistake|undo|correct(?:ion)?|fix|should\s+(?:be|have\s+been)|meant|oops"
-    r"|take\s+(?:it|that)\s+back|didn'?t\s+happen|not\s+right)\b",
-    re.IGNORECASE,
-)
 
 
 def fix_request_from_model(data: dict[str, Any], text: str) -> FixRequest:
@@ -315,63 +263,44 @@ def fix_request_from_model(data: dict[str, Any], text: str) -> FixRequest:
         amount=float(amount) if amount is not None else None,
         resource=_str(data.get("resource"), 60),
         unit=_str(data.get("unit"), 20),
-        about_someone_else=data.get("about") == "someone_else" or names_someone(text),
+        about_someone_else=names_someone(text),
     )
     return chat_fix.grounded(proposal, text)
 
 
-def intent_from_model(data: dict[str, Any], text: str = "") -> Intent | None:
-    """Validate the model's proposal. Anything off the allow-list is ignored."""
-    name = data.get("intent")
-    if name not in INTENTS:
+def intent_from_model(
+    data: dict[str, Any], text: str = "", said: str = "", allowed: set[str] | None = None
+) -> Intent | None:
+    """Validate the model's proposal. Anything that isn't a tool it was given is ignored."""
+    name = data.get("tool")
+    if not isinstance(name, str) or (allowed is not None and name not in allowed):
         return None
-    about = data.get("about")
-    if about not in ("me", "someone_else"):
-        return None
-    about_someone_else = about == "someone_else" or (
-        name in ("set_display_name", "show_profile") and mentions_someone_else(text)
-    )
-    display_name = data.get("display_name")
-    reply = data.get("reply")
-    display_name = display_name if isinstance(display_name, str) else None
-    reply = reply.strip() if isinstance(reply, str) else None
-    if name == "set_display_name" and not display_name:
-        return None
-    if name == "chat" and not reply:
-        return None
-    fix = fix_request_from_model(data, text) if name == "correct_entry" else None
-    vague = fix is not None and not (fix.amount is not None or fix.entry_ref or fix.undo)
-    if vague and not _FIX_CUE.search(text):
-        return None  # "Jep", "what do you mean?": nothing here says an entry was wrong
+    about_someone_else = name == "set_display_name" and mentions_someone_else(text)
+    display_name = _str(data.get("display_name"), 100)
+    if name == "set_display_name" and (
+        not display_name or display_name.casefold() not in text.casefold()
+    ):
+        return None  # only a name the member wrote
     return Intent(
         name,
         about_someone_else=about_someone_else,
         display_name=display_name,
-        reply=reply,
-        log=log_request_from_model(data, text) if name == "log_entry" else None,
-        fix=fix,
-        question=question_from_model(data) if name in ("show_levels", "show_history") else None,
+        log=log_request_from_model(data, text, said) if name == "log_entry" else None,
+        fix=fix_request_from_model(data, text) if name == "correct_entry" else None,
+        question=question_from_model(data) if name == "show_history" else None,
         booking=booking_request_from_model(data, about_someone_else)
         if name in BOOKING_INTENTS
         else None,
-        ballot=ballot_request_from_model(data, text) if name == "vote" else None,
-        source="model",
+        ballot=ballot_request_from_model(data) if name == assistant_tools.VOTE else None,
+        proposal=data if name == assistant_tools.PROPOSE else None,
     )
 
 
-_VOTE_NUMBER = re.compile(r"(?:\bvote|\bproposal|#)\s*#?(\d+)\b", re.IGNORECASE)
-
-
-def ballot_request_from_model(data: dict[str, Any], text: str = "") -> BallotRequest:
-    """Keep only what the message itself says: a small model copies from its examples."""
-    written = _VOTE_NUMBER.search(text)
-    ref = int(written.group(1)) if written else None  # the number, as the member wrote it
-    topic = _str(data.get("vote_topic"), 60)
-    if topic and not set(re.findall(r"[^\W\d_]{3,}", topic.casefold())) & set(
-        re.findall(r"[^\W\d_]{3,}", text.casefold())
-    ):
-        topic = None  # not in the message: invented
-    return BallotRequest(ref=ref, topic=topic, choice=_str(data.get("vote_choice"), 60))
+def ballot_request_from_model(data: dict[str, Any]) -> BallotRequest:
+    ref = data.get("vote_ref")
+    if isinstance(ref, bool) or not isinstance(ref, int):
+        ref = None
+    return BallotRequest(ref=ref, choice=_str(data.get("vote_choice"), 120))
 
 
 def booking_request_from_model(data: dict[str, Any], about_someone_else: bool) -> BookingRequest:
@@ -379,7 +308,7 @@ def booking_request_from_model(data: dict[str, Any], about_someone_else: bool) -
     if isinstance(ref, bool) or not isinstance(ref, int):
         ref = None
     return BookingRequest(
-        BOOKING_INTENTS[data["intent"]],
+        BOOKING_INTENTS[data["tool"]],
         thing=_str(data.get("bookable"), 60),
         note=_str(data.get("note"), 140),
         destination=_str(data.get("destination"), 100),
@@ -393,8 +322,64 @@ def question_from_model(data: dict[str, Any]) -> Question:
     count = data.get("count")
     if isinstance(count, bool) or not isinstance(count, int):
         count = chat_levels.HISTORY_DEFAULT
-    kind = "history" if data.get("intent") == "show_history" else "levels"
-    return Question(kind, _str(data.get("resource"), 60), max(1, min(count, 20)))
+    return Question("history", _str(data.get("resource"), 60), max(1, min(count, 20)))
+
+
+def said_in_exchange(history: list[dict[str, str]], text: str) -> str:
+    """The member's message, after their earlier ones that COMMONS asked back about.
+
+    "I took some firewood" / "How much?" / "half a cubic metre" is one thing said in
+    two messages. It ends where COMMONS stopped asking, so an amount from something
+    already written down is never used again.
+    """
+    said = [text]
+    turns = list(history)
+    while (
+        len(turns) >= 2
+        and turns[-1].get("role") == "assistant"
+        and turns[-1].get("content", "").rstrip().endswith("?")
+        and turns[-2].get("role") == "user"
+    ):
+        said.append(turns[-2]["content"])
+        turns = turns[:-2]
+    return "\n".join(reversed(said))
+
+
+# The model's answers never change anything, so one that says it did, or will, is wrong.
+_DID = (
+    r"(?:booked|reserved|logged|recorded|noted|cancell?ed|undone|corrected|updated|changed"
+    r"|added|removed|marked|registered|voted|put\s+you\s+down)"
+)
+_WILL = (
+    r"(?:book|reserve|create|open|start|log|record|note|cancel|undo|correct|update|change"
+    r"|add|remove|mark|notify)"
+)
+_CLAIMS_A_CHANGE = re.compile(
+    rf"\bI(?:'ve|\s+have|\s+just|\s+already|\s+now)*\s+(?:{_DID}|created|opened|started)\b"
+    rf"|\bI(?:'ll|\s+will)\b[^.?!\n]{{0,40}}\b{_WILL}\b"
+    rf"|\byou(?:'ve|\s+have)\s+(?:now\s+)?(?:voted|booked)\b"
+    rf"|\b(?:has|have|is|are)\s+(?:now\s+|been\s+)+{_DID}\b"
+    r"|\bis\s+now\s+back\b|\bthank(?:s|\s+you)\s+for\s+(?:your\s+vote|voting)\b",
+    re.IGNORECASE,
+)
+
+
+def claims_a_change(answer: str) -> bool:
+    return bool(_CLAIMS_A_CHANGE.search(answer.replace("\u2019", "'")))
+
+
+# "Nora has the car, as noted in the current state.": the member sees no such thing.
+_WHERE_FROM = re.compile(
+    r",?\s+(?:as\s+per|as\s+(?:noted|mentioned|listed|shown|stated)\s+in)\s+the\s+"
+    r"(?:current\s+state|notes|\w+\s+section)\b",
+    re.IGNORECASE,
+)
+# Codes, phone numbers and links: never from a model's imagination.
+_EXACT_FACTS = re.compile(r"https?://\S+|www\.\S+|\d{4,}")
+
+
+def invents(answer: str, context: str) -> bool:
+    return any(fact not in context for fact in _EXACT_FACTS.findall(answer))
 
 
 class SlidingWindowLimit:
@@ -437,7 +422,7 @@ class Assistant:
     def __init__(
         self,
         settings: Settings,
-        llm: JSONCompleter,
+        llm: ChatModel,
         names: DisplayNames | None,
         weather: Weather | None = None,
         *,
@@ -456,32 +441,9 @@ class Assistant:
         self._locks: dict[str, asyncio.Lock] = {}
         self._clock = clock
         # An offer ("Shall I …? (yes/no)") waiting for this member's answer, per room.
-        self._pending: OrderedDict[tuple[str, str], tuple[Pending, float]] = OrderedDict()
-        # A ballot in the member's own words, waiting for their "yes": (proposal id, choice).
-        self._ballots: OrderedDict[tuple[str, str], tuple[int, Any, float]] = OrderedDict()
-
-    # --- conversation memory -------------------------------------------------
-
-    def _prompt(
-        self,
-        hist: list[dict[str, str]],
-        text: str,
-        resources: str = "",
-        things: str = "",
-        guide: str = "",
-    ) -> list[dict[str, str]]:
-        today = self._now().strftime("%A, %d %B %Y")
-        content = en.ASSISTANT_SYSTEM_PROMPT.format(
-            today=today,
-            resources=resources,
-            bookables=things or "- (none configured yet)",
-            guide=guide or "- (nothing written down yet)",
-        )
-        system = {"role": "system", "content": content}
-        turns = [*hist[-HISTORY_MESSAGES:], {"role": "user", "content": text}]
-        while len(turns) > 1 and sum(len(t["content"]) for t in turns) > HISTORY_CHARS:
-            turns.pop(0)
-        return [system, *turns]
+        self._offers: OrderedDict[tuple[str, str], tuple[Offer, float]] = OrderedDict()
+        # What COMMONS asked for last, per room and member: (tool, what was missing).
+        self._asked: OrderedDict[tuple[str, str], tuple[str, str]] = OrderedDict()
 
     # --- entry point ---------------------------------------------------------
 
@@ -495,13 +457,15 @@ class Assistant:
         *,
         direct: bool = False,
         reply_to: str | None = None,
+        quoted: str = "",
     ) -> str:
         """Answer one message from `sender` (a Matrix user id). Always returns a reply.
 
         `history` is the chat before this message as the bot read it from the
-        Matrix room, oldest first, reminders included: {"role": "user" or
-        "assistant", "content": text}. `direct`: a 1:1 chat with the bot, the only
-        place a ballot is accepted.
+        Matrix room, oldest first, reminders included: {"role": "user" (the sender),
+        "assistant" (COMMONS) or "other" (someone else in a shared room, with "name"),
+        "content": text}. `direct`: a 1:1 chat with the bot, the only place a ballot is
+        accepted. `quoted`: the message this one replies to.
         """
         # Every account on this homeserver is a member; new accounts join here.
         member = members.ensure_member(db, sender, self._s.matrix_server_name)
@@ -510,8 +474,8 @@ class Assistant:
         db.commit()  # keep a membership that was just created, whatever happens next
 
         text = text.strip()
-        # Ballots and vote messages never reach the model.
-        hist = vote_chat.without_vote_turns(list(history or []))[-HISTORY_MESSAGES:]
+        # How the member voted never reaches the model; what a vote is about does.
+        hist = vote_chat.without_ballots(list(history or []))[-HISTORY_MESSAGES:]
         if text.lower() in _HELP:
             return en.ASSISTANT_HELP
         if len(text) > self._s.assistant_max_chars:
@@ -525,98 +489,373 @@ class Assistant:
         lock = self._locks.setdefault(room_id, asyncio.Lock())
         async with lock:
             key = (room_id, sender)
-            reply = self._answer_ballot(db, member, key, text)
-            if reply is not None:
-                return reply
-            reply = self._answer_pending(db, member, key, text)
-            if reply is not None:
-                return reply
-            if direct and reply_to and self._signer is not None:
-                ballot = vote_chat.answer(
-                    db,
-                    member,
-                    reply_to,
-                    text,
-                    room_id=room_id,
-                    signer=self._signer,
-                    now=utcnow(),
-                    tz=ZoneInfo(self._s.timezone),
-                )
-                if ballot is not None:
-                    return ballot
-            vote = vote_rule(text)
-            if vote is not None:
-                return await self._act(db, member, vote, direct)
-            # The model decides, with the chat so far. The rules only answer
-            # when the model server is down.
-            prompt = self._prompt(
-                hist,
-                text,
-                chat_ledger.resources_for_prompt(db),
-                chat_booking.bookables_for_prompt(db),
-                community.guide_for_prompt(db),
-            )
+            offer = self._take_offer(key)
+            if offer is not None and _NO.match(text):
+                return DECLINED[type(offer)]
+            if offer is not None and _YES.match(text):
+                return self._answered(key, self._accept(db, member, offer))
+            exact = await self._exact(db, member, room_id, text, direct, reply_to)
+            if exact is not None:
+                return exact
+            if vote_chat.shows_ballot(quoted):
+                quoted = ""
+            chat = Chat(assistant_context.short_name(member), hist, text, quoted)
             try:
-                data = await self._llm.complete_json(prompt, INTENT_SCHEMA)
-            except LLMError:
-                intent = self._rules(db, text)
-                if intent is None:
-                    return en.ASSISTANT_LLM_UNAVAILABLE
-            else:
-                intent = intent_from_model(data, text)
-            if intent is not None and intent.booking is not None:
-                earlier = [t["content"] for t in reversed(hist) if t.get("role") == "user"]
-                if intent.booking.from_model and hist and hist[-1].get("role") == "assistant":
-                    last = hist[-1]["content"]
-                    intent = replace(intent, booking=replace(intent.booking, last_reply=last))
-                return self._booking(db, member, key, intent.booking, text, earlier)
-            if intent is not None and intent.name == "vote" and intent.ballot is not None:
-                return self._propose_ballot(db, member, key, intent, direct)
-            return await self._act(db, member, intent, direct)
+                outcome = await self._next_step(db, member, key, chat, offer, direct)
+            except LLMError as e:
+                log.warning("the model did not pick a step: %s", e)  # never the message itself
+                return await self._without_model(db, member, key, text, hist, direct)
+            if outcome is not None and (outcome.done or outcome.pending is not None):
+                return self._answered(key, outcome)
+            problem = outcome.reply if outcome is not None else ""
+            answer = await self._answer(db, member, chat, problem, direct)
+            if answer is not None:
+                return answer
+            # It said it did something, so it should have: once more, with a tool this time.
+            if outcome is None:
+                try:
+                    _, outcome = await self._step(db, member, chat, offer, direct, must_act=True)
+                except LLMError:
+                    outcome = None
+                if outcome is not None and (outcome.done or outcome.pending is not None):
+                    return self._answered(key, outcome)
+            return problem or en.ASSISTANT_NOTHING_CHANGED
 
-    # --- ballots in the member's own words ---------------------------------------
+    async def _exact(
+        self,
+        db: Session,
+        member: Member,
+        room_id: str,
+        text: str,
+        direct: bool,
+        reply_to: str | None,
+    ) -> str | None:
+        """Votes that leave nothing to understand: an option of the vote replied to,
+        "vote 12 yes", and cancelling a vote, which the model may not do."""
+        if self._signer is None:
+            return None
+        tz = ZoneInfo(self._s.timezone)
+        if direct and reply_to:
+            ballot = vote_chat.answer(
+                db,
+                member,
+                reply_to,
+                text,
+                room_id=room_id,
+                signer=self._signer,
+                now=utcnow(),
+                tz=tz,
+            )
+            if ballot is not None:
+                return ballot
+        if vote_chat.parse_cancel(text) is not None:
+            return await self._act(db, member, vote_rule(text), direct)
+        vote = vote_chat.parse(text)
+        if vote is not None and vote_chat.names_an_option(db, vote, utcnow()):
+            return await self._act(db, member, vote_rule(text), direct)
+        return None
 
-    def _propose_ballot(
-        self, db: Session, member: Member, key: tuple[str, str], intent: Intent, direct: bool
-    ) -> str:
-        """Ask before recording: the model may have misread the message."""
-        self._ballots.pop(key, None)
+    # --- 1. understand -------------------------------------------------------
+
+    async def _next_step(
+        self,
+        db: Session,
+        member: Member,
+        key: tuple[str, str],
+        chat: Chat,
+        offer: Offer | None,
+        direct: bool,
+    ) -> Outcome | None:
+        """One step; when it would ask the same thing again, another one.
+
+        If what COMMONS asked for still isn't there after the member's reply, it
+        misunderstood them, and asking again would only repeat the mistake. The same
+        when it wants to act on something nobody mentioned.
+        """
+        asked = self._asked.pop(key, None)
+        tool, first = await self._step(db, member, chat, offer, direct)
+        if first is None or first.done or (first.pending is not None and not first.misread):
+            return first
+        if first.pending is None and chat_ledger.is_question(chat.text):
+            return None  # a question wants an answer, not another try at doing something
+        repeats = first.pending is None and asked == (tool, first.reply)
+        if not first.misread and not repeats:
+            self._remember_asked(key, tool, first)
+            return first
+        wrong = BOOKING_INTENTS if tool in BOOKING_INTENTS and first.misread else (tool,)
+        try:
+            # When it picked the wrong thing it did want to act: rather another action than talk.
+            other, second = await self._step(
+                db,
+                member,
+                chat,
+                offer,
+                direct,
+                must_act=first.misread,
+                without=frozenset(wrong),
+            )
+        except LLMError as e:
+            log.warning("the model did not take a second look: %s", e)
+            return first
+        if second is not None and (second.done or second.pending is not None):
+            return second
+        if tool == assistant_tools.VOTE and first.pending is not None:
+            return first  # only a doubt, and it asks before recording
+        self._remember_asked(key, *((other, second) if second is not None else (tool, first)))
+        return second
+
+    def _remember_asked(self, key: tuple[str, str], tool: str, outcome: Outcome) -> None:
+        self._asked[key] = (tool, outcome.reply)
+        while len(self._asked) > MAX_ROOMS:
+            self._asked.popitem(last=False)
+
+    async def _step(
+        self,
+        db: Session,
+        member: Member,
+        chat: Chat,
+        offer: Offer | None,
+        direct: bool,
+        *,
+        must_act: bool = False,
+        without: frozenset[str] = frozenset(),
+    ) -> tuple[str, Outcome | None]:
+        """Understand the message and act on it: the tool, and what it led to (None when
+        the message only needs an answer)."""
+        step, allowed = await self._understand(db, chat, offer, must_act, without)
+        said = said_in_exchange(chat.earlier, chat.text)
+        intent = intent_from_model(step, chat.text, said, allowed)
+        outcome = await self._carry_out(db, member, intent, chat, offer, direct)
+        return (intent.name if intent is not None else ""), outcome
+
+    async def _understand(
+        self,
+        db: Session,
+        chat: Chat,
+        offer: Offer | None,
+        must_act: bool,
+        without: frozenset[str],
+    ) -> tuple[dict[str, Any], set[str]]:
+        now = utcnow()
+        c = assistant_context.choices(
+            db, now, has_offer=offer is not None, must_act=must_act, without=without
+        )
+        transcript = chat.transcript()
+        if isinstance(offer, Ballot):
+            # The offer itself names the choice, so it stays out of the model's chat.
+            transcript = f"COMMONS: {en.VOTE_OFFER_FOR_MODEL}\n\n{transcript}"
+        prompt = [
+            {
+                "role": "system",
+                "content": en.ASSISTANT_UNDERSTAND_PROMPT.format(
+                    tools=assistant_tools.described(c)
+                ),
+            },
+            {
+                "role": "user",
+                "content": en.ASSISTANT_UNDERSTAND_CHAT.format(
+                    names=assistant_context.names_in_use(db, now, without),
+                    chat=transcript,
+                    member=chat.member_name,
+                ),
+            },
+        ]
+        schema = assistant_tools.step_schema(c, chat.member_name)
+        return await self._llm.complete_json(prompt, schema), assistant_tools.names(c)
+
+    # --- 2. act: code decides ------------------------------------------------
+
+    async def _carry_out(
+        self,
+        db: Session,
+        member: Member,
+        intent: Intent | None,
+        chat: Chat,
+        offer: Offer | None,
+        direct: bool,
+    ) -> Outcome | None:
+        """Do what the model proposed, as `member`; None when it only wants to talk."""
+        if intent is None or intent.name == assistant_tools.REPLY:
+            return None
+        tz = ZoneInfo(self._s.timezone)
+        if intent.name == assistant_tools.CONFIRM:
+            if offer is None or chat_ledger.is_question(chat.text):
+                return None
+            if isinstance(offer, Draft) and not chat_proposal.agrees(chat.text):
+                return None  # an open vote can't be taken back quietly: only a clear yes
+            return self._accept(db, member, offer)
+        if intent.ballot is not None:
+            if chat_ledger.is_question(chat.text):
+                return None
+            outcome = self._offer_ballot(db, member, intent, chat.text, direct)
+            voted = db.get(Proposal, intent.ballot.ref) if intent.ballot.ref else None
+            outcome.misread = voted is not None and not vote_chat.is_about(
+                voted, chat.text, chat.transcript()
+            )
+            return outcome
+        if intent.proposal is not None:
+            own = [t["content"] for t in chat.earlier if t["role"] == "user"]
+            said = "\n".join([*own, chat.text])
+            return chat_proposal.draft(db, member, intent.proposal, said, utcnow(), tz)
+        if intent.log is not None:
+            return chat_ledger.log(db, member, intent.log, now=utcnow(), tz=tz)
+        if intent.fix is not None:
+            return chat_fix.fix(db, member, intent.fix, now=utcnow(), tz=tz)
+        if intent.booking is not None:
+            earlier = [t["content"] for t in reversed(chat.earlier) if t["role"] == "user"]
+            last = chat.earlier[-1] if chat.earlier else {}
+            request = intent.booking
+            if last.get("role") == "assistant":
+                request = replace(request, last_reply=last["content"])
+            outcome = chat_booking.handle(db, member, request, chat.text, self._utcnow(), earlier)
+            outcome.misread = not chat_booking.mentioned(db, request, chat.transcript())
+            return outcome
+        if intent.question is not None:
+            category = chat_ledger.resolve(db, intent.question.resource)
+            said = said_in_exchange(chat.earlier, chat.text)
+            if category is None or not chat_ledger.named_in(category, said, [category]):
+                return None  # a list nobody asked for
+        # Lists and the member's own name: code's words, as they are.
+        return Outcome(await self._act(db, member, intent, direct), done=True)
+
+    def _offer_ballot(
+        self, db: Session, member: Member, intent: Intent, text: str, direct: bool
+    ) -> Outcome:
+        """Ask before recording: a vote is too important to rest on one reading."""
         if not direct:
-            return en.VOTE_CHAT_DIRECT_ONLY
-        if intent.about_someone_else:
-            return en.VOTE_NL_ONLY_YOURS
+            return Outcome(en.VOTE_CHAT_DIRECT_ONLY)
+        if chat_booking.other_member_named(db, member, text, "vote"):
+            return Outcome(en.VOTE_NL_ONLY_YOURS)
         reply, held = vote_chat.understand(
             db, intent.ballot, now=utcnow(), tz=ZoneInfo(self._s.timezone)
         )
-        if held is not None:
-            self._ballots[key] = (*held, self._clock() + PENDING_SECONDS)
-            while len(self._ballots) > MAX_ROOMS:
-                self._ballots.popitem(last=False)
-        return reply
+        return Outcome(reply, Ballot(*held) if held is not None else None)
 
-    def _answer_ballot(
-        self, db: Session, member: Member, key: tuple[str, str], text: str
-    ) -> str | None:
-        """ "yes" / "no" to "Did you mean ...?"; None if there is nothing to answer."""
-        held = self._ballots.pop(key, None)
-        if held is None:
-            return None
-        proposal_id, choice, expires = held
-        if self._clock() > expires:
-            return None
-        if _NO.match(text):
-            return en.VOTE_NL_DECLINED
-        if not _YES.match(text) or self._signer is None:
-            return None  # they moved on; the question lapses
-        return vote_chat.confirm_ballot(
+    def _accept(self, db: Session, member: Member, offer: Offer) -> Outcome:
+        """The member said yes: do what was offered, with every check again."""
+        if isinstance(offer, Pending):
+            return chat_booking.confirm(db, member, offer, self._utcnow())
+        if self._signer is None:
+            return Outcome(en.VOTE_CHAT_UNAVAILABLE)
+        if isinstance(offer, Draft):
+            return chat_proposal.open_vote(
+                db,
+                member,
+                offer,
+                signer=self._signer,
+                now=utcnow(),
+                tz=ZoneInfo(self._s.timezone),
+            )
+        reply = vote_chat.confirm_ballot(
             db,
             member,
-            proposal_id,
-            choice,
+            offer.proposal_id,
+            offer.choice,
             signer=self._signer,
             now=utcnow(),
             tz=ZoneInfo(self._s.timezone),
         )
+        return Outcome(reply, done=True)
+
+    def _take_offer(self, key: tuple[str, str]) -> Offer | None:
+        """The open offer, if any. It lapses with the member's next message."""
+        offer, expires = self._offers.pop(key, (None, 0.0))
+        return offer if self._clock() <= expires else None
+
+    def _answered(self, key: tuple[str, str], outcome: Outcome) -> str:
+        if outcome.pending is not None:
+            self._offers[key] = (outcome.pending, self._clock() + PENDING_SECONDS)
+            while len(self._offers) > MAX_ROOMS:
+                self._offers.popitem(last=False)
+        return outcome.reply
+
+    # --- 3. answer -----------------------------------------------------------
+
+    async def _answer(
+        self, db: Session, member: Member, chat: Chat, problem: str, direct: bool
+    ) -> str | None:
+        """The model's own words; None if they say that something was or will be done.
+
+        `problem`: why what the member asked for didn't happen.
+        """
+        now = self._now()
+        system = en.ASSISTANT_ANSWER_PROMPT.format(
+            today=now.strftime("%A, %d %B %Y"),
+            guide=community.guide_for_prompt(db) or en.ASSISTANT_NO_GUIDE,
+        )
+        state = assistant_context.state(
+            db,
+            member,
+            now=self._utcnow(),
+            tz=ZoneInfo(self._s.timezone),
+            weather=self._weather_reply(),
+            contributions=self._my_contributions(db, member),
+            direct=direct,
+        )
+        last = chat.message
+        if problem:
+            last += "\n\n" + en.ASSISTANT_NOT_DONE.format(problem=problem)
+        prompt = [
+            {"role": "system", "content": system},
+            {
+                "role": "user",
+                "content": en.ASSISTANT_STATE.format(now=f"{now:%A %d %B %Y, %H:%M}", state=state),
+            },
+            {"role": "assistant", "content": en.ASSISTANT_STATE_READ},
+            *chat.turns(),
+            {"role": "user", "content": last},
+        ]
+        try:
+            answer = await self._llm.complete_text(prompt)
+        except LLMError as e:
+            log.warning("the model did not answer: %s", e)
+            return problem or en.ASSISTANT_LLM_UNAVAILABLE
+        answer = _WHERE_FROM.sub("", answer.removeprefix("COMMONS:")).strip()
+        if claims_a_change(answer) or (
+            not chat_ledger.is_question(chat.text) and await self._sounds_done(answer)
+        ):
+            return None
+        if invents(answer, "\n".join(t["content"] for t in prompt)):
+            return problem or en.ASSISTANT_DOES_NOT_KNOW
+        if len(answer) > MAX_REPLY_CHARS:
+            answer = answer[:MAX_REPLY_CHARS].rstrip() + " …"
+        return answer
+
+    async def _sounds_done(self, answer: str) -> bool:
+        """Whether a member would take this answer for a confirmation, asked of the model.
+
+        `claims_a_change` knows the usual phrasings; this catches "you're in!".
+        """
+        prompt = [
+            {"role": "system", "content": en.ASSISTANT_CHECK_PROMPT},
+            {"role": "user", "content": en.ASSISTANT_CHECK_MESSAGE.format(answer=answer)},
+        ]
+        try:
+            checked = await self._llm.complete_json(prompt, assistant_tools.YES_OR_NO)
+        except LLMError:
+            return False
+        return checked.get("answer") == "yes"
+
+    # --- without the model ---------------------------------------------------
+
+    async def _without_model(
+        self,
+        db: Session,
+        member: Member,
+        key: tuple[str, str],
+        text: str,
+        hist: list[dict[str, str]],
+        direct: bool,
+    ) -> str:
+        """The model server is down: fixed phrasings still work."""
+        intent = self._rules(db, text)
+        if intent is None:
+            return en.ASSISTANT_LLM_UNAVAILABLE
+        if intent.booking is not None:
+            earlier = [t["content"] for t in reversed(hist) if t.get("role") == "user"]
+            outcome = chat_booking.handle(db, member, intent.booking, text, self._utcnow(), earlier)
+            return self._answered(key, outcome)
+        return await self._act(db, member, intent, direct)
 
     def _rules(self, db: Session, text: str) -> Intent | None:
         """Fixed phrasings, for when the model server is down."""
@@ -641,53 +880,10 @@ class Assistant:
                 )
         return intent
 
-    # --- bookings ------------------------------------------------------------
-
     def _utcnow(self) -> datetime:
         return self._now().astimezone(UTC)
 
-    def _booking(
-        self,
-        db: Session,
-        member: Member,
-        key: tuple[str, str],
-        req: BookingRequest,
-        text: str,
-        earlier: list[str],
-    ) -> str:
-        outcome = chat_booking.handle(db, member, req, text, self._utcnow(), earlier)
-        self._remember(key, outcome)
-        return outcome.reply
-
-    def _remember(self, key: tuple[str, str], outcome: chat_booking.Outcome) -> None:
-        self._pending.pop(key, None)
-        if outcome.pending is not None:
-            self._pending[key] = (outcome.pending, self._clock() + PENDING_SECONDS)
-            while len(self._pending) > MAX_ROOMS:
-                self._pending.popitem(last=False)
-
-    def _answer_pending(
-        self, db: Session, member: Member, key: tuple[str, str], text: str
-    ) -> str | None:
-        """ "yes" / "no" to an offer made in this room; None if there is nothing to answer."""
-        held = self._pending.get(key)
-        if held is None:
-            return None
-        pending, expires = held
-        if self._clock() > expires:
-            self._pending.pop(key, None)
-            return None
-        if _NO.match(text):
-            self._pending.pop(key, None)
-            return en.CHAT_BOOK_DECLINED
-        if not _YES.match(text):
-            self._pending.pop(key, None)  # they moved on; the offer lapses
-            return None
-        outcome = chat_booking.confirm(db, member, pending, self._utcnow())
-        self._remember(key, outcome)
-        return outcome.reply
-
-    # --- intents: code decides ----------------------------------------------
+    # --- replies in code's words ---------------------------------------------
 
     async def _act(
         self, db: Session, member: Member, intent: Intent | None, direct: bool = False
@@ -696,8 +892,6 @@ class Assistant:
             return en.ASSISTANT_NOT_UNDERSTOOD
         if intent.name == "weather":
             return self._weather_reply()
-        if intent.name == "help":
-            return en.ASSISTANT_HELP
         tz = ZoneInfo(self._s.timezone)
         if intent.name == "show_votes":
             return vote_chat.listing(db, member, direct=direct, now=utcnow(), tz=tz)
@@ -711,18 +905,10 @@ class Assistant:
             return vote_chat.cast(
                 db, member, intent.vote, direct=direct, signer=self._signer, now=utcnow(), tz=tz
             )
-        if intent.reply and self._not_a_resource(db, intent):
-            # "when is dinner?" proposed as a level of "dinner", with an answer:
-            # a question about the place, not about a tracked resource. Answer it
-            # like chat. Without an answer, code asks which resource is meant.
-            return self._chat_reply(intent)
         if intent.name == "log_entry" and intent.log is not None:
-            if intent.log.is_question:
-                # "how much water do we have?" that the model took for a log entry.
-                return chat_levels.answer(db, Question("levels", None), utcnow(), tz)
-            return chat_ledger.log(db, member, intent.log, now=utcnow(), tz=tz)
+            return chat_ledger.log(db, member, intent.log, now=utcnow(), tz=tz).reply
         if intent.name == "correct_entry" and intent.fix is not None:
-            return chat_fix.fix(db, member, intent.fix, now=utcnow(), tz=tz)
+            return chat_fix.fix(db, member, intent.fix, now=utcnow(), tz=tz).reply
         if intent.name in ("show_levels", "show_history") and intent.question is not None:
             return chat_levels.answer(db, intent.question, utcnow(), tz)
         if intent.name in ("show_profile", "set_display_name") and intent.about_someone_else:
@@ -735,26 +921,7 @@ class Assistant:
             return self._my_contributions(db, member)
         if intent.name == "set_display_name":
             return await self._set_display_name(db, member, intent.display_name or "")
-        # chat: the only case where the model's own words are sent back.
-        return self._chat_reply(intent)
-
-    @staticmethod
-    def _chat_reply(intent: Intent) -> str:
-        reply = intent.reply or ""
-        if len(reply) > MAX_REPLY_CHARS:
-            reply = reply[:MAX_REPLY_CHARS].rstrip() + " …"
-        return reply
-
-    @staticmethod
-    def _not_a_resource(db: Session, intent: Intent) -> bool:
-        """A question naming something that isn't a tracked resource ("dinner")."""
-        if intent.question is not None:
-            words = intent.question.resource
-        elif intent.log is not None and intent.log.is_question:
-            words = intent.log.resource
-        else:
-            return False
-        return bool(words) and chat_ledger.resolve(db, words) is None
+        return en.ASSISTANT_NOT_UNDERSTOOD
 
     def _weather_reply(self) -> str:
         """Tool: the forecast for the community's location. Code writes every number."""

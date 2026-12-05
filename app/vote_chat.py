@@ -35,6 +35,8 @@ from app.proposals import amount_text
 log = logging.getLogger("commons.vote_chat")
 
 MAX_LISTED = 10
+RECENT = timedelta(days=14)
+MAX_RECENT = 3
 KEYCAPS = tuple(f"{n}\ufe0f\u20e3" for n in range(1, 7))  # 1️⃣ .. 6️⃣
 ABSTAIN_KEY = "\U0001f937"  # 🤷
 MAX_PENDING = 20
@@ -62,16 +64,6 @@ REASON_SCHEMA: dict[str, Any] = {
 _REASON_BANNED = re.compile(r"[@#<>\[\]`*_|{}\\]|https?|www\.|://", re.IGNORECASE)
 _NEGATION = re.compile(r"\b(?:not|no|never|none|cannot)\b|n['\u2019]t\b", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"[.!?]")
-_VOTE_MESSAGE_STARTS = tuple(
-    head.split("{", 1)[0]
-    for head in (
-        en.VOTE_MSG_OPENED,
-        en.VOTE_MSG_REMINDER,
-        en.VOTE_MSG_PASSED,
-        en.VOTE_MSG_REJECTED,
-        en.VOTE_MSG_CANCELLED,
-    )
-)
 _INTRO_BANNED = re.compile(
     r"[\d@#<>\[\]`*_|{}\\/:]|https?|www\."
     r"|\b(?:passed|rejected|approved|denied|won|lost|tie|yes|no|abstain|should|must|recommend"
@@ -120,7 +112,6 @@ class BallotRequest:
     """A ballot in the member's own words, as the model read it. Code resolves it."""
 
     ref: int | None = None
-    topic: str | None = None
     choice: str | None = None
 
 
@@ -153,12 +144,24 @@ def parse(text: str) -> VoteRequest | None:
     return None
 
 
-def without_vote_turns(history: list[dict[str, str]]) -> list[dict[str, str]]:
-    """The chat for the model, minus vote commands, ballots, their answers and vote messages."""
-    starts = (en.VOTE_CHAT_RECORDED.split("{", 1)[0], en.VOTE_NL_CONFIRM.split("{", 1)[0])
+_BALLOT_STARTS = (en.VOTE_CHAT_RECORDED.split("{", 1)[0], en.VOTE_NL_CONFIRM.split("{", 1)[0])
+
+
+def shows_ballot(text: str) -> bool:
+    """A message of COMMONS that says how the member voted or is about to vote."""
+    return text.startswith(_BALLOT_STARTS)
+
+
+def without_ballots(history: list[dict[str, str]]) -> list[dict[str, str]]:
+    """The chat for the model, minus vote commands, ballots and their answers.
+
+    How a member voted is secret, also from the model. What a vote is about is
+    not: the vote messages stay, so "what kind of van?" after a vote about buying
+    a van can be answered from that message.
+    """
     hidden = set()
     for i, turn in enumerate(history):
-        if turn.get("role") == "assistant" and turn.get("content", "").startswith(starts):
+        if turn.get("role") == "assistant" and shows_ballot(turn.get("content", "")):
             hidden.add(i)  # a confirmed ballot, and the message that cast it
             if i and history[i - 1].get("role") == "user":
                 hidden.add(i - 1)
@@ -166,13 +169,16 @@ def without_vote_turns(history: list[dict[str, str]]) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
     skip_answer = False
     for turn in history:
-        content = turn.get("content", "")
         if turn.get("role") == "user":
+            content = turn.get("content", "")
             skip_answer = parse(content) is not None or parse_cancel(content) is not None
             if not skip_answer:
                 out.append(turn)
             continue
-        if not skip_answer and not content.startswith(_VOTE_MESSAGE_STARTS):
+        if turn.get("role") == "other":  # someone else in a shared room
+            out.append(turn)
+            continue
+        if not skip_answer:
             out.append(turn)
         skip_answer = False
     return out
@@ -188,7 +194,7 @@ def open_votes(db: Session, now: datetime) -> list[Proposal]:
     )
 
 
-def _when(ts: datetime, tz: ZoneInfo) -> str:
+def when_text(ts: datetime, tz: ZoneInfo) -> str:
     local = ts.astimezone(tz)
     return f"{local:%a} {local.day} {local:%b} {local:%H:%M}"
 
@@ -201,12 +207,40 @@ def _card(p: Proposal, tz: ZoneInfo) -> list[str]:
     if (amount := amount_text(p)) is not None:
         lines.append(en.VOTE_CHAT_AMOUNT.format(amount=amount))
     lines += [f"{KEYCAPS[i]} {o.label}" for i, o in enumerate(p.options)]
-    lines.append(en.VOTE_CHAT_CLOSES.format(when=_when(p.closes_at, tz)))
+    lines.append(en.VOTE_CHAT_CLOSES.format(when=when_text(p.closes_at, tz)))
     return lines
 
 
-def _how(p: Proposal) -> str:
-    return en.VOTE_CHAT_HOW.format(id=p.id)
+def recent_votes(db: Session, now: datetime) -> list[Proposal]:
+    """Votes that ended lately, newest first: members still talk about them."""
+    return list(
+        db.scalars(
+            select(Proposal)
+            .where(Proposal.status != "open", Proposal.ended_at > now - RECENT)
+            .order_by(Proposal.ended_at.desc(), Proposal.id.desc())
+            .limit(MAX_RECENT)
+        )
+    )
+
+
+def for_model(p: Proposal, tz: ZoneInfo) -> str:
+    """One vote in one line, the same for everyone: nothing about who voted or how."""
+    parts = [en.VOTE_CHAT_TITLE.format(id=p.id, question=p.question)]
+    if p.why:
+        parts.append(en.VOTE_MSG_WHY.format(why=p.why))
+    if (amount := amount_text(p)) is not None:
+        parts.append(en.VOTE_CHAT_AMOUNT.format(amount=amount))
+    parts.append(en.VOTE_STATE_PROPOSER.format(name=_proposer(p)))
+    parts.append(en.VOTE_ROOM_OPTIONS.format(options=" / ".join(o.label for o in p.options)))
+    if p.status == "open":
+        parts.append(en.VOTE_CHAT_CLOSES.format(when=when_text(p.closes_at, tz)))
+    elif p.status == "cancelled":
+        parts.append(en.VOTE_STATE_CANCELLED)
+    elif p.outcome == "decided":
+        parts.append(en.VOTE_STATE_DECIDED.format(choice=_label(p, p.outcome_option_id)))
+    else:
+        parts.append(en.VOTE_STATE_UNDECIDED)
+    return "- " + " | ".join(" ".join(part.split()) for part in parts)
 
 
 def _label(p: Proposal, option_id: int | None) -> str:
@@ -228,7 +262,7 @@ def listing(db: Session, member: Member, *, direct: bool, now: datetime, tz: Zon
                 else en.VOTE_CHAT_YOURS.format(choice=_label(p, mine.option_id))
             )
         blocks.append("\n".join(lines))
-    footer = _how(votes[0]) if direct else en.VOTE_CHAT_DIRECT_ONLY
+    footer = en.VOTE_CHAT_HOW if direct else en.VOTE_CHAT_DIRECT_ONLY
     return "\n\n".join([*blocks, footer])
 
 
@@ -263,7 +297,7 @@ def _record(
 ) -> str:
     question = p.question
     label = _label(p, None if choice == governance.ABSTAIN else choice)
-    closes = _when(p.closes_at, tz)
+    closes = when_text(p.closes_at, tz)
     try:
         governance.cast_vote(db, member, p.id, choice, signer=signer, channel="matrix", now=now)
         db.commit()
@@ -274,6 +308,26 @@ def _record(
     if p.status != "open":
         return en.VOTE_CHAT_RECORDED_LAST.format(choice=label, question=question)
     return en.VOTE_CHAT_RECORDED.format(choice=label, question=question, when=closes)
+
+
+def _attempts(rest: str) -> list[tuple[str, str | None]]:
+    """(choice, vote) as they may be meant in "vote <rest>"."""
+    if m := _ID_FIRST.match(rest):
+        return [(m.group("choice"), m.group("id"))]
+    attempts: list[tuple[str, str | None]] = [(rest, None)]
+    if m := _CHOICE_ON.match(rest):
+        attempts.append((m.group("choice"), m.group("ref")))
+    return attempts
+
+
+def names_an_option(db: Session, request: VoteRequest, now: datetime) -> bool:
+    """Whether "vote ..." names an open vote and one of its options word for word."""
+    votes = open_votes(db, now)
+    for raw, ref in _attempts(request.rest):
+        p = (votes[0] if len(votes) == 1 else None) if ref is None else _find(votes, ref)
+        if p is not None and _choice(p, raw) is not None:
+            return True
+    return False
 
 
 def cast(
@@ -297,18 +351,10 @@ def cast(
         p = _find(votes, m.group("ref"))
         if p is None:
             return en.VOTE_CHAT_WHICH
-        return "\n\n".join(["\n".join(_card(p, tz)), _how(p)])
-
-    attempts: list[tuple[str, str | None]]
-    if m := _ID_FIRST.match(rest):
-        attempts = [(m.group("choice"), m.group("id"))]
-    else:
-        attempts = [(rest, None)]
-        if m := _CHOICE_ON.match(rest):
-            attempts.append((m.group("choice"), m.group("ref")))
+        return "\n\n".join(["\n".join(_card(p, tz)), en.VOTE_CHAT_HOW])
 
     wrong_option: Proposal | None = None
-    for raw, ref in attempts:
+    for raw, ref in _attempts(rest):
         only = votes[0] if len(votes) == 1 else None
         p = only if ref is None else _find(votes, ref)
         if p is None:
@@ -319,7 +365,7 @@ def cast(
         wrong_option = p
     if wrong_option is not None:
         card = "\n".join(_card(wrong_option, tz))
-        return "\n\n".join([en.VOTE_CHAT_NO_OPTION, card, _how(wrong_option)])
+        return "\n\n".join([en.VOTE_CHAT_NO_OPTION, card, en.VOTE_CHAT_HOW])
     return en.VOTE_CHAT_WHICH
 
 
@@ -411,7 +457,7 @@ def _invitation(db: Session, n: ChatNotification, p: Proposal, tz: ZoneInfo) -> 
         _Bold(en.VOTE_MSG_OPTIONS),
         *(f"{KEYCAPS[i]} {o.label}" for i, o in enumerate(p.options)),
     ]
-    closes: Block = [en.VOTE_CHAT_CLOSES.format(when=_when(p.closes_at, tz))]
+    closes: Block = [en.VOTE_CHAT_CLOSES.format(when=when_text(p.closes_at, tz))]
     how = en.VOTE_CHAT_TAP.format(last=KEYCAPS[len(p.options) - 1], abstain=ABSTAIN_KEY)
     return [top, details, options, closes, [how]]
 
@@ -654,7 +700,7 @@ def announcement(db: Session, p: Proposal, tz: ZoneInfo) -> tuple[str, str]:
                 en.VOTE_MSG_BY.format(name=_proposer(p), type=type_name),
             ],
             [en.VOTE_ROOM_OPTIONS.format(options=" \u00b7 ".join(o.label for o in p.options))],
-            [en.VOTE_CHAT_CLOSES.format(when=_when(p.closes_at, tz))],
+            [en.VOTE_CHAT_CLOSES.format(when=when_text(p.closes_at, tz))],
             [en.VOTE_ROOM_HOW],
         ]
     )
@@ -790,9 +836,11 @@ def answer(
     now: datetime,
     tz: ZoneInfo,
 ) -> str | None:
-    """A reply to the vote message in `member`'s own direct chat: their ballot.
+    """A reply to the vote message in `member`'s own direct chat that names an
+    option: their ballot.
 
-    None if `reply_to` isn't such a message (then the reply is an ordinary message).
+    None if `reply_to` isn't such a message, or the reply names no option (a
+    question about the vote, say): then it is an ordinary message.
     """
     message = db.scalar(
         select(ProposalMessage).where(
@@ -809,7 +857,7 @@ def answer(
     words = _VOTE_WORD.sub("", _QUOTE.sub("", text).strip()).rstrip(" .!")
     choice = _choice(p, words) if words else None
     if choice is None:
-        return en.VOTE_REPLY_HOW
+        return None
     return _record(db, member, p, choice, signer, now, tz)
 
 
@@ -851,6 +899,30 @@ def _nl_choice(p: Proposal, raw: str) -> governance.Choice | None:
     return found[0] if len(found) == 1 else None
 
 
+_COMMON_WORDS = re.compile(
+    r"should|would|could|shall|will|can|the|and|for|our|you|are|this|that|with|have|has|had|not"
+    r"|yes|another|new|second|more|votes?|voting|buy|get|make|let|want|what|which|where|when|why"
+    r"|how|who|about|from|they|them|there|because|whether"
+)
+
+
+def _topic(text: str) -> set[str]:
+    words = re.findall(r"[^\W\d_]{3,}", text.casefold())
+    return {w[:5] for w in words if not _COMMON_WORDS.fullmatch(w)}
+
+
+def is_about(p: Proposal, text: str, chat: str) -> bool:
+    """Whether a message is likely to be a vote on `p`.
+
+    Not when the vote isn't part of the chat and the message has a topic of its own that
+    the vote doesn't share. A hint to look again, not a refusal.
+    """
+    if p.question.casefold() in chat.casefold() or re.search(rf"#?\b{p.id}\b", text):
+        return True
+    topic = _topic(text)
+    return len(topic) < 3 or bool(topic & _topic(p.question))
+
+
 def understand(
     db: Session, req: BallotRequest, *, now: datetime, tz: ZoneInfo
 ) -> tuple[str, tuple[int, governance.Choice] | None]:
@@ -860,8 +932,6 @@ def understand(
         return en.VOTE_CHAT_NONE, None
     if req.ref is not None:
         p = next((v for v in votes if v.id == req.ref), None)
-    elif req.topic:
-        p = _find(votes, req.topic)
     else:
         p = votes[0] if len(votes) == 1 else None
     if p is None:

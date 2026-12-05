@@ -8,6 +8,7 @@ from sqlalchemy import select
 from tests.conftest import INTERNAL_TOKEN, SERVER, VOTING
 
 from app import governance, members, vote_chat
+from app.assistant_tools import VOTE
 from app.models import ConfigKV, Vote
 
 AUTH = {"Authorization": f"Bearer {INTERNAL_TOKEN}"}
@@ -41,16 +42,12 @@ def say(client, text, direct=True, history=None):
     return r.json()["reply"]
 
 
-def model_reads(fake_llm, choice, topic=None, ref=None, about="me"):
+def model_reads(fake_llm, choice, ref=None):
     fake_llm.replies.append(
         {
-            "intent": "vote",
-            "about": about,
+            "tool": VOTE,
             "vote_choice": choice,
-            "vote_topic": topic,
             "vote_ref": ref,
-            "reply": None,
-            "display_name": None,
         }
     )
 
@@ -68,7 +65,7 @@ def ballots(db):
 def test_own_words_are_confirmed_before_recording(client, db, fake_llm, log_signer, people,
                                                    choice, label):  # fmt: skip
     p = open_vote(db, log_signer, people["anna"])
-    model_reads(fake_llm, choice, topic="pump")
+    model_reads(fake_llm, choice, ref=p.id)
     asked = say(client, "something in my own words")
     assert f"Did you mean: {label} on vote #{p.id}, “Buy a new pump?”?" in asked
     assert ballots(db) == []
@@ -115,7 +112,7 @@ def test_several_open_votes_need_to_be_named(client, db, fake_llm, log_signer, p
     barn = open_vote(db, log_signer, people["anna"], question="Paint the barn red?")
     model_reads(fake_llm, "yes")
     assert "Which vote do you mean?" in say(client, "yes from me")
-    model_reads(fake_llm, "yes", topic="barn")
+    model_reads(fake_llm, "yes", ref=barn.id)
     assert f"vote #{barn.id}" in say(client, "yes to the barn")
 
 
@@ -123,7 +120,9 @@ def test_only_in_a_private_chat_and_only_for_yourself(client, db, fake_llm, log_
     open_vote(db, log_signer, people["anna"])
     model_reads(fake_llm, "yes")
     assert "direct chat" in say(client, "I'm for it", direct=False)
-    model_reads(fake_llm, "yes", about="someone_else")
+    members.add_member(db, f"@frida:{SERVER}", "Frida")
+    db.commit()
+    model_reads(fake_llm, "yes")
     assert "only record your own vote" in say(client, "please put Frida down as a yes")
     say(client, "yes")
     assert ballots(db) == []
@@ -166,20 +165,3 @@ def test_choice_mapping_without_the_model():
     assert vote_chat._nl_choice(P, "against") == 2
     assert vote_chat._nl_choice(P, "pass") == governance.ABSTAIN
     assert vote_chat._nl_choice(P, "perhaps") is None
-
-
-@pytest.mark.parametrize(
-    ("text", "model", "ref", "topic"),
-    [
-        # Seen with the real model: the number missed and a topic copied from the examples.
-        ("put me down as against on vote 3", {"vote_topic": "barn painting"}, 3, None),
-        ("I'm in favour of buying the new pump", {"vote_topic": "new pump"}, None, "new pump"),
-        ("yes on #12 please", {"vote_ref": 7}, 12, None),
-        ("yes to that one", {"vote_ref": 7}, None, None),
-    ],
-)
-def test_only_what_the_message_says_is_kept(text, model, ref, topic):
-    from app.assistant import ballot_request_from_model
-
-    req = ballot_request_from_model({"vote_choice": "yes", **model}, text)
-    assert (req.ref, req.topic) == (ref, topic)

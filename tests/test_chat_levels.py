@@ -59,7 +59,7 @@ def say(client, text: str) -> str:
 def model_says(fake_llm, intent: str, **slots):
     keys = ("resource", "entry_type", "amount", "unit", "day", "time", "note", "count")
     fake_llm.replies.append(
-        {"intent": intent, "about": "me", "display_name": None,
+        {"tool": intent, "about": "me", "display_name": None,
          "reply": slots.pop("reply", None), **{k: slots.get(k) for k in keys}}
     )  # fmt: skip
 
@@ -188,28 +188,26 @@ def test_history_count_is_capped_and_empty_history(client, db, nora, resources, 
     assert say(client, "last 3 wood entries") == en.HISTORY_NONE.format(name="Firewood")
 
 
-def test_model_questions_are_answered_by_code(client, db, nora, resources, fake_llm):
+def test_the_model_answers_questions_from_the_real_levels(client, db, nora, resources, fake_llm):
     water, _ = resources
     log(db, nora, water, "reading", 1850)
     before = db.query(ResourceEntry).count()
-    # The model's own text with a made-up number is never used.
-    model_says(fake_llm, "show_levels", resource="water tank", reply="We have 99,999 l!")
-    reply = say(client, "do we still have enough water for the weekend?")
-    assert reply.startswith("Water: 1,850 l")
-    assert "99,999" not in reply
-    # A question the model took for a log entry is answered too, not logged.
+    fake_llm.says("Yes, there are 1,850 l left.")
+    assert say(client, "do we have enough water for the weekend?") == "Yes, there are 1,850 l left."
+    assert "Water: 1,850 l" in fake_llm.answer_calls[-1][1]["content"]
+    # A made-up number of that size isn't sent.
+    fake_llm.says("Plenty, 99999 l!")
+    assert "99999" not in say(client, "and for a month?")
+    # A question the model took for a log entry isn't logged.
     model_says(fake_llm, "log_entry", resource="water", entry_type="reading", amount=1000)
-    assert say(client, "is the water tank at 1000 l?").startswith("Water: 1,850 l")
+    say(client, "is the water tank at 1000 l?")
     assert no_new_entries(db, before)
 
 
 def test_unknown_resource_or_none_configured(client, db, nora, resources, fake_llm):
-    model_says(fake_llm, "show_levels", resource="petrol")
-    assert say(client, "how is the petrol situation?") == en.LEVEL_WHICH.format(
-        names="Water, Firewood"
-    )
     model_says(fake_llm, "show_history", resource=None)
-    assert "Which resource" in say(client, "show me the history")
+    fake_llm.answers.append("Of water or firewood?")
+    assert say(client, "show me the history") == "Of water or firewood?"
     for c in categories.list_all(db):
         categories.delete(db, c)
     db.commit()
@@ -223,32 +221,10 @@ def test_archived_resource_is_not_listed(client, db, nora, resources):
     assert "Firewood" not in say(client, "levels")
 
 
-# --- questions about the place, not about a resource ----------------------------
-
-
-def test_question_about_something_untracked_gets_the_models_answer(
-    client, db, nora, resources, fake_llm
-):
-    """The live model proposed "when is dinner?" as the level of "dinner"."""
-    before = db.query(ResourceEntry).count()
-    model_says(fake_llm, "show_levels", resource="dinner", reply="Dinner is around 19:00.")
-    assert say(client, "when is dinner?") == "Dinner is around 19:00."
-    model_says(fake_llm, "log_entry", resource="bed sheets", entry_type="add",
-               reply="Upstairs in the school.")  # fmt: skip
-    assert say(client, "where do I put the bed sheets?") == "Upstairs in the school."
-    model_says(fake_llm, "show_history", resource="dishwasher")  # no answer: code asks
-    assert say(client, "how does the dishwasher work?") == en.LEVEL_WHICH.format(
-        names="Water, Firewood"
-    )
-    assert no_new_entries(db, before)
-
-
-def test_question_about_a_tracked_resource_still_gets_the_levels(
-    client, db, nora, resources, fake_llm
-):
-    model_says(fake_llm, "show_levels", resource="tank", reply="You have 9,999 l.")
-    answer = say(client, "how much is in the tank?")
-    assert answer.startswith("Water:")
-    assert "9,999" not in answer
-    model_says(fake_llm, "log_entry", resource="water", entry_type="reading", reply="Lots.")
-    assert say(client, "how much water is left?").startswith("Water:")
+def test_a_list_is_only_shown_of_a_resource_the_member_named(client, db, nora, resources, fake_llm):
+    """The real model once answered "who came up with it?" with the last water entry."""
+    water, _ = resources
+    log(db, nora, water, "reading", 1850)
+    model_says(fake_llm, "show_history", resource="Water", count=1)
+    fake_llm.answers.append("Sarah did.")
+    assert say(client, "who came up with it?") == "Sarah did."

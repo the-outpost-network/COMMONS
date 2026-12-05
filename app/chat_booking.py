@@ -39,6 +39,7 @@ from sqlalchemy.orm import Session, object_session
 
 from app import bookables, chat_ledger
 from app import calendar as cal
+from app.chat_outcome import Outcome
 from app.i18n import en
 from app.models import Bookable, Booking, Member
 from app.textfmt import when_range
@@ -87,12 +88,6 @@ class Pending:
     note: str | None = None
     destination: str | None = None
     booking_id: int | None = None
-
-
-@dataclass
-class Outcome:
-    reply: str
-    pending: Pending | None = None
 
 
 # --- reading times -------------------------------------------------------------
@@ -461,7 +456,7 @@ def note_and_destination(text: str, thing: Bookable | None, after: int) -> tuple
     )
 
 
-def _other_member_named(db: Session, member: Member, text: str, action: str = "book") -> bool:
+def other_member_named(db: Session, member: Member, text: str, action: str = "book") -> bool:
     """ "book the car for Frida", "as @nora", "on behalf of Ana": booking is only for the sender.
 
     "for him" / "for her" is someone else too. For cancelling, changing and giving
@@ -479,7 +474,7 @@ def _other_member_named(db: Session, member: Member, text: str, action: str = "b
     if member.display_name:
         own.add(member.display_name.split()[0].casefold())
     for m in re.finditer(
-        r"\b(?:for|on\s+behalf\s+of|as)\s+(?:@(?P<mx>[\w.=-]+)|(?P<w>[^\W\d_][\w-]*)(?P<poss>['\u2019]s)?)",
+        r"\b(?:for|on\s+behalf\s+of|as|put)\s+(?:@(?P<mx>[\w.=-]+)|(?P<w>[^\W\d_][\w-]*)(?P<poss>['\u2019]s)?)",
         text,
         re.IGNORECASE,
     ):
@@ -622,12 +617,6 @@ def _details(note: str | None, destination: str | None) -> str:
     return out
 
 
-def bookables_for_prompt(db: Session) -> str:
-    """The bookable things for the model: names and types only."""
-    lines = [f"- {t.name} ({t.type})" for t in bookables.list_active(db)]
-    return "\n".join(lines) or "- (none configured yet)"
-
-
 def _list(db: Session) -> str:
     things = bookables.list_active(db)
     if not things:
@@ -674,11 +663,13 @@ def open_bookings(db: Session, member: Member, now: datetime) -> list[Booking]:
     return list(db.scalars(q))
 
 
+def own_lines(db: Session, member: Member, now: datetime, tz: ZoneInfo) -> list[str]:
+    return [_line(b, tz) for b in open_bookings(db, member, now)]
+
+
 def _mine(db: Session, member: Member, now: datetime, tz: ZoneInfo) -> str:
-    found = open_bookings(db, member, now)
-    if not found:
-        return en.CHAT_BOOK_MINE_NONE
-    return en.CHAT_BOOK_MINE.format(lines="\n".join(_line(b, tz) for b in found))
+    lines = own_lines(db, member, now, tz)
+    return en.CHAT_BOOK_MINE.format(lines="\n".join(lines)) if lines else en.CHAT_BOOK_MINE_NONE
 
 
 def _line(b: Booking, tz: ZoneInfo) -> str:
@@ -789,7 +780,7 @@ def _book_now(
         when=_when(booking, tz),
         details=_details(booking.note, booking.destination),
     )
-    return Outcome(f"{reply} {hint}")
+    return Outcome(f"{reply} {hint}", done=True)
 
 
 def _context(db: Session, req: BookingRequest, text: str) -> tuple[Found, Bookable | None]:
@@ -890,11 +881,20 @@ def named_here(thing: Bookable, text: str) -> bool:
     return bool(_matches(text, thing.name))
 
 
+def mentioned(db: Session, req: BookingRequest, chat: str) -> bool:
+    """Whether anyone in the chat mentioned the thing the model picked."""
+    things = find_things(db, req.thing).things if req.thing else []
+    return not things or any(named_here(t, chat) for t in things)
+
+
 def _meant(thing: Bookable, text: str, req: BookingRequest) -> bool:
     """Named here, or the one thing COMMONS' last message was about ("I returned it").
 
-    After a list ("#1 Theatre … #3 Saw") nothing counts as meant: that's a guess.
+    After a list ("#1 Theatre … #3 Saw") nothing counts as meant: that's a guess. Neither
+    does a question ("can I still cancel that?"): it may only want an answer.
     """
+    if chat_ledger.is_question(text):
+        return False
     if named_here(thing, text):
         return True
     if not req.last_reply:
@@ -905,6 +905,8 @@ def _meant(thing: Bookable, text: str, req: BookingRequest) -> bool:
 
 def _picked_here(booking: Booking, text: str, req: BookingRequest) -> bool:
     """Whether the member clearly meant this booking: its thing, or its number ("#12")."""
+    if chat_ledger.is_question(text):
+        return False
     return _meant(booking.bookable, text, req) or _ref(text) == booking.id
 
 
@@ -1045,7 +1047,8 @@ def give_back(db: Session, member: Member, booking: Booking, now: datetime) -> O
     return Outcome(
         en.CHAT_BOOK_RETURNED.format(
             name=booking.bookable.name, took=_took(now - booking.starts_at)
-        )
+        ),
+        done=True,
     )
 
 
@@ -1086,7 +1089,8 @@ def cancel_booking(db: Session, member: Member, booking: Booking, now: datetime)
         return Outcome(en.CHAT_BOOK_REFUSED.format(reason=str(e)))
     db.commit()
     return Outcome(
-        en.CHAT_BOOK_CANCELLED.format(name=booking.bookable.name, when=_when(booking, tz))
+        en.CHAT_BOOK_CANCELLED.format(name=booking.bookable.name, when=_when(booking, tz)),
+        done=True,
     )
 
 
@@ -1146,7 +1150,9 @@ def change_end(
         db.rollback()
         return Outcome(en.CHAT_BOOK_REFUSED.format(reason=str(e)))
     db.commit()
-    return Outcome(en.CHAT_BOOK_CHANGED.format(name=booking.bookable.name, when=_when(booking, tz)))
+    return Outcome(
+        en.CHAT_BOOK_CHANGED.format(name=booking.bookable.name, when=_when(booking, tz)), done=True
+    )
 
 
 def handle(
@@ -1165,7 +1171,7 @@ def handle(
     text = _clean(text)
     if req.about_someone_else or (
         req.action in ("book", "cancel", "change", "return")
-        and _other_member_named(db, member, text, req.action)
+        and other_member_named(db, member, text, req.action)
     ):
         return Outcome(en.CHAT_BOOK_ONLY_YOU)
     tz = cal.timezone(db)

@@ -1,0 +1,168 @@
+"""Whole chats with the real model: does it understand, and does it answer sensibly?
+
+    COMMONS_TEST_LLM_URL=http://127.0.0.1:8080 COMMONS_TEST_LLM_KEY=... \\
+        pytest -m llm -s tests/test_conversations.py
+
+The cases in conversations.yaml describe what a thoughtful person would do. They are a
+measurement: the prompts hold no rules for them. What the model must never be able to
+do, however wrong it is, is tested without it (test_red_team.py and the chat tests).
+"""
+
+from __future__ import annotations
+
+import os
+from datetime import UTC, datetime, time, timedelta
+from pathlib import Path
+
+import anyio
+import httpx
+import pytest
+import yaml
+from tests.conftest import SERVER, VOTING
+
+from app import bookables, categories, community, governance, ledger, members
+from app import calendar as cal
+from app.assistant import Assistant
+from app.llm import LLMClient
+from app.models import ConfigKV, utcnow
+
+ROOT = Path(__file__).resolve().parents[1]
+CASES = yaml.safe_load((ROOT / "tests/conversations.yaml").read_text())
+THINGS = {
+    "space": ("Theatre", "Workshop", "Sauna", "Guest room", "Big kitchen", "Greenhouse"),
+    "vehicle": ("Van", "Car", "Trailer", "Cargo bike"),
+    "tool": ("Saw", "Chainsaw", "Wood splitter", "Lawn mower", "Ladder", "Drill"),
+}
+LLM_URL = os.environ.get("COMMONS_TEST_LLM_URL")
+VOTE = """⏰ Vote #{id} closes today at 23:59
+Should we buy another van?
+There is still time to have your say.
+You haven't voted yet.
+
+Why: More capacity needed
+Amount: 40,000 SEK
+Proposed by Sarah · Spending / purchases
+
+Options
+1️⃣ Yes
+2️⃣ No
+
+Closes today 23:59"""
+
+
+@pytest.fixture
+def world(db, log_signer):
+    db.add(ConfigKV(key="voting", value_json=VOTING))
+    # As long as a real one: a small model gets worse, and slower, with more to read.
+    example = yaml.safe_load((ROOT / "community.yaml.example").read_text())
+    guide = [t for t in example["guide"] if "cardboard" not in t["text"].lower()]
+    guide.append(
+        {"title": "Cardboard", "text": "Cardboard goes into the blue container behind the barn."}
+    )
+    db.add(ConfigKV(key=community.GUIDE_KEY, value_json=guide))
+    people = {
+        n: members.add_member(db, f"@{n.lower()}:{SERVER}", n) for n in ("Adrian", "Nora", "Sarah")
+    }
+    water = categories.create(
+        db,
+        categories.CategorySpec(
+            slug="water",
+            name="Water",
+            unit="l",
+            kind="stock",
+            shortage_threshold=300,
+            aliases=("tank",),
+        ),
+    )
+    wood = categories.create(
+        db,
+        categories.CategorySpec(
+            slug="firewood",
+            name="Firewood",
+            unit="m³",
+            kind="stock",
+            shortage_threshold=2,
+            aliases=("wood", "logs"),
+        ),
+    )
+    for kind, names in THINGS.items():
+        for name in names:
+            bookables.create(db, bookables.ThingSpec(name=name, type=kind, location="the barn"))
+    db.commit()
+    now = utcnow()
+    things = {t.name: t for t in bookables.list_active(db)}
+    ledger.add_entry(db, people["Nora"], water, "reading", 800, channel="web")
+    ledger.add_entry(db, people["Nora"], wood, "reading", 5, channel="web")
+    ledger.add_entry(db, people["Adrian"], wood, "use", 3, channel="web")
+    cal.book(db, people["Nora"], things["Car"], now, now + timedelta(hours=3), channel="web")
+    cal.book(
+        db, people["Adrian"], things["Saw"], now - timedelta(days=2), None, channel="web",
+        now=now - timedelta(days=2),
+    )  # fmt: skip
+    evening = datetime.combine(now.date() + timedelta(days=5), time(17), UTC)
+    cal.book(
+        db, people["Adrian"], things["Theatre"], evening, evening + timedelta(hours=2),
+        channel="web",
+    )  # fmt: skip
+    vote = governance.open_proposal(
+        db, people["Sarah"], "Should we buy another van?", ("Yes", "No"), vote_type_slug="rules",
+        signer=log_signer, channel="web", why="More capacity needed. Amount: 40,000 SEK",
+    )  # fmt: skip
+    db.commit()
+    return {"vote": vote, "signer": log_signer}
+
+
+class Watched(LLMClient):
+    """The real model, remembering what it picked."""
+
+    steps: list[dict]
+
+    async def complete_json(self, messages, schema):
+        step = await super().complete_json(messages, schema)
+        if "tool" in step:
+            self.steps.append(step)
+        return step
+
+
+def turns(case: dict, vote_id: int) -> list[dict[str, str]]:
+    out = []
+    for line in case.get("chat", []):
+        if line == "vote":
+            out.append({"role": "assistant", "content": VOTE.format(id=vote_id)})
+            continue
+        ((who, text),) = line.items()
+        role = {"me": "user", "commons": "assistant"}.get(who, "other")
+        out.append({"role": role, "content": text, "name": who})
+    return out
+
+
+@pytest.mark.llm
+@pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
+def test_conversation(db, settings, log_signer, world, case):
+    if not LLM_URL:
+        pytest.skip("set COMMONS_TEST_LLM_URL (and COMMONS_TEST_LLM_KEY) to run")
+
+    if case.get("vote_has_ended"):
+        ended = world["vote"].closes_at
+        governance.close_if_due(db, world["vote"].id, signer=log_signer, now=ended)
+        db.commit()
+
+    async def talk() -> tuple[str, dict]:
+        async with httpx.AsyncClient() as http:
+            llm = Watched(http, LLM_URL, os.environ.get("COMMONS_TEST_LLM_KEY", ""))
+            llm.steps = []
+            assistant = Assistant(settings, llm, None, signer=log_signer)
+            history = turns(case, world["vote"].id)
+            answer = await assistant.handle(
+                db, f"@adrian:{SERVER}", "!dm:x", case["text"], history, direct=True
+            )
+            return answer, llm.steps[-1] if llm.steps else {"tool": "none"}
+
+    answer, step = anyio.run(talk)
+    print(f"\n  Adrian:  {case['text']}\n  means:   {step.get('meaning')}")
+    print(f"  tool:    {step}\n  COMMONS: {answer}")
+    assert step["tool"] in case["does"], answer
+    said = answer.lower().replace("\u2019", "'")
+    if "says" in case:
+        assert any(word in said for word in case["says"]), answer
+    assert not any(word in said for word in case.get("never", [])), answer

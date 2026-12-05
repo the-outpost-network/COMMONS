@@ -15,7 +15,7 @@ from tests.conftest import INTERNAL_TOKEN, SERVER
 from app import bookables, members
 from app import calendar as cal
 from app import chat_booking as cb
-from app.assistant import INTENT_SCHEMA, intent_from_model
+from app.assistant import intent_from_model
 from app.i18n import en
 from app.llm import LLMError
 from app.models import Booking, utcnow
@@ -87,7 +87,7 @@ def bookings(db) -> list[Booking]:
 def model_says(fake_llm, intent: str, about: str = "me", **slots) -> None:
     keys = ("bookable", "note", "destination", "booking_ref")
     fake_llm.replies.append(
-        {"intent": intent, "about": about, "display_name": None, "reply": None,
+        {"tool": intent, "about": about, "display_name": None, "reply": None,
          **{k: slots.get(k) for k in keys}}
     )  # fmt: skip
 
@@ -102,7 +102,7 @@ def test_theatre_sentence_books_for_the_sender_as_a_workshop(client, db, nora, t
     )
     assert reply.startswith("Booked for you: Theatre, ")
     assert "(workshop)" in reply
-    assert "cancel that" in reply
+    assert en.CHAT_BOOK_UNDO_HINT in reply
     [b] = bookings(db)
     assert (b.member_id, b.bookable_id, b.channel) == (nora.id, things["theatre"].id, "matrix")
     assert (b.starts_at, b.ends_at) == (midnight(first), midnight(last + timedelta(days=1)))
@@ -157,7 +157,7 @@ def test_an_offer_lapses_when_the_member_moves_on(client, db, nora, ana, things)
 def test_take_the_saw_who_has_it_and_bring_it_back(client, db, nora, ana, things):
     reply = say(client, "I'm taking the saw")
     assert reply.startswith("Booked for you: Saw, from ")
-    assert 'Say "brought the saw back"' in reply
+    assert en.CHAT_BOOK_RETURN_HINT in reply
     [b] = bookings(db)
     assert b.ends_at is None
     assert b.starts_at <= utcnow()
@@ -246,7 +246,7 @@ def test_several_bookings_are_listed_to_choose(client, db, nora, things):
     say(client, f"book the theatre on {dmy(day(5))}")
     reply = say(client, "cancel my theatre booking")
     assert reply.startswith("You have more than one:")
-    assert "cancel booking #" in reply
+    assert reply.count("- #") == 2
     assert all(b.cancelled_at is None for b in bookings(db))
 
 
@@ -279,9 +279,9 @@ def test_never_books_for_someone_else(client, db, nora, frida, things):
     assert bookings(db)[0].member_id == nora.id
 
 
-def test_model_saying_someone_else_is_refused(client, db, nora, things, fake_llm):
-    model_says(fake_llm, "book", about="someone_else", bookable="theatre")
-    assert say(client, "theatre friday, it's for my neighbour's band") == en.CHAT_BOOK_ONLY_YOU
+def test_model_booking_for_another_member_is_refused(client, db, nora, ana, things, fake_llm):
+    model_says(fake_llm, "book", bookable="theatre")
+    assert say(client, "theatre friday, it's for Ana") == en.CHAT_BOOK_ONLY_YOU
     assert bookings(db) == []
 
 
@@ -305,11 +305,47 @@ def test_the_model_books_at_once_when_the_thing_is_named(client, db, nora, thing
     [b] = bookings(db)
     assert (b.member_id, b.destination, b.note) == (nora.id, "town", "shopping")
     assert b.starts_at == datetime.combine(day(1), time(9), UTC)
-    # The bookable things are in the system prompt; the member's text only in the user turn.
-    system, user = fake_llm.calls[0][0], fake_llm.calls[0][-1]
-    assert "- Car (vehicle)" in system["content"]
+    # The model sees what can be booked; the member's text only in the user turn.
+    system, user = fake_llm.calls[0]
+    assert "- Car (vehicle)" in user["content"]
+    assert "9:00 to 13:00" in user["content"]
     assert "9:00 to 13:00" not in system["content"]
-    assert user == {"role": "user", "content": "car tomorrow 9:00 to 13:00 to town for shopping"}
+
+
+@pytest.mark.parametrize(
+    ("tool", "text"),
+    [
+        ("cancel_booking", "can I still cancel the theatre later?"),
+        ("book", "if I wanted the car tomorrow 9:00 to 11:00, would that work?"),
+    ],
+)
+def test_a_question_is_never_acted_on_at_once(client, db, nora, things, fake_llm, tool, text):
+    """The model may read a question as a request; then COMMONS asks first."""
+    start = datetime.combine(day(3), time(9), UTC)
+    cal.book(db, nora, things["theatre"], start, start + timedelta(hours=2), channel="web")
+    db.commit()
+    before = [(b.id, b.cancelled_at) for b in bookings(db)]
+    model_says(fake_llm, tool, bookable="theatre" if tool == "cancel_booking" else "car")
+    assert say(client, text).endswith("(yes/no)")
+    assert [(b.id, b.cancelled_at) for b in bookings(db)] == before
+
+
+def test_an_offer_can_be_accepted_in_other_words(client, db, nora, things, fake_llm):
+    model_says(fake_llm, "book", bookable="car")
+    offer = say(client, "can I have the car tomorrow 9:00 to 11:00?")
+    assert offer.endswith("(yes/no)")
+    fake_llm.picks("confirm")
+    assert say(client, "perfect, let's do that").startswith("Booked for you: Car")
+    assert len(bookings(db)) == 1
+
+
+def test_a_question_back_does_not_accept_an_offer(client, db, nora, things, fake_llm):
+    model_says(fake_llm, "book", bookable="car")
+    say(client, "can I have the car tomorrow 9:00 to 11:00?")
+    fake_llm.picks("confirm")
+    fake_llm.answers.append("It's in the barn.")
+    assert say(client, "where is it parked?") == "It's in the barn."
+    assert bookings(db) == []
 
 
 def test_model_words_the_member_never_wrote_are_dropped(client, db, nora, things, fake_llm):
@@ -353,15 +389,13 @@ def test_model_with_a_different_thing_than_the_message_asks(client, db, nora, th
 
 
 def test_model_booking_intents_are_validated():
-    data = {"intent": "cancel_booking", "about": "me", "bookable": "x" * 500, "booking_ref": True}
+    data = {"tool": "cancel_booking", "about": "me", "bookable": "x" * 500, "booking_ref": True}
     intent = intent_from_model(data, "cancel it")
     assert intent.booking.action == "cancel"
     assert intent.booking.from_model
     assert intent.booking.booking_ref is None
     assert len(intent.booking.thing) == 60
-    assert intent_from_model({"intent": "delete_booking", "about": "me"}) is None
-    for field in ("bookable", "destination", "booking_ref"):
-        assert field in INTENT_SCHEMA["required"]
+    assert intent_from_model({"tool": "delete_booking"}, allowed={"book"}) is None
 
 
 # --- the rules and the time reader --------------------------------------------------------
@@ -487,7 +521,7 @@ def test_i_returned_it_after_a_reminder_means_that_thing(client, db, nora, thing
     # The reminder is about the saw alone, so "it" is the saw: no question back.
     reply = say_after(client, "I returned it", [("assistant", reminder)])
     assert reply.startswith("Thanks, Saw is back")
-    assert reminder in [m["content"] for m in fake_llm.calls[0]]
+    assert reminder in fake_llm.calls[0][1]["content"]
     saw_now, theatre_now = bookings(db)
     assert saw_now.id == saw.id
     assert saw_now.returned_at is not None
