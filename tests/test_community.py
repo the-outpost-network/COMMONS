@@ -20,6 +20,7 @@ from app.base import decision_log as dl
 from app.base.main import create_app
 from app.base.models import ConfigKV, DecisionLog
 from app.rentals import bookables
+from app.rentals import community_file as rental_file
 from app.resources import categories
 
 EXAMPLE = Path(__file__).parent.parent / "community.yaml.example"
@@ -43,7 +44,7 @@ def test_example_is_valid():
     config = community.parse(example())
     assert config.community.name == "The Outpost"
     assert {r.slug for r in config.roles} == {"member", "board", "admin"}
-    assert [(t.name, t.type) for t in config.all_things()] == [
+    assert [(t.name, t.type) for t in rental_file.all_things(config)] == [
         ("Theatre", "space"),
         ("Workshop", "space"),
         ("Car", "vehicle"),
@@ -82,7 +83,7 @@ def test_sections_other_than_categories_are_optional():
     assert config.roles is None
     assert config.voting is None
     assert set(config.config_values()) == {community.TIMEZONE_KEY}
-    assert config.all_things() == []
+    assert rental_file.all_things(config) == []
     assert config.guide == []
     assert config.bookings == bookables.BookingSettings()
 
@@ -365,7 +366,7 @@ def test_seed_creates_bookable_and_settings(clean_db, signer):
             "saw": ("tool", "the workshop"),
         }
         assert bookables.settings(db).quiet_hours_start == "22:00"
-        assert community.bookings_seeded(db)
+        assert community.late_seeded(db, rental_file.SECTION)
         assert community.get(db, "spaces") is None
 
 
@@ -384,10 +385,10 @@ def test_box_seeded_before_bookings_gets_only_the_bookings(clean_db, signer, mon
     from app.rentals import bookables
 
     with monkeypatch.context() as m:  # what a box seeded before G1 looks like
-        m.setattr(community, "seed_bookings", lambda *a: None)
+        m.setattr(community, "seed_late", lambda *a: None)
         community.seed_once(clean_db, EXAMPLE, LOG, signer)
     with Session(clean_db) as db:
-        assert not community.bookings_seeded(db)
+        assert not community.late_seeded(db, rental_file.SECTION)
         before = len(dl.load_entries(db))
 
     community.seed_once(clean_db, EXAMPLE, LOG, signer)

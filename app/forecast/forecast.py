@@ -447,3 +447,8 @@ def describe(r: ForecastRun | None, category: ResourceCategory) -> str | None:
         days=r.inputs.get("horizon_days"),
         basis=basis,
     )
+
+
+def level_note(db: Session, category: ResourceCategory) -> str | None:
+    """What chat adds to a resource's level: when it is likely to run out."""
+    return describe(latest_run(db, category.id), category)

@@ -14,9 +14,9 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
+from app.base import features
 from app.base.models import Member
 from app.base.textfmt import ago, number
-from app.forecast import forecast
 from app.i18n import en
 from app.resources import categories, chat_ledger, ledger
 from app.resources.models import ResourceCategory, ResourceEntry
@@ -114,16 +114,18 @@ def level_line(lv: ledger.Level, now: datetime) -> str:
     return line
 
 
-def _with_forecast(db: Session, lv: ledger.Level, now: datetime) -> str:
-    line = level_line(lv, now)
-    note = forecast.describe(forecast.latest_run(db, lv.category.id), lv.category)
-    return f"{line} {note}" if note else line
+def _with_notes(db: Session, lv: ledger.Level, now: datetime) -> str:
+    """The level, and what the features that are on add to it (Forecast: when it runs out)."""
+    notes = [
+        note for describe in features.parts(db, "level_note") if (note := describe(db, lv.category))
+    ]
+    return " ".join([level_line(lv, now), *notes])
 
 
 def levels_reply(db: Session, category: ResourceCategory | None, now: datetime) -> str:
     if category is not None:
-        return _with_forecast(db, ledger.level(db, category, now), now)
-    lines = [_with_forecast(db, lv, now) for lv in ledger.levels(db, now)]
+        return _with_notes(db, ledger.level(db, category, now), now)
+    lines = [_with_notes(db, lv, now) for lv in ledger.levels(db, now)]
     return "\n".join(lines) if lines else en.LOG_NO_RESOURCES
 
 

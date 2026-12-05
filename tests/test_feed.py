@@ -192,14 +192,14 @@ def test_an_admin_chooses_the_room_and_it_is_logged(client, db, ada, heard, fake
     assert reply == en.ROOM_SET
     assert fake_llm.calls == []  # rules only, never the model
     db.expire_all()
-    row = db.get(ConfigKV, stream.ROOM_KEY)
+    row = db.get(ConfigKV, community_room.ROOM_KEY)
     assert (row.value_json, row.updated_by) == (ROOM, ada.id)
     entry = db.scalars(select(DecisionLog).order_by(DecisionLog.seq.desc())).first()
     assert (entry.kind, entry.actor_member_id) == ("config.changed", ada.id)
     assert entry.payload_json == {
-        "key": stream.ROOM_KEY, "old": None, "new": ROOM, "source": "matrix"
+        "key": community_room.ROOM_KEY, "old": None, "new": ROOM, "source": "matrix"
     }  # fmt: skip
-    assert [e.kind for e in heard] == [stream.ROOM_SET]
+    assert [e.kind for e in heard] == [community_room.ROOM_SET]
     assert say(client, "COMMONS, use this room for updates", sender=ADA) == en.ROOM_ALREADY
 
 
@@ -208,7 +208,7 @@ def test_members_cannot_choose_the_room(client, db, nora, ada):
     other = f"!other:{SERVER}"
     assert say(client, "COMMONS, use this room for updates", room=other) == en.ROOM_ADMINS_ONLY
     db.expire_all()
-    assert db.get(ConfigKV, stream.ROOM_KEY).value_json == ROOM
+    assert db.get(ConfigKV, community_room.ROOM_KEY).value_json == ROOM
 
 
 # -- the event stream ------------------------------------------------------------
@@ -306,7 +306,7 @@ def test_room_changes_are_streamed_and_slow_streams_are_cut_off(app):
         hub.start(asyncio.get_running_loop())
         try:
             q = hub.open()
-            hub._on_event(events.Event(stream.ROOM_SET, {"room_id": ROOM}))
+            hub._on_event(events.Event(community_room.ROOM_SET, {"room_id": ROOM}))
             hub._on_event(events.Event("ledger.entry_added", {"entry_id": 1}))  # no feed: skipped
             await asyncio.sleep(0)
             assert q.get_nowait() == ("room", {"room_id": ROOM})

@@ -33,13 +33,13 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
-from app.badges import impact
 from app.base import (
     assistant_context,
     assistant_tools,
     community,
     community_room,
     decision_log,
+    features,
     members,
 )
 from app.base.assistant_context import Chat
@@ -916,7 +916,7 @@ class Assistant:
         if intent.name == "my_contributions":
             if intent.about_someone_else:
                 return en.ASSISTANT_ONLY_YOURS
-            return self._my_contributions(db, member)
+            return self._my_contributions(db, member) or en.ASSISTANT_NOT_UNDERSTOOD
         if intent.name == "set_display_name":
             return await self._set_display_name(db, member, intent.display_name or "")
         return en.ASSISTANT_NOT_UNDERSTOOD
@@ -933,33 +933,16 @@ class Assistant:
         )
 
     def _my_contributions(self, db: Session, member: Member) -> str:
-        """Tool: the sender's own contributions and badges (never anyone else's)."""
-        data = impact.summary(db, member)
+        """Tool: the sender's own contributions and badges (never anyone else's).
+
+        Empty while no feature that is on answers it.
+        """
+        answers = features.parts(db, "my_contributions")
+        if not answers:
+            return ""
+        text = answers[0](db, member, f"{self._s.public_url}/me")
         db.commit()
-        if data.entries:
-            parts = ", ".join(f"{sh.mine} {sh.category.name.lower()}" for sh in data.shares)
-            entries = en.CHAT_ME_ENTRIES.format(count=data.entries, parts=parts)
-        else:
-            entries = en.CHAT_ME_ENTRIES_NONE
-        if data.bookings:
-            bookings = en.CHAT_ME_BOOKINGS.format(kept=data.bookings_honoured, count=data.bookings)
-        else:
-            bookings = en.CHAT_ME_BOOKINGS_NONE
-        badges = []
-        for b in data.badges:
-            if b.earned:
-                badges.append(en.CHAT_ME_BADGE_EARNED.format(name=b.rule.name))
-            elif not b.counted:
-                badges.append(en.CHAT_ME_BADGE_NOT_COUNTED.format(name=b.rule.name))
-            else:
-                line = en.CHAT_ME_BADGE_PROGRESS
-                badges.append(line.format(name=b.rule.name, value=b.value, target=b.target))
-        return en.CHAT_ME.format(
-            entries=entries,
-            bookings=bookings,
-            badges=", ".join(badges) or en.CHAT_ME_NO_BADGES,
-            url=f"{self._s.public_url}/me",
-        )
+        return text
 
     async def _show_profile(self, db: Session, member: Member) -> str:
         # Matrix is the source of truth for the name; refresh COMMONS' copy.

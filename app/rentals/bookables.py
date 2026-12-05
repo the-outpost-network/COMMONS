@@ -239,3 +239,8 @@ def list_all(db: Session) -> list[Bookable]:
 def list_active(db: Session) -> list[Bookable]:
     """Things members can book now, in display order."""
     return [t for t in list_all(db) if t.is_active]
+
+
+def names(db: Session, slugs: set[str]) -> dict[str, str]:
+    """Today's names of the things with these slugs, for old records that name them."""
+    return {t.slug: t.name for t in db.scalars(select(Bookable).where(Bookable.slug.in_(slugs)))}

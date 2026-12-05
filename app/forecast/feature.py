@@ -35,5 +35,5 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
 FEATURE = Feature(
     name="forecast",
     lifespan=_lifespan,
-    parts={"feed_lines": feed_lines.LINES},
+    parts={"feed_lines": feed_lines.LINES, "level_note": forecast.level_note},
 )

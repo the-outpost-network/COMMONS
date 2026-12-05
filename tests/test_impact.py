@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import re
 from datetime import UTC, datetime, timedelta
-from typing import get_args
 
 import pytest
 from alembic import command
@@ -29,8 +28,10 @@ from app.base.db import upgrade_database
 from app.base.models import ConfigKV, utcnow
 from app.i18n import en
 from app.rentals import bookables
+from app.rentals import contributions as rental_contributions
 from app.rentals import rentals as cal
 from app.resources import categories, ledger
+from app.resources import contributions as resource_contributions
 
 H = timedelta(hours=1)
 D = timedelta(days=1)
@@ -74,8 +75,8 @@ def log(db, member, category, when: datetime, entry_type="reading", amount=500.0
 # --- counters --------------------------------------------------------------------
 
 
-def test_counters_match_the_counters_community_yaml_accepts():
-    assert set(get_args(community.BadgeCounter)) == set(impact.COUNTERS)
+def test_the_features_count_every_counter_community_yaml_accepts_but_votes():
+    assert set(impact._counters()) | {"votes"} == set(impact.COUNTERS)
 
 
 @pytest.mark.parametrize("counter", ["resource_use", "litres_used", "amount", "uses"])
@@ -98,7 +99,7 @@ def test_entries_count_logging_not_amount_and_not_undone_or_sensor(db, world, no
     corrected = log(db, nora, world["water"], start + 5 * H)
     ledger.correct_entry(db, nora, corrected, 400, channel="matrix", now=start + 6 * H)
     db.commit()
-    counted = impact.counted_entries(db, nora)
+    counted = resource_contributions.counted_entries(db, nora)
     assert [e.amount for e in counted] == [9000, 1, 500]  # corrected entry still counts once
 
 
@@ -108,7 +109,7 @@ def test_streak_is_the_longest_run_of_days_in_vienna(db, world, nora):
     for t in (base, base + H, base + D + H, base + 3 * D):
         log(db, nora, world["water"], t)
     db.commit()
-    moments = impact._streak_moments(db, nora, community.timezone(db), utcnow())
+    moments = resource_contributions.streak_moments(db, nora, community.timezone(db), utcnow())
     # Stockholm days: 1, 2, 3 Dec in a row (the 2nd-day entry is the 23:30 UTC one), then 4 Dec.
     assert moments == [base, base + H, base + D + H, base + 3 * D]
 
@@ -118,7 +119,7 @@ def test_streak_restarts_after_a_gap(db, world, nora):
     for t in (base, base + D, base + 5 * D, base + 6 * D, base + 7 * D):
         log(db, nora, world["water"], t)
     db.commit()
-    moments = impact._streak_moments(db, nora, community.timezone(db), utcnow())
+    moments = resource_contributions.streak_moments(db, nora, community.timezone(db), utcnow())
     assert moments == [base, base + D, base + 7 * D]  # best run reached 3 on the 3rd day in a row
 
 
@@ -139,12 +140,14 @@ def test_honoured_bookings(db, world, nora):
     cancelled = cal.book(db, nora, world["theatre"], now + D, now + D + H, channel="web", now=now)
     cal.cancel(db, nora, cancelled, now=now)
     db.commit()
-    assert impact.honoured(space_done, now) == past + H
-    assert impact.honoured(space_now, now) is None  # not over yet
-    assert impact.honoured(on_time, now) == past + H
-    assert impact.honoured(late, now) is None  # back after its end: no badge, no penalty
-    assert impact.honoured(kept, now) is None  # still out, not given back
-    assert impact.honoured(cancelled, now) is None
+    assert rental_contributions.honoured(space_done, now) == past + H
+    assert rental_contributions.honoured(space_now, now) is None  # not over yet
+    assert rental_contributions.honoured(on_time, now) == past + H
+    assert (
+        rental_contributions.honoured(late, now) is None
+    )  # back after its end: no badge, no penalty
+    assert rental_contributions.honoured(kept, now) is None  # still out, not given back
+    assert rental_contributions.honoured(cancelled, now) is None
 
 
 # --- awarding --------------------------------------------------------------------
