@@ -19,8 +19,8 @@ from pydantic import BaseModel, Field
 from app.base import members
 from app.base.auth import DB
 from app.base.matrix_oauth import USER_ID_RE
+from app.base.models import utcnow
 from app.i18n import en
-from app.models import utcnow
 from app.notifications import backup_alert, stream
 from app.voting import vote_chat
 

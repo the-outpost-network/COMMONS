@@ -40,16 +40,11 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.models import (
-    BadgeRule,
-    Booking,
-    Member,
-    MemberBadge,
-    ResourceCategory,
-    ResourceEntry,
-    utcnow,
-)
+from app.badges.models import BadgeRule, MemberBadge
+from app.base.models import Member, utcnow
 from app.rentals import rentals as cal
+from app.rentals.models import Booking
+from app.resources.models import ResourceCategory, ResourceEntry
 
 RECENT = 10
 WINDOW_DAYS = 30

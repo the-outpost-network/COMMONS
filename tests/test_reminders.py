@@ -10,7 +10,8 @@ from sqlalchemy import select
 from tests.conftest import SERVER
 
 from app.base import events, members
-from app.models import ConfigKV, EventFeed
+from app.base.models import ConfigKV
+from app.notifications.models import EventFeed
 from app.rentals import bookables, reminders
 from app.rentals import rentals as cal
 from bot.dm import DirectMessages

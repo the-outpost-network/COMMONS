@@ -36,7 +36,7 @@ from app.base.chain_verify import (  # noqa: F401  (re-exported: the one impleme
     replay_tallies,
     verify_chain,
 )
-from app.models import DecisionLog, SigningKey, utcnow
+from app.base.models import DecisionLog, SigningKey, utcnow
 
 KEY_FILE = "log_signing_ed25519.pem"
 # pg_advisory_xact_lock id that serializes appends ("COMMONS1" as a bigint).

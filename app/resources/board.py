@@ -17,8 +17,8 @@ from fastapi.responses import RedirectResponse, Response
 
 from app.base.auth import DB, CsrfChecked, CurrentSession
 from app.base.members import admin_names as _admin_names
+from app.base.models import utcnow
 from app.i18n import en
-from app.models import utcnow
 from app.resources import categories, ledger
 from app.voting import proposals
 

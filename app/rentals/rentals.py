@@ -35,10 +35,11 @@ from sqlalchemy.orm import Session
 
 from app.base import community, decision_log
 from app.base.events import Event, publish
+from app.base.models import Member, utcnow
 from app.base.textfmt import when_range
 from app.i18n import en
-from app.models import BOOKING_CHANNELS, OVERLAP_CONSTRAINT, Bookable, Booking, Member, utcnow
 from app.rentals import bookables
+from app.rentals.models import BOOKING_CHANNELS, OVERLAP_CONSTRAINT, Bookable, Booking
 
 MAX_AHEAD = timedelta(days=2 * 366)
 # "Now" in a chat message is a little in the past by the time it is booked.

@@ -9,8 +9,8 @@ from tests.conftest import INTERNAL_TOKEN, SERVER
 
 from app.base import cli, decision_log, members
 from app.i18n import en
-from app.models import EventFeed
 from app.notifications import backup_alert
+from app.notifications.models import EventFeed
 from bot.dm import DM_KINDS, DirectMessages
 
 ADA = f"@ada:{SERVER}"

@@ -21,10 +21,11 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from app.base.chat_outcome import Outcome
+from app.base.models import Member
 from app.base.textfmt import number
 from app.i18n import en
-from app.models import Member, ResourceCategory
 from app.resources import categories, ledger, units
+from app.resources.models import ResourceCategory
 
 
 @dataclass(frozen=True)

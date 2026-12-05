@@ -22,8 +22,8 @@ from app.base.assistant import (
 from app.base.assistant_tools import PROPOSE, VOTE, Choices, names, step_schema
 from app.base.llm import LLMClient, LLMError
 from app.base.matrix_admin import MatrixAdmin, MatrixAdminError
+from app.base.models import AuthEvent
 from app.i18n import en
-from app.models import AuthEvent
 
 NORA = f"@nora:{SERVER}"
 ADELIA = f"@adelia:{SERVER}"
@@ -129,7 +129,7 @@ def test_the_model_answers_and_member_text_stays_out_of_the_system_prompts(
 
 def test_the_community_guide_is_there_for_the_answer(client, db, nora, fake_llm) -> None:
     from app.base import community
-    from app.models import ConfigKV
+    from app.base.models import ConfigKV
 
     guide = [{"title": "Dishwasher", "text": "Clean dishes go into the living room cupboard."}]
     db.add(ConfigKV(key=community.GUIDE_KEY, value_json=guide))
@@ -226,8 +226,8 @@ def test_the_models_own_check_catches_other_phrasings(client, nora, fake_llm) ->
 
 
 def test_a_second_look_does_what_the_member_wanted(client, db, nora, fake_llm) -> None:
-    from app.models import Booking
     from app.rentals import bookables
+    from app.rentals.models import Booking
 
     bookables.create(db, bookables.ThingSpec(name="Van", type="vehicle", location="the barn"))
     db.commit()

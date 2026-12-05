@@ -12,7 +12,7 @@ from tests.conftest import INTERNAL_TOKEN, sign_in
 
 from app.base import security
 from app.base.auth import SESSION_COOKIE, csrf_token_for
-from app.models import Session
+from app.base.models import Session
 
 APP = Path(__file__).parent.parent / "app"
 VENDOR = APP / "static" / "vendor"

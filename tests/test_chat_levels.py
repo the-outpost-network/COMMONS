@@ -9,10 +9,11 @@ import pytest
 import yaml
 from tests.conftest import INTERNAL_TOKEN, SERVER
 
+from app.base.models import utcnow
 from app.i18n import en
-from app.models import ResourceEntry, utcnow
 from app.resources import categories, ledger
 from app.resources.chat_levels import HISTORY_MAX, parse_question_rule
+from app.resources.models import ResourceEntry
 
 NORA = f"@nora:{SERVER}"
 ROOM = f"!dm:{SERVER}"

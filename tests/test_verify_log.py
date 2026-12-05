@@ -18,7 +18,7 @@ import pytest
 from tests.conftest import SERVER, VOTING, sign_in
 
 from app.base import chain_verify, decision_log, members
-from app.models import ConfigKV
+from app.base.models import ConfigKV
 from app.voting import governance
 from app.voting.governance import ABSTAIN
 

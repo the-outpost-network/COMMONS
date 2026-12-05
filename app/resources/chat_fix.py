@@ -24,10 +24,11 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from app.base.chat_outcome import Outcome
+from app.base.models import Member
 from app.base.textfmt import number
 from app.i18n import en
-from app.models import Member, ResourceEntry
 from app.resources import categories, chat_ledger, ledger, units
+from app.resources.models import ResourceEntry
 
 # Without a number, "undo" only reaches back this far: a stray "undo" shouldn't
 # quietly drop something logged last week. Older entries are fixed by number.

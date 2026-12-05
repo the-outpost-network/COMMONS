@@ -19,9 +19,10 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.models import THING_TYPES, Bookable, Booking, utcnow
+from app.base.models import utcnow
 from app.rentals import bookables
 from app.rentals import rentals as cal
+from app.rentals.models import THING_TYPES, Bookable, Booking
 
 VIEWS = ("month", "week")
 PER_DAY = 3  # month view: more than this become "+n more" (two-line chips)

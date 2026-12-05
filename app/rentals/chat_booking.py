@@ -38,11 +38,12 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, object_session
 
 from app.base.chat_outcome import Outcome
+from app.base.models import Member
 from app.base.textfmt import when_range
 from app.i18n import en
-from app.models import Bookable, Booking, Member
 from app.rentals import bookables
 from app.rentals import rentals as cal
+from app.rentals.models import Bookable, Booking
 from app.resources import chat_ledger
 
 ACTIONS = ("book", "availability", "mine", "list", "return", "cancel", "change")

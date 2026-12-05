@@ -16,9 +16,10 @@ from tests.conftest import SERVER, sign_in
 
 from app.base import community, decision_log, members
 from app.base.main import create_app
+from app.base.models import ConfigKV
 from app.i18n import en
-from app.models import ConfigKV, ResourceAlias, ResourceCategory
 from app.resources import categories
+from app.resources.models import ResourceAlias, ResourceCategory
 
 EXAMPLE = Path(__file__).parent.parent / "community.yaml.example"
 ADMIN = f"@ada:{SERVER}"

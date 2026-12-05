@@ -21,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.base.events import Event, publish
-from app.models import Member, MemberRole
+from app.base.models import Member, MemberRole
 
 KIND = "backup.failed"
 # Same words as REASONS in scripts/backup.py (tests/test_backup.py checks they match).

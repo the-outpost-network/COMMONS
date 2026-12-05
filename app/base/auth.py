@@ -19,9 +19,9 @@ from app.base import invites, members
 from app.base.db import get_db
 from app.base.matrix_admin import MatrixAdminError
 from app.base.matrix_oauth import PKCE, MatrixAuthError
+from app.base.models import AuthEvent, Member, Session, utcnow
 from app.base.ratelimit import client_ip
 from app.i18n import en
-from app.models import AuthEvent, Member, Session, utcnow
 
 SESSION_COOKIE = "commons_session"
 LOGIN_COOKIE = "commons_login"

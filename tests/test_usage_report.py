@@ -13,7 +13,9 @@ import pytest
 from sqlalchemy.exc import DBAPIError
 
 from app.base.db import make_engine, make_sessionmaker
-from app.models import Bookable, Booking, Member, ResourceCategory, ResourceEntry
+from app.base.models import Member
+from app.rentals.models import Bookable, Booking
+from app.resources.models import ResourceCategory, ResourceEntry
 
 ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)

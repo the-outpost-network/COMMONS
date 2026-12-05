@@ -12,7 +12,8 @@ from sqlalchemy import select, text
 from tests.conftest import SERVER, VOTING, sign_in
 
 from app.base import anchors, chain_verify, cli, decision_log, members
-from app.models import ConfigKV, DecisionLog, EventFeed
+from app.base.models import ConfigKV, DecisionLog
+from app.notifications.models import EventFeed
 from app.notifications.stream import ROOM_KEY
 from app.resources import categories, ledger
 from app.voting import governance

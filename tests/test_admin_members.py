@@ -16,8 +16,8 @@ from sqlalchemy import func, select, text
 from tests.conftest import SERVER, sign_in
 
 from app.base import cli, decision_log, invites, members
+from app.base.models import AuthEvent, Invite, Member, Session, utcnow
 from app.i18n import en
-from app.models import AuthEvent, Invite, Member, Session, utcnow
 
 ADMIN = f"@ada:{SERVER}"
 NORA = f"@nora:{SERVER}"
@@ -856,7 +856,7 @@ def test_set_badges_updates_adds_and_archives_and_logs_it(app, db, tmp_path, cap
     from sqlalchemy import select
 
     from app.badges import impact
-    from app.models import BadgeRule
+    from app.badges.models import BadgeRule
     from app.resources import categories as cats
     from app.resources import ledger
 

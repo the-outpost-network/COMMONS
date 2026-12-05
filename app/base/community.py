@@ -42,8 +42,9 @@ from pydantic import (
 from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
 
+from app.badges.models import BadgeRule
 from app.base import decision_log
-from app.models import ROLES, BadgeRule, ConfigKV, utcnow
+from app.base.models import ROLES, ConfigKV, utcnow
 from app.rentals import bookables
 from app.rentals.bookables import BookingSettings, ThingSpec
 from app.resources import categories

@@ -10,8 +10,10 @@ import pytest
 from sqlalchemy import func, select
 
 from app.forecast import forecast
-from app.models import EventFeed, ForecastRun, ResourceCategory, ResourceEntry
+from app.forecast.models import ForecastRun
+from app.notifications.models import EventFeed
 from app.resources import categories, chat_levels, ledger
+from app.resources.models import ResourceCategory, ResourceEntry
 
 TZ = ZoneInfo("Europe/Stockholm")
 NOW = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)

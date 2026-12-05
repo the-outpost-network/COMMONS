@@ -23,7 +23,7 @@ from tests.conftest import SERVER, VOTING
 from app.base import community, members
 from app.base.assistant import Assistant
 from app.base.llm import LLMClient
-from app.models import ConfigKV, utcnow
+from app.base.models import ConfigKV, utcnow
 from app.rentals import bookables
 from app.rentals import rentals as cal
 from app.resources import categories, ledger

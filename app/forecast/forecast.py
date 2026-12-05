@@ -47,10 +47,12 @@ from sqlalchemy.orm import Session, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
 from app.base.events import Event, publish
+from app.base.models import utcnow
 from app.base.textfmt import number
+from app.forecast.models import ForecastRun
 from app.i18n import en
-from app.models import ForecastRun, ResourceCategory, ResourceEntry, utcnow
 from app.resources import categories, ledger
+from app.resources.models import ResourceCategory, ResourceEntry
 
 log = logging.getLogger("commons.forecast")
 

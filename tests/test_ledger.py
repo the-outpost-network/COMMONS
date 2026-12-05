@@ -12,9 +12,10 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from tests.conftest import SERVER, sign_in
 
 from app.base import events, members
+from app.base.models import utcnow
 from app.i18n import en
-from app.models import ResourceEntry, utcnow
 from app.resources import categories, ledger
+from app.resources.models import ResourceEntry
 
 NOW = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
 Spec = categories.CategorySpec

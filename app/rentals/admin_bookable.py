@@ -17,8 +17,8 @@ from pydantic import ValidationError
 from app.base import config_log
 from app.base.auth import DB, Admin, AdminCsrfChecked, CurrentSession
 from app.i18n import en
-from app.models import THING_TYPES, Bookable
 from app.rentals import bookables
+from app.rentals.models import THING_TYPES, Bookable
 from app.resources import categories
 
 router = APIRouter(prefix="/admin/bookable")

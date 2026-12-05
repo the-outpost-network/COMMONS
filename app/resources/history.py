@@ -23,9 +23,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.i18n import en
-from app.models import ResourceCategory, ResourceEntry
 from app.rentals.rentals import member_name
 from app.resources import ledger
+from app.resources.models import ResourceCategory, ResourceEntry
 
 DEFAULT_DAYS = 90
 MAX_DAYS = 366

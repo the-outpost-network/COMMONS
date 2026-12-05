@@ -16,10 +16,11 @@ from sqlalchemy import select
 from tests.conftest import SERVER, sign_in
 
 from app.base import decision_log, members
-from app.models import Bookable, DecisionLog, utcnow
+from app.base.models import DecisionLog, utcnow
 from app.rentals import bookables
 from app.rentals import rentals as calendar
 from app.rentals.bookables import ThingSpec
+from app.rentals.models import Bookable
 from app.resources import categories
 
 ADMIN = f"@ada:{SERVER}"

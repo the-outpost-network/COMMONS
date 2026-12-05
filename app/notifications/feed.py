@@ -37,20 +37,15 @@ from sqlalchemy.orm import Session
 
 from app.base import community
 from app.base.events import PENDING, Event
+from app.base.models import DecisionLog, Member, utcnow
 from app.base.textfmt import number, when_range
+from app.forecast.models import ForecastRun
 from app.i18n import en
-from app.models import (
-    Booking,
-    DecisionLog,
-    EventFeed,
-    ForecastRun,
-    Member,
-    Proposal,
-    ResourceCategory,
-    ResourceEntry,
-    utcnow,
-)
+from app.notifications.models import EventFeed
+from app.rentals.models import Booking
 from app.resources import ledger
+from app.resources.models import ResourceCategory, ResourceEntry
+from app.voting.models import Proposal
 
 SUMMARY_MAX = 500
 LEVEL_LOW = "ledger.level_low"

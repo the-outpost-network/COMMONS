@@ -10,7 +10,8 @@ from sqlalchemy import delete, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from app.base.db import make_sessionmaker
-from app.models import Member, Proposal, ProposalOption, Vote, utcnow
+from app.base.models import Member, utcnow
+from app.voting.models import Proposal, ProposalOption, Vote
 
 
 @pytest.fixture
