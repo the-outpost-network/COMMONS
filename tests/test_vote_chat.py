@@ -11,11 +11,12 @@ from pydantic import ValidationError
 from sqlalchemy import func, select
 from tests.conftest import INTERNAL_TOKEN, SERVER, VOTING
 
-from app import governance, members, vote_chat
-from app.assistant import intent_from_model, parse_rules
-from app.community import Voting
-from app.llm import LLMError
+from app.base import members
+from app.base.assistant import intent_from_model, parse_rules
+from app.base.community import Voting
+from app.base.llm import LLMError
 from app.models import ChatNotification, ConfigKV, DecisionLog, Proposal, Vote, utcnow
+from app.voting import governance, vote_chat
 from bot.notify import MAX_TRIES, Notifier
 
 TZ = ZoneInfo("Europe/Stockholm")

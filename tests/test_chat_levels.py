@@ -9,10 +9,10 @@ import pytest
 import yaml
 from tests.conftest import INTERNAL_TOKEN, SERVER
 
-from app import categories, ledger
-from app.chat_levels import HISTORY_MAX, parse_question_rule
 from app.i18n import en
 from app.models import ResourceEntry, utcnow
+from app.resources import categories, ledger
+from app.resources.chat_levels import HISTORY_MAX, parse_question_rule
 
 NORA = f"@nora:{SERVER}"
 ROOM = f"!dm:{SERVER}"
@@ -39,7 +39,7 @@ def resources(db):
 
 @pytest.fixture
 def ada(db, log_signer):
-    from app import members
+    from app.base import members
 
     m = members.add_member(db, f"@ada:{SERVER}", "Ada", ("admin",), signer=log_signer)
     db.commit()

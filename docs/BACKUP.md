@@ -96,8 +96,8 @@ You need a backup file, one private key, and a machine with Docker, git, age and
    COMMONS_TLS=desec COMMONS_HOSTS=commons.theoutpost.network \
    COMMONS_MATRIX_HOST=matrix.commons.theoutpost.network \
    COMMONS_AUTH_HOST=auth.commons.theoutpost.network make up
-   docker compose exec app python -m app.cli verify-log    # "ok: N entries verify; head …"
-   docker compose exec app python -m app.cli list-members
+   docker compose exec app python -m app.base.cli verify-log    # "ok: N entries verify; head …"
+   docker compose exec app python -m app.base.cli list-members
    ```
 
    Compare the head hash with the newest anchor in the COMMONS room or the `/log` page, check that the levels on the board match, and sign in as a member. On a new box, point DNS at it with `scripts/update_dns.sh`. Linux hosts need `sudo chown 10001:10001 secrets/*` once, as after `make init`.

@@ -100,7 +100,7 @@ voting:
 #                         tool given back by its end
 #   votes                 proposals voted on (not counted until voting is built)
 # Members see theirs on "My contributions" (/me) and by asking the bot "my badges".
-# After the first start: `docker compose exec app python -m app.cli set-badges`.
+# After the first start: `docker compose exec app python -m app.base.cli set-badges`.
 badges:
   - slug: first-log
     name: First log

@@ -11,9 +11,10 @@ from sqlalchemy import text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from tests.conftest import SERVER, sign_in
 
-from app import categories, events, ledger, members
+from app.base import events, members
 from app.i18n import en
 from app.models import ResourceEntry, utcnow
+from app.resources import categories, ledger
 
 NOW = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
 Spec = categories.CategorySpec
@@ -501,7 +502,7 @@ def test_board_counts_from_zero_without_a_reading(member_client, db, water, nora
     ],
 )
 def test_board_prefills_when_in_community_time(member_client, gas, monkeypatch, now, expected):
-    monkeypatch.setattr("app.board.utcnow", lambda: now)
+    monkeypatch.setattr("app.resources.board.utcnow", lambda: now)
     page = member_client.get("/").text
     inputs = re.findall(r'<input\b[^>]*name="when"[^>]*>', page)
     assert len(inputs) == 2

@@ -22,8 +22,9 @@ from sqlalchemy.exc import DBAPIError
 from tests import backup_script
 from tests.conftest import SERVER, TEST_DATABASE_URL
 
-from app import categories, decision_log, ledger, members
-from app.db import make_engine, make_sessionmaker
+from app.base import decision_log, members
+from app.base.db import make_engine, make_sessionmaker
+from app.resources import categories, ledger
 
 backup = backup_script.load()
 

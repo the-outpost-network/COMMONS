@@ -29,7 +29,7 @@ from tests.conftest import INTERNAL_TOKEN, SERVER, VOTING, sign_in
 from tests.test_route_guards import routes
 from tests.test_security_headers import EXPECTED_CSP
 
-from app import bookables, calendar, categories, governance, members
+from app.base import members
 from app.models import (
     Booking,
     ConfigKV,
@@ -40,6 +40,10 @@ from app.models import (
     Vote,
     utcnow,
 )
+from app.rentals import bookables
+from app.rentals import rentals as calendar
+from app.resources import categories
+from app.voting import governance
 
 OK = "OK"
 CALLERS = ("anonymous", "member", "board", "admin", "bot")

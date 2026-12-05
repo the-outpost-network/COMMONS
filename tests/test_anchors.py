@@ -1,4 +1,4 @@
-"""#53: chain heads in the community room and the daily ledger digest (app/anchors.py)."""
+"""#53: chain heads in the community room and the daily ledger digest (app/base/anchors.py)."""
 
 from __future__ import annotations
 
@@ -11,9 +11,11 @@ import pytest
 from sqlalchemy import select, text
 from tests.conftest import SERVER, VOTING, sign_in
 
-from app import anchors, categories, chain_verify, cli, decision_log, governance, ledger, members
+from app.base import anchors, chain_verify, cli, decision_log, members
 from app.models import ConfigKV, DecisionLog, EventFeed
-from app.stream import ROOM_KEY
+from app.notifications.stream import ROOM_KEY
+from app.resources import categories, ledger
+from app.voting import governance
 
 TZ = ZoneInfo("Europe/Stockholm")
 ROOM = f"!village:{SERVER}"

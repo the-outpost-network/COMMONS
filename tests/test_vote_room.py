@@ -11,8 +11,8 @@ import pytest
 from sqlalchemy import func, select
 from tests.conftest import INTERNAL_TOKEN, SERVER, VOTING
 
-from app import bookables, community_room, governance, members
-from app.assistant import SlidingWindowLimit
+from app.base import community_room, members
+from app.base.assistant import SlidingWindowLimit
 from app.models import (
     Booking,
     ChatNotification,
@@ -23,6 +23,8 @@ from app.models import (
     Vote,
     utcnow,
 )
+from app.rentals import bookables
+from app.voting import governance
 from bot.feed import RoomFeed
 from bot.notify import Notifier
 

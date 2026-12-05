@@ -6,8 +6,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError, StatementError
 
-from app import community, members
-from app.db import make_engine, make_sessionmaker, upgrade_database
+from app.base import community, members
+from app.base.db import make_engine, make_sessionmaker, upgrade_database
 from app.models import AuthEvent, Base, Member, MemberRole, Session
 
 GOVERNANCE_TABLES = {"proposal_message", "chat_notification", "proposal", "proposal_option", "vote"}

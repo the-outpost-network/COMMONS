@@ -10,11 +10,12 @@ import pytest
 import yaml
 from tests.conftest import INTERNAL_TOKEN, MODEL_ENTRY_TYPES, SERVER
 
-from app import categories, chat_ledger, events, ledger, members, units
-from app.assistant import intent_from_model
-from app.chat_ledger import LogRequest, parse_log_rule
+from app.base import events, members
+from app.base.assistant import intent_from_model
 from app.i18n import en
 from app.models import ResourceEntry, utcnow
+from app.resources import categories, chat_ledger, ledger, units
+from app.resources.chat_ledger import LogRequest, parse_log_rule
 
 NORA = f"@nora:{SERVER}"
 ROOM = f"!dm:{SERVER}"
@@ -329,9 +330,11 @@ def test_the_sender_is_always_the_member(client, db, nora, resources, fake_llm):
 
 def test_future_time_is_refused(client, db, nora, resources, fake_llm, monkeypatch):
     # A fixed clock: 10:00 UTC = 11:00 in Stockholm, so 15:00 today is in the future.
-    import app.assistant
+    import app.base.assistant
 
-    monkeypatch.setattr(app.assistant, "utcnow", lambda: datetime(2026, 11, 11, 10, 0, tzinfo=UTC))
+    monkeypatch.setattr(
+        app.base.assistant, "utcnow", lambda: datetime(2026, 11, 11, 10, 0, tzinfo=UTC)
+    )
     reply = say(client, "the tank is at 900 l at 15:00")
     assert "can't be in the future" in reply
     assert entries(db) == []

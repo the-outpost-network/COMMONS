@@ -12,8 +12,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy import func, select, text
 
-from app import categories, community, decision_log, ledger
-from app.db import make_engine, make_sessionmaker, upgrade_database
+from app.base import community, decision_log
+from app.base.db import make_engine, make_sessionmaker, upgrade_database
 from app.models import (
     Bookable,
     Booking,
@@ -26,6 +26,7 @@ from app.models import (
     ResourceEntry,
     Vote,
 )
+from app.resources import categories, ledger
 
 ROOT = Path(__file__).resolve().parents[1]
 AS_OF = date(2026, 11, 18)

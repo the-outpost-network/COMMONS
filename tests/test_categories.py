@@ -14,10 +14,11 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from tests.conftest import SERVER, sign_in
 
-from app import categories, community, decision_log, members
+from app.base import community, decision_log, members
+from app.base.main import create_app
 from app.i18n import en
-from app.main import create_app
 from app.models import ConfigKV, ResourceAlias, ResourceCategory
+from app.resources import categories
 
 EXAMPLE = Path(__file__).parent.parent / "community.yaml.example"
 ADMIN = f"@ada:{SERVER}"
@@ -447,4 +448,4 @@ def test_stylesheet_is_served_locally(client):
     assert r.headers["content-type"].startswith("text/css")
     assert "--c-brand" in r.text
     assert "http" not in r.text.split("*/", 1)[1]  # no CDN or external fonts
-    assert client.get("/static/../app/main.py").status_code == 404
+    assert client.get("/static/../app/base/main.py").status_code == 404

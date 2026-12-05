@@ -12,12 +12,12 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import decision_log, members
-from app.assistant_tools import ENTRY_TYPES, YES_OR_NO
-from app.config import Settings
-from app.db import make_engine, make_sessionmaker, upgrade_database
-from app.llm import LLMError
-from app.main import create_app
+from app.base import decision_log, members
+from app.base.assistant_tools import ENTRY_TYPES, YES_OR_NO
+from app.base.config import Settings
+from app.base.db import make_engine, make_sessionmaker, upgrade_database
+from app.base.llm import LLMError
+from app.base.main import create_app
 
 # A throwaway PostgreSQL: `make test-db` locally, a service container in CI.
 TEST_DATABASE_URL = os.environ.get(
@@ -430,9 +430,9 @@ def settings(tmp_path: Path, clean_db) -> Settings:
         matrix_admin_client_id=ADMIN_CLIENT_ID,
         matrix_admin_api_url=ADMIN_API,
         events_stream_seconds=0.2,  # streams end quickly, so a plain GET returns
-        reminder_check_seconds=0,  # tests call app.reminders themselves
-        forecast_check_seconds=0,  # tests call app.forecast themselves
-        anchor_check_seconds=0,  # tests call app.anchors themselves
+        reminder_check_seconds=0,  # tests call app.rentals.reminders themselves
+        forecast_check_seconds=0,  # tests call app.forecast.forecast themselves
+        anchor_check_seconds=0,  # tests call app.base.anchors themselves
     )
 
 

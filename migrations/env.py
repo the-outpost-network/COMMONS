@@ -32,8 +32,8 @@ def run_migrations_online() -> None:
             context.run_migrations()
         return
 
-    from app.config import load_settings, read_secret
-    from app.db import make_engine
+    from app.base.config import load_settings, read_secret
+    from app.base.db import make_engine
 
     settings = load_settings()
     engine = make_engine(settings.database_url, lambda: read_secret("database_password"))

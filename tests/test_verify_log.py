@@ -1,6 +1,6 @@
 """Feature 7: tally replay, the verify/export routes and the offline verifier.
 
-Votes go through the real service (app/governance.py), so the chains here are the
+Votes go through the real service (app/voting/governance.py), so the chains here are the
 ones the box writes. Forgeries are re-hashed and re-signed with the box's own key:
 the replay must catch what hashes and signatures can't (someone with the key).
 """
@@ -17,9 +17,10 @@ from pathlib import Path
 import pytest
 from tests.conftest import SERVER, VOTING, sign_in
 
-from app import chain_verify, decision_log, governance, members
-from app.governance import ABSTAIN
+from app.base import chain_verify, decision_log, members
 from app.models import ConfigKV
+from app.voting import governance
+from app.voting.governance import ABSTAIN
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "verify_log.py"
@@ -248,7 +249,7 @@ def test_replay_can_be_left_out_for_the_chain_alone(history, log_signer):
 def test_the_verifier_needs_only_the_standard_library_and_cryptography():
     code = (
         "import sys, importlib.util as u;"
-        f"s = u.spec_from_file_location('cv', {str(ROOT / 'app' / 'chain_verify.py')!r});"
+        f"s = u.spec_from_file_location('cv', {str(ROOT / 'app' / 'base' / 'chain_verify.py')!r});"
         "m = u.module_from_spec(s); sys.modules['cv'] = m; s.loader.exec_module(m);"
         "bad = sorted(n for n in sys.modules if n.split('.')[0] in "
         "('app', 'sqlalchemy', 'fastapi', 'pydantic'));"

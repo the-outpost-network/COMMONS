@@ -10,8 +10,8 @@ import pytest
 from sqlalchemy import select
 from tests.conftest import INTERNAL_TOKEN, sign_in
 
-from app import security
-from app.auth import SESSION_COOKIE, csrf_token_for
+from app.base import security
+from app.base.auth import SESSION_COOKIE, csrf_token_for
 from app.models import Session
 
 APP = Path(__file__).parent.parent / "app"

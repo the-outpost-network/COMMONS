@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy.exc import DBAPIError
 
-from app.db import make_engine, make_sessionmaker
+from app.base.db import make_engine, make_sessionmaker
 from app.models import Bookable, Booking, Member, ResourceCategory, ResourceEntry
 
 ROOT = Path(__file__).resolve().parents[1]

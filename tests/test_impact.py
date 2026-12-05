@@ -21,12 +21,15 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text
 from tests.conftest import INTERNAL_TOKEN, SERVER, sign_in
 
-from app import bookables, categories, community, impact, ledger, members
-from app import calendar as cal
-from app.assistant import parse_rules
-from app.db import upgrade_database
+from app.badges import impact
+from app.base import community, members
+from app.base.assistant import parse_rules
+from app.base.db import upgrade_database
 from app.i18n import en
 from app.models import BadgeRule, ConfigKV, MemberBadge, utcnow
+from app.rentals import bookables
+from app.rentals import rentals as cal
+from app.resources import categories, ledger
 
 H = timedelta(hours=1)
 D = timedelta(days=1)

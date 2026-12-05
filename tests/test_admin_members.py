@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text
 from tests.conftest import SERVER, sign_in
 
-from app import cli, decision_log, invites, members
+from app.base import cli, decision_log, invites, members
 from app.i18n import en
 from app.models import AuthEvent, Invite, Member, Session, utcnow
 
@@ -821,7 +821,7 @@ def test_message_pages_keep_the_header_and_say_what_happened(client, fake_matrix
 
 
 def test_set_guide_replaces_the_guide_and_logs_it(app, db, tmp_path, capsys):
-    from app import community
+    from app.base import community
 
     def guide_file(text: str) -> Path:
         f = tmp_path / "community.yaml"
@@ -855,9 +855,10 @@ def test_set_guide_replaces_the_guide_and_logs_it(app, db, tmp_path, capsys):
 def test_set_badges_updates_adds_and_archives_and_logs_it(app, db, tmp_path, capsys):
     from sqlalchemy import select
 
-    from app import categories as cats
-    from app import impact, ledger
+    from app.badges import impact
     from app.models import BadgeRule
+    from app.resources import categories as cats
+    from app.resources import ledger
 
     def badges_file(*lines: str) -> Path:
         f = tmp_path / "community.yaml"

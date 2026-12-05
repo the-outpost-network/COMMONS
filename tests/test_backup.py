@@ -25,7 +25,7 @@ import pytest
 import yaml
 from tests import backup_script
 
-from app import backup_alert
+from app.notifications import backup_alert
 
 ROOT = Path(__file__).resolve().parents[1]
 backup = backup_script.load()
@@ -59,7 +59,7 @@ elif args[:1] == ["run"] and "tar" in args:
     sys.stdout.write("fake tar of " + args[args.index("tar") + 1])
 elif args[:1] == ["ps"]:
     print("0123abcd" if os.environ.get("STUB_BOT_RUNNING") else "")
-elif "app.backup_alert" in args:
+elif "app.notifications.backup_alert" in args:
     if fail == "alert":
         sys.exit(1)
 """
@@ -335,7 +335,7 @@ def test_cli_without_recipients_refuses_and_tells_the_admins(
     assert backup.main(["backup", "--allow-same-device"]) == 1
     log = calls(stub)
     assert not any("pg_dump" in c for c in log)  # refused before touching the stack
-    assert log[-1] == "compose exec -T app python -m app.backup_alert config"
+    assert log[-1] == "compose exec -T app python -m app.notifications.backup_alert config"
     assert "failed (config)" in capsys.readouterr().out
     assert list(out_dir.iterdir()) == []
 
@@ -350,7 +350,7 @@ def test_cli_failure_alert_and_log_carry_no_secrets(
     out = capsys.readouterr().out
     assert "failed (files)" in out
     assert SECRET_VALUE not in out
-    assert calls(stub)[-1].endswith("app.backup_alert files")
+    assert calls(stub)[-1].endswith("app.notifications.backup_alert files")
 
 
 @needs_age

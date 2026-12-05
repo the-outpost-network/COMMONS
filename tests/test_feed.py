@@ -12,9 +12,11 @@ import pytest
 from sqlalchemy import select
 from tests.conftest import INTERNAL_TOKEN, SERVER
 
-from app import categories, community_room, events, feed, ledger, members, stream
+from app.base import community_room, events, members
 from app.i18n import en
 from app.models import ConfigKV, DecisionLog, EventFeed, utcnow
+from app.notifications import feed, stream
+from app.resources import categories, ledger
 
 NORA = f"@nora:{SERVER}"
 ADA = f"@ada:{SERVER}"

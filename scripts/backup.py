@@ -20,7 +20,7 @@ encrypted with `age` to the public keys in COMMONS_BACKUP_RECIPIENTS. The privat
 keys never live on the box. Files are written 0600 to COMMONS_BACKUP_DIR, which
 must be on another device than the stack (the USB disk); the newest
 COMMONS_BACKUP_KEEP (14) are kept. A failed backup is logged and sent to every
-admin as a private message by the bot (app/backup_alert.py).
+admin as a private message by the bot (app/notifications/backup_alert.py).
 
 Standard library only: it runs on the host, next to `docker compose`.
 docs/BACKUP.md has the setup and a step-by-step restore.
@@ -439,7 +439,7 @@ def send_alert(root: Path, reason: str) -> None:
     """Ask the app to message every admin; logs (never raises) when that fails too."""
     try:
         Compose(root).run(
-            ["exec", "-T", "app", "python", "-m", "app.backup_alert", reason],
+            ["exec", "-T", "app", "python", "-m", "app.notifications.backup_alert", reason],
             stdout=subprocess.DEVNULL,
         )
     except (OSError, subprocess.CalledProcessError):
@@ -606,7 +606,7 @@ def restore(root: Path, archive: Path, identity: Path, *, tmp_dir: Path | None =
                 log(f"restored volume {v.part}")
         except subprocess.CalledProcessError:
             raise BackupError("files", "restoring the volumes failed") from None
-    log("done. Next: make up, then: docker compose exec app python -m app.cli verify-log")
+    log("done. Next: make up, then: docker compose exec app python -m app.base.cli verify-log")
     return manifest
 
 

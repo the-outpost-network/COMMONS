@@ -1,6 +1,6 @@
 """Private messages from COMMONS to one member: "you said you'd give back the saw".
 
-The app decides who gets what and writes the text (app/reminders.py); the
+The app decides who gets what and writes the text (app/rentals/reminders.py); the
 bot only delivers it. A feed item of a kind in `DM_KINDS` names the member in
 `to` and is sent to them alone, never to the community room.
 

@@ -12,13 +12,14 @@ import yaml
 from sqlalchemy import select
 from tests.conftest import INTERNAL_TOKEN, SERVER
 
-from app import bookables, members
-from app import calendar as cal
-from app import chat_booking as cb
-from app.assistant import intent_from_model
+from app.base import members
+from app.base.assistant import intent_from_model
+from app.base.llm import LLMError
 from app.i18n import en
-from app.llm import LLMError
 from app.models import Booking, utcnow
+from app.rentals import bookables
+from app.rentals import chat_booking as cb
+from app.rentals import rentals as cal
 
 NORA = f"@nora:{SERVER}"
 ANA = f"@ana:{SERVER}"

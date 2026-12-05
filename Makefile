@@ -122,11 +122,11 @@ logs: ## Follow service logs
 bootstrap-admin: ## First start: create the Matrix account NAME in MAS and make it the first COMMONS admin
 	@[[ "$${NAME:-}" =~ ^[a-z0-9._=/+-]{1,64}$$ ]] || { echo "usage: make bootstrap-admin NAME=<username>  (lowercase letters, digits, . _ = / + -)" >&2; exit 1; }
 	@# Refuse early, before touching MAS, if COMMONS already has an admin.
-	$(COMPOSE) exec app python -m app.cli bootstrap-admin "$$NAME" --check
+	$(COMPOSE) exec app python -m app.base.cli bootstrap-admin "$$NAME" --check
 	@if [ "$${MAS_ACCOUNT:-new}" = existing ]; then echo "using the existing Matrix account $$NAME"; \
 	 else echo 'Set a password in the menu, then choose "Create the user".'; \
 	   $(COMPOSE) exec mas mas-cli manage register-user --config /run/secrets/mas_config "$$NAME"; fi
-	$(COMPOSE) exec app python -m app.cli bootstrap-admin "$$NAME"
+	$(COMPOSE) exec app python -m app.base.cli bootstrap-admin "$$NAME"
 
 # The database name is fixed on purpose: this recipe drops it.
 seed-demo: ## Rebuild the separate demo database: three days of made-up use (AS_OF=YYYY-MM-DD)

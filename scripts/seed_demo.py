@@ -51,22 +51,17 @@ if "__file__" in globals():
 from sqlalchemy import Engine, func, select, update
 from sqlalchemy.orm import Session
 
-from app import (
-    bookables,
-    calendar,
-    categories,
-    community,
-    decision_log,
-    governance,
-    impact,
-    ledger,
-    members,
-)
-from app.bookables import ThingSpec
-from app.config import load_settings, read_secret
-from app.db import make_engine, make_sessionmaker, upgrade_database
-from app.events import PENDING
+from app.badges import impact
+from app.base import community, decision_log, members
+from app.base.config import load_settings, read_secret
+from app.base.db import make_engine, make_sessionmaker, upgrade_database
+from app.base.events import PENDING
 from app.models import Bookable, ChatNotification, Member, ResourceCategory
+from app.rentals import bookables
+from app.rentals import rentals as calendar
+from app.rentals.bookables import ThingSpec
+from app.resources import categories, ledger
+from app.voting import governance
 
 DAYS = 3
 EXIT_REFUSED = 2

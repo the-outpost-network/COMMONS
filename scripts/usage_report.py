@@ -32,8 +32,8 @@ if "__file__" in globals():
 
 from sqlalchemy import Connection, Engine, select, text
 
-from app.config import load_settings, read_secret
-from app.db import make_engine
+from app.base.config import load_settings, read_secret
+from app.base.db import make_engine
 from app.models import Bookable, Booking, Member, ResourceCategory, ResourceEntry
 
 CHANNELS = ("matrix", "web", "sensor")

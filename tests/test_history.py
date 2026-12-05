@@ -1,4 +1,4 @@
-"""Usage history and CSV export for admins (app/history.py).
+"""Usage history and CSV export for admins (app/resources/history.py).
 
 Covers: the history derives the same level as the chat (one shared
 calculation), the level on the first day counts everything before it,
@@ -18,9 +18,10 @@ from zoneinfo import ZoneInfo
 import pytest
 from tests.conftest import SERVER, sign_in
 
-from app import categories, history, ledger, members
-from app.categories import CategorySpec as Spec
+from app.base import members
 from app.models import ConfigKV, utcnow
+from app.resources import categories, history, ledger
+from app.resources.categories import CategorySpec as Spec
 
 TZ = ZoneInfo("Europe/Stockholm")
 

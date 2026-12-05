@@ -129,7 +129,7 @@ class AuthEvent(Base):
 class EventFeed(Base):
     """What happened, one short line per event, for the COMMONS room (and later the board).
 
-    Written in the same transaction as the change it describes (app/feed.py), so a
+    Written in the same transaction as the change it describes (app/notifications/feed.py), so a
     line exists exactly when the change does. The id is the event-stream id the bot
     resumes from after a reconnect. Summaries are written by code, never by the model.
     """
@@ -147,7 +147,7 @@ class EventFeed(Base):
 class ConfigKV(Base):
     """Community configuration and small installation facts, one JSON value per key.
 
-    Seeded once from community.yaml (app/community.py), then managed by admins.
+    Seeded once from community.yaml (app/base/community.py), then managed by admins.
     """
 
     __tablename__ = "config_kv"
@@ -290,7 +290,7 @@ class ResourceCategory(Base):
 
 
 class ForecastRun(Base):
-    """One shortage forecast for a resource (app/forecast.py, migration 0015).
+    """One shortage forecast for a resource (app/forecast/forecast.py, migration 0015).
 
     Keeps the data basis (days and entries used, the period), the parameters the
     model picked and the result, so any forecast shown can be traced back.
@@ -351,7 +351,7 @@ class ResourceEntry(Base):
     `correction` row pointing at the original changes what it counts for. Both
     rules are also enforced by a PostgreSQL trigger (see below), so no code path
     can rewrite history. A `void` correction undoes an entry: it no longer counts.
-    Levels are derived from these rows (app/ledger.py).
+    Levels are derived from these rows (app/resources/ledger.py).
     """
 
     __tablename__ = "resource_entry"
@@ -778,9 +778,9 @@ class CalendarToken(Base):
 class BadgeRule(Base):
     """A participation badge: what it is called and the rule that earns it.
 
-    Seeded from the `badges:` section of community.yaml (app/community.py);
+    Seeded from the `badges:` section of community.yaml (app/base/community.py);
     `rule_json` is `{"count": <counter>, "min": <n>}` with a counter from
-    `app.impact.COUNTERS`, all of which count taking part, never resource use.
+    `app.badges.impact.COUNTERS`, all of which count taking part, never resource use.
     Archived, never deleted: badges already earned stay with their members.
     """
 

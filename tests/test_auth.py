@@ -9,11 +9,11 @@ from fastapi import Depends
 from sqlalchemy import select
 from tests.conftest import PUBLIC, SERVER, sign_in
 
-from app import members
-from app.auth import SESSION_COOKIE, hash_token, require_member, require_role
+from app.base import members
+from app.base.auth import SESSION_COOKIE, hash_token, require_member, require_role
+from app.base.ratelimit import RateLimiter
 from app.i18n import en
 from app.models import AuthEvent, Session, utcnow
-from app.ratelimit import RateLimiter
 
 
 def events(db):
@@ -327,7 +327,7 @@ def test_rate_limiter_memory_is_bounded():
 def test_client_ip_trusts_forwarded_header_only_from_the_proxy():
     from starlette.requests import Request
 
-    from app.ratelimit import client_ip
+    from app.base.ratelimit import client_ip
 
     def req(peer, xff):
         headers = [(b"x-forwarded-for", xff.encode())] if xff else []
@@ -348,7 +348,7 @@ def mas_client(settings, fake_matrix):
     from fastapi.testclient import TestClient
     from tests.conftest import AUTH_INTERNAL, AUTH_PUBLIC
 
-    from app.main import create_app
+    from app.base.main import create_app
 
     fake_matrix.mas = True
     s = replace(

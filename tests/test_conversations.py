@@ -20,11 +20,14 @@ import pytest
 import yaml
 from tests.conftest import SERVER, VOTING
 
-from app import bookables, categories, community, governance, ledger, members
-from app import calendar as cal
-from app.assistant import Assistant
-from app.llm import LLMClient
+from app.base import community, members
+from app.base.assistant import Assistant
+from app.base.llm import LLMClient
 from app.models import ConfigKV, utcnow
+from app.rentals import bookables
+from app.rentals import rentals as cal
+from app.resources import categories, ledger
+from app.voting import governance
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = yaml.safe_load((ROOT / "tests/conversations.yaml").read_text())

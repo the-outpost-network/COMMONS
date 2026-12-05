@@ -10,8 +10,8 @@ import pytest
 from sqlalchemy import select
 from tests.conftest import ADMIN_SECRET, INTERNAL_TOKEN, SERVER, sign_in
 
-from app import members
-from app.assistant import (
+from app.base import members
+from app.base.assistant import (
     claims_a_change,
     intent_from_model,
     invents,
@@ -19,10 +19,10 @@ from app.assistant import (
     parse_rules,
     said_in_exchange,
 )
-from app.assistant_tools import PROPOSE, VOTE, Choices, names, step_schema
+from app.base.assistant_tools import PROPOSE, VOTE, Choices, names, step_schema
+from app.base.llm import LLMClient, LLMError
+from app.base.matrix_admin import MatrixAdmin, MatrixAdminError
 from app.i18n import en
-from app.llm import LLMClient, LLMError
-from app.matrix_admin import MatrixAdmin, MatrixAdminError
 from app.models import AuthEvent
 
 NORA = f"@nora:{SERVER}"
@@ -128,7 +128,7 @@ def test_the_model_answers_and_member_text_stays_out_of_the_system_prompts(
 
 
 def test_the_community_guide_is_there_for_the_answer(client, db, nora, fake_llm) -> None:
-    from app import community
+    from app.base import community
     from app.models import ConfigKV
 
     guide = [{"title": "Dishwasher", "text": "Clean dishes go into the living room cupboard."}]
@@ -184,7 +184,7 @@ def test_in_a_shared_room_the_model_reads_who_said_what(client, db, nora, fake_l
 
 
 def test_the_answer_gets_the_current_state_in_a_user_turn(client, db, nora, fake_llm) -> None:
-    from app import bookables
+    from app.rentals import bookables
 
     bookables.create(db, bookables.ThingSpec(name="Saw", type="tool", location="the barn"))
     db.commit()
@@ -226,8 +226,8 @@ def test_the_models_own_check_catches_other_phrasings(client, nora, fake_llm) ->
 
 
 def test_a_second_look_does_what_the_member_wanted(client, db, nora, fake_llm) -> None:
-    from app import bookables
     from app.models import Booking
+    from app.rentals import bookables
 
     bookables.create(db, bookables.ThingSpec(name="Van", type="vehicle", location="the barn"))
     db.commit()
@@ -259,7 +259,7 @@ def test_invented_codes_and_links_are_not_sent(client, nora, fake_llm) -> None:
 
 
 def test_what_is_missing_is_asked_in_the_models_words(client, db, nora, fake_llm) -> None:
-    from app import bookables
+    from app.rentals import bookables
 
     bookables.create(db, bookables.ThingSpec(name="Van", type="vehicle", location="the barn"))
     db.commit()
@@ -578,7 +578,7 @@ def test_llm_client_errors(response: httpx.Response) -> None:
 def test_a_question_is_answered_when_the_model_took_it_for_a_request(
     client, db, nora, fake_llm
 ) -> None:
-    from app import bookables
+    from app.rentals import bookables
 
     bookables.create(db, bookables.ThingSpec(name="Van", type="vehicle", location="the barn"))
     db.commit()
