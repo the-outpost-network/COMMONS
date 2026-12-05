@@ -15,7 +15,7 @@ from app.base import anchors, chain_verify, cli, decision_log, members
 from app.base.models import ConfigKV, DecisionLog
 from app.notifications.models import EventFeed
 from app.notifications.stream import ROOM_KEY
-from app.resources import categories, ledger
+from app.resources import categories, ledger, ledger_digest
 from app.voting import governance
 
 TZ = ZoneInfo("Europe/Stockholm")
@@ -168,21 +168,21 @@ def test_the_digest_is_deterministic_and_catches_a_changed_entry(db, log_signer,
     log_entry(db, people["ada"], water, 750, local(17, 19))
     run_daily(db, log_signer, local(18, 9))
     logged = last(db, "ledger.digest").payload_json
-    assert anchors.digest_payload(db, local(17, 0).date(), TZ) == logged
-    assert anchors.digest_payload(db, local(17, 0).date(), TZ) == logged  # again: the same
+    assert ledger_digest.digest_payload(db, local(17, 0).date(), TZ) == logged
+    assert ledger_digest.digest_payload(db, local(17, 0).date(), TZ) == logged  # again: the same
     db.execute(text("ALTER TABLE resource_entry DISABLE TRIGGER USER"))
     db.execute(text("UPDATE resource_entry SET amount = 900 WHERE id = :id"), {"id": entry.id})
     db.execute(text("ALTER TABLE resource_entry ENABLE TRIGGER USER"))
     db.commit()
     db.expire_all()
-    assert anchors.digest_payload(db, local(17, 0).date(), TZ)["sha256"] != logged["sha256"]
+    assert ledger_digest.digest_payload(db, local(17, 0).date(), TZ)["sha256"] != logged["sha256"]
 
 
 def test_timestamps_in_the_digest_are_utc(db, log_signer, people, water):
     entry = log_entry(db, people["nora"], water, 800, local(17, 18))
-    record = anchors.entry_record(entry)
+    record = ledger_digest.entry_record(entry)
     assert record["created_at"] == local(17, 18).astimezone(UTC).isoformat()
-    assert set(record) == set(anchors.DIGEST_FIELDS)
+    assert set(record) == set(ledger_digest.DIGEST_FIELDS)
 
 
 # --- what an anchor protects against --------------------------------------------------

@@ -25,13 +25,12 @@ from sqlalchemy.orm import Session, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
 from app.base import community, events
+from app.base.community_room import ROOM_KEY, ROOM_SET
 from app.base.events import Event
 from app.notifications import feed
 
 log = logging.getLogger("commons.stream")
 
-ROOM_KEY = "matrix.community_room"
-ROOM_SET = "community.room_set"
 QUEUE_SIZE = 200
 PING_SECONDS = 15.0
 _OVERFLOW = ("overflow", {})

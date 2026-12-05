@@ -116,7 +116,7 @@ def run(
         return f"ok: guide replaced ({n} topics)" if changed else "ok: the guide is unchanged"
     if args.cmd == "set-badges":
         config = community.load(args.file)
-        changed = community.replace_badges(db, config, signer)
+        changed = community.replace(db, config, signer, "badges")
         db.commit()
         n = len(config.badges)
         return f"ok: {n} badge rules set" if changed else "ok: the badge rules are unchanged"

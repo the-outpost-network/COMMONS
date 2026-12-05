@@ -1299,7 +1299,7 @@ ME_COL_THING = "Thing"
 ME_ENTRY_TYPES = {"reading": "reading", "use": "used", "add": "added"}
 
 # The chat answer to "what have I contributed?" / "my badges".
-CHAT_ME = "{entries}; {bookings}.\nBadges: {badges}.\nEverything, and your data to download: {url}"
+CHAT_ME = "{contributions}Badges: {badges}.\nEverything, and your data to download: {url}"
 CHAT_ME_ENTRIES = "You logged {count} entries ({parts})"
 CHAT_ME_ENTRIES_NONE = "You haven't logged anything yet"
 CHAT_ME_BOOKINGS = "{kept} of your {count} bookings were kept as agreed"

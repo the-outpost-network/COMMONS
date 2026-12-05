@@ -30,12 +30,11 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import select
 
-from app.base import anchors, decision_log
+from app.base import anchors, decision_log, features
 from app.base.auth import DB, SignedIn
 from app.base.members import member_name
 from app.base.models import DecisionLog, Member, SigningKey
 from app.i18n import en
-from app.rentals.models import Bookable
 
 router = APIRouter()
 
@@ -185,11 +184,14 @@ def _names(db, entries: list[DecisionLog]) -> Names:
         if mxids or ids
         else []
     )
-    things = list(db.scalars(select(Bookable).where(Bookable.slug.in_(slugs)))) if slugs else []
+    things: dict[str, str] = {}
+    if slugs:
+        for names_of in features.all_parts("thing_names"):
+            things.update(names_of(db, slugs))
     return Names(
         by_matrix_id={m.matrix_user_id: member_name(m) for m in found},
         by_member_id={m.id: member_name(m) for m in found},
-        things={t.slug: t.name for t in things},
+        things=things,
     )
 
 

@@ -1,0 +1,34 @@
+{% set d = section.data %}
+<section class="card" aria-labelledby="h-entries">
+  <div class="sect-h"><h2 id="h-entries">{{ en.ME_ENTRIES }}</h2>
+    <span class="tag">{{ en.ME_ENTRIES_TOTAL.format(count=d.count) }}</span></div>
+  {% if d.recent %}
+    <ul class="stack-2">
+      {% for sh in d.shares %}
+        <li>
+          <b>{{ sh.category.name }}</b>: {{ en.ME_ENTRIES_TOTAL.format(count=sh.mine) }}.
+          {% if sh.mine_recent %}{{ en.ME_SHARE.format(mine=sh.mine_recent, all=sh.all_recent, name=sh.category.name | lower) }}
+          {% else %}{{ en.ME_SHARE_NONE.format(name=sh.category.name | lower) }}{% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+    <h3>{{ en.ME_RECENT }}</h3>
+    <div class="table-wrap"><table class="stack">
+      <thead><tr><th>{{ en.ME_COL_WHEN }}</th><th>{{ en.ME_COL_WHAT }}</th></tr></thead>
+      <tbody>
+      {% for e in d.recent %}
+        <tr>
+          <td data-label="{{ en.ME_COL_WHEN }}" class="nowrap">{{ loc(e.occurred_at) }}</td>
+          <td data-label="{{ en.ME_COL_WHAT }}">
+            {{ e.category.name }}: {{ en.ME_ENTRY_TYPES.get(e.entry_type, e.entry_type) }} {{ '%g' | format(e.amount) }} {{ e.category.unit }}
+            <span class="small muted">#{{ e.id }}</span>
+            {% if e.id in d.undone_ids %}<span class="tag">{{ en.ME_UNDONE }}</span>{% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  {% else %}
+    <span class="empty">{{ en.ME_NO_ENTRIES }}</span>
+  {% endif %}
+</section>

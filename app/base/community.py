@@ -5,27 +5,29 @@ database; a `config_kv` row remembers that. From then on the database is the
 source of truth (admins change it on the settings pages) and the file is not
 even read, so a later typo in it can't stop a running box.
 
-Resource categories go into their own table (app/resources/categories.py), and so do
-the bookable things (`bookable`, app/rentals/bookables.py; an old `spaces:` list
-still works and means type "space"), and so do the badge rules (`badge_rule`,
-app/badges/impact.py). The `bookings` settings go into `config_kv` like the rest.
-The other sections (community, roles, voting) are checked strictly and
-stored as JSON in `config_kv` until the features that use them get tables.
-Every seeded section is recorded as a signed `config.changed` entry in the
-decision log, in the same transaction.
+The features add their own sections (`FileSection`, the `community_yaml` part):
+resource categories, bookable things and badge rules, each into their own
+table. Every installed feature's sections are read, on or off, so one file fits
+any choice of features. The Base's sections (community, roles, voting) are
+checked strictly and stored as JSON in `config_kv` until the features that use
+them get tables. Every seeded section is recorded as a signed `config.changed`
+entry in the decision log, in the same transaction.
 
 The `guide` section (what members should know about the place: house rules,
 chores, waste, travel) goes into `config_kv` as well; the chat assistant puts it
 into the model's system prompt so it can answer questions about the place.
 
 Sections added after a box was first seeded are seeded once on their own: a box
-seeded before bookings or the guide existed reads the file one more time for
-them (`BOOKINGS_SEEDED_KEY`, `GUIDE_SEEDED_KEY`), and nothing else in it.
+seeded before them reads the file one more time for them (a feature section's
+`seeded_key`, `GUIDE_SEEDED_KEY`), and nothing else in it.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import time
+from functools import cache
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -36,21 +38,17 @@ from pydantic import (
     ConfigDict,
     Field,
     ValidationError,
+    create_model,
     field_validator,
     model_validator,
 )
-from sqlalchemy import Engine, select, text
+from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
-from app.badges.models import BadgeRule
-from app.base import decision_log
+from app.base import decision_log, features
 from app.base.models import ROLES, ConfigKV, utcnow
-from app.rentals import bookables
-from app.rentals.bookables import BookingSettings, ThingSpec
-from app.resources import categories
 
 SEEDED_KEY = "community_yaml.seeded_at"
-BOOKINGS_SEEDED_KEY = "community_yaml.bookings_seeded_at"
 GUIDE_SEEDED_KEY = "community_yaml.guide_seeded_at"
 GUIDE_KEY = "guide"
 # Set by scripts/seed_demo.py: everything in this database is synthetic.
@@ -67,21 +65,18 @@ MAX_BYTES = 256_000
 Slug = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{0,39}$")]
 Name = Annotated[str, Field(min_length=1, max_length=60)]
 Description = Annotated[str, Field(max_length=500)]
-# Participation counters a badge may use (app/badges/impact.py counts them). Never
-# resource use: badges reward taking part, not consuming more.
-BadgeCounter = Literal["ledger_entries", "ledger_days_in_a_row", "bookings_honoured", "votes"]
 
 
 class CommunityConfigError(Exception):
     """community.yaml is missing or wrong. The message says where and why."""
 
 
-class _Strict(BaseModel):
+class Strict(BaseModel):
     # Unknown keys are errors, so a typo ("treshold") is not silently ignored.
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
-class Community(_Strict):
+class Community(Strict):
     name: Annotated[str, Field(min_length=1, max_length=100)] | None = None
     timezone: str = "Europe/Stockholm"
 
@@ -95,18 +90,12 @@ class Community(_Strict):
         return v
 
 
-class Role(_Strict):
+class Role(Strict):
     slug: Slug
     name: Name
 
 
-class Space(_Strict):
-    slug: Slug
-    name: Name
-    description: Description = ""
-
-
-class VoteType(_Strict):
+class VoteType(Strict):
     """A kind of vote: how long voting runs and when the counts are shown."""
 
     slug: Slug
@@ -118,7 +107,7 @@ class VoteType(_Strict):
     amount: bool = False
 
 
-class Voting(_Strict):
+class Voting(Strict):
     """Votes are secret: the log records who voted, never what they chose."""
 
     # None = no quorum: every vote counts however many members voted.
@@ -138,7 +127,7 @@ class Voting(_Strict):
     @field_validator("types")
     @classmethod
     def _unique_types(cls, v: list[VoteType]) -> list[VoteType]:
-        return _unique_slugs(v)
+        return unique_slugs(v)
 
     @model_validator(mode="after")
     def _reminders_inside_their_window(self) -> Voting:
@@ -156,24 +145,12 @@ class Voting(_Strict):
         return self
 
 
-class BadgeRuleSpec(_Strict):
-    count: BadgeCounter
-    min: Annotated[int, Field(ge=1)]
-
-
-class Badge(_Strict):
-    slug: Slug
-    name: Name
-    description: Description = ""
-    rule: BadgeRuleSpec
-
-
-class GuideTopic(_Strict):
+class GuideTopic(Strict):
     title: Name
     text: Annotated[str, Field(min_length=1, max_length=GUIDE_TOPIC_MAX_CHARS)]
 
 
-def _unique_slugs(items: list[Any]) -> list[Any]:
+def unique_slugs(items: list[Any]) -> list[Any]:
     seen: set[str] = set()
     for item in items:
         if item.slug in seen:
@@ -182,24 +159,13 @@ def _unique_slugs(items: list[Any]) -> list[Any]:
     return items
 
 
-class CommunityFile(_Strict):
+class CommunityFile(Strict):
     community: Community = Field(default_factory=Community)
     # Optional sections: left out = not seeded (the features that use them aren't built yet).
     roles: list[Role] | None = None
-    resource_categories: list[categories.CategorySpec] = Field(min_length=1)
-    bookable: list[ThingSpec] = Field(default_factory=list)
-    # The old name for bookable things of type "space"; still read.
-    spaces: list[Space] = Field(default_factory=list)
-    bookings: BookingSettings = Field(default_factory=BookingSettings)
     voting: Voting | None = None
-    badges: list[Badge] = Field(default_factory=list)
     # What members should know about the place, for the chat assistant.
     guide: list[GuideTopic] = Field(default_factory=list)
-
-    @field_validator("resource_categories", "spaces", "badges")
-    @classmethod
-    def _unique(cls, v: list[Any]) -> list[Any]:
-        return _unique_slugs(v)
 
     @field_validator("guide")
     @classmethod
@@ -217,36 +183,19 @@ class CommunityFile(_Strict):
             )
         return v
 
-    @model_validator(mode="after")
-    def _unique_thing_names(self) -> CommunityFile:
-        seen: set[str] = set()
-        for thing in self.all_things():
-            if thing.name.casefold() in seen:
-                raise ValueError(f"the name {thing.name!r} is used for two bookable things")
-            seen.add(thing.name.casefold())
-        return self
-
-    def all_things(self) -> list[ThingSpec]:
-        """`bookable`, then each entry of an old `spaces:` list as type "space"."""
-        legacy = [
-            ThingSpec(slug=s.slug, name=s.name, type="space", description=s.description)
-            for s in self.spaces
-        ]
-        return [*self.bookable, *legacy]
-
     @field_validator("roles")
     @classmethod
     def _fixed_roles(cls, v: list[Role] | None) -> list[Role] | None:
         if v is None:
             return v
-        _unique_slugs(v)
+        unique_slugs(v)
         # The database only knows these roles for now (CHECK on member_role.role).
         if {r.slug for r in v} != set(ROLES):
             raise ValueError(f"must be exactly {', '.join(ROLES)}; you can rename them")
         return v
 
     def config_values(self) -> dict[str, Any]:
-        """config_kv key -> JSON value for everything except categories and bookings."""
+        """config_kv key -> JSON value for the Base's own sections except the guide."""
         data = self.model_dump(mode="json")
         values: dict[str, Any] = {}
         if self.community.name:
@@ -257,6 +206,36 @@ class CommunityFile(_Strict):
         if self.voting is not None:
             values["voting"] = data["voting"]
         return values
+
+
+@dataclass(frozen=True)
+class FileSection:
+    """Sections of community.yaml a feature adds (its `community_yaml` part)."""
+
+    # Field name -> (type, default), as pydantic's create_model takes them.
+    fields: Mapping[str, tuple[Any, Any]]
+    # Writes the rows (caller commits); returns config key -> value for the decision log.
+    seed: Callable[[Session, Any], dict[str, Any]]
+    # Checks across the whole file once the fields are valid; raises ValueError.
+    check: Callable[[Any], None] | None = None
+    # Makes the database match the file again (admin command line); False if unchanged.
+    replace: Callable[[Session, Any, decision_log.Signer], bool] | None = None
+    # Set for sections added after boxes were first seeded: seeded once on their own,
+    # and this config_kv key remembers it.
+    seeded_key: str | None = None
+
+
+def sections() -> list[FileSection]:
+    return features.all_parts("community_yaml")
+
+
+@cache
+def file_model() -> type[CommunityFile]:
+    """CommunityFile with every installed feature's sections."""
+    fields: dict[str, Any] = {}
+    for section in sections():
+        fields.update(section.fields)
+    return create_model("CommunityFile", __base__=CommunityFile, **fields)
 
 
 def _where(loc: tuple, data: Any) -> str:
@@ -299,22 +278,18 @@ def parse(text_: str, source: str = "community.yaml") -> CommunityFile:
     if not isinstance(data, dict):
         raise CommunityConfigError(f"{source}: expected sections like resource_categories:")
     try:
-        config = CommunityFile.model_validate(data)
+        config = file_model().model_validate(data)
     except ValidationError as e:
         problems = [
             f"  {_where(err['loc'], data)}: {_message(err)}" for err in e.errors(include_url=False)
         ]
         raise CommunityConfigError(f"{source} has errors:\n" + "\n".join(problems)) from None
-
-    seen: dict[str, str] = {}
-    for i, spec in enumerate(config.resource_categories):
-        for word in sorted(spec.words()):
-            if word in seen and seen[word] != spec.slug:
-                raise CommunityConfigError(
-                    f"{source}: resource_categories[{i}] ({spec.slug}): "
-                    f"{word!r} already means {seen[word]}"
-                )
-            seen[word] = spec.slug
+    for section in sections():
+        if section.check is not None:
+            try:
+                section.check(config)
+            except ValueError as e:
+                raise CommunityConfigError(f"{source}: {e}") from None
     return config
 
 
@@ -357,18 +332,18 @@ def demo_refusal(environment: str, database: str | None, marked: bool) -> str | 
 
 def seed(db: Session, config: CommunityFile, signer: decision_log.Signer) -> None:
     """Write the file's contents and their decision-log entries (caller commits)."""
-    for spec in config.resource_categories:
-        categories.create(db, spec)
-    changes: dict[str, Any] = {
-        "resource_categories": [s.model_dump(mode="json") for s in config.resource_categories]
-    }
+    changes: dict[str, Any] = {}
+    for section in sections():
+        if section.seeded_key is None:
+            changes.update(section.seed(db, config))
     for key, value in config.config_values().items():
         db.add(ConfigKV(key=key, value_json=value))
         changes[key] = value
-    changes["badges"] = seed_badges(db, config)
     _log_seeded(db, signer, changes)
     db.add(ConfigKV(key=SEEDED_KEY, value_json=utcnow().isoformat()))
-    seed_bookings(db, config, signer)
+    for section in sections():
+        if section.seeded_key is not None:
+            seed_late(db, section, config, signer)
     seed_guide(db, config, signer)
 
 
@@ -382,85 +357,27 @@ def _log_seeded(db: Session, signer: decision_log.Signer, changes: dict[str, Any
         )
 
 
-def seed_badges(db: Session, config: CommunityFile) -> list[dict[str, Any]]:
-    """Write the badge rules (caller logs and commits); returns them as logged."""
-    logged = []
-    for position, badge in enumerate(config.badges):
-        value = badge.model_dump(mode="json")
-        db.add(
-            BadgeRule(
-                slug=badge.slug,
-                name=badge.name,
-                description=badge.description,
-                rule_json=value["rule"],
-                position=position,
-            )
-        )
-        logged.append(value)
-    return logged
+def replace(db: Session, config: CommunityFile, signer: decision_log.Signer, name: str) -> bool:
+    """Make the database match the file's `name` section again (admin command line).
 
-
-def _badge_values(rules: list[BadgeRule]) -> list[dict[str, Any]]:
-    return [
-        {"slug": r.slug, "name": r.name, "description": r.description, "rule": r.rule_json}
-        for r in rules
-    ]
-
-
-def replace_badges(db: Session, config: CommunityFile, signer: decision_log.Signer) -> bool:
-    """Make the active badge rules the file's (admin command line); False if unchanged.
-
-    A rule with a known slug is updated (and restored if it was archived), a new
-    one is added, and one missing from the file is archived, never deleted:
-    badges members earned stay theirs, also when a rule gets stricter. Logged as
-    `config.changed` with the old and the new rules (caller commits).
+    False if nothing changed; CommunityConfigError if no installed feature has it.
     """
-    rules = list(db.scalars(select(BadgeRule).order_by(BadgeRule.position, BadgeRule.id)))
-    old = _badge_values([r for r in rules if r.archived_at is None])
-    by_slug = {r.slug: r for r in rules}
-    now = utcnow()
-    for position, badge in enumerate(config.badges):
-        rule = by_slug.pop(badge.slug, None)
-        if rule is None:
-            rule = BadgeRule(slug=badge.slug)
-            db.add(rule)
-        rule.name = badge.name
-        rule.description = badge.description
-        rule.rule_json = badge.rule.model_dump(mode="json")
-        rule.position = position
-        rule.archived_at = None
-    for rule in by_slug.values():
-        if rule.archived_at is None:
-            rule.archived_at = now
-    db.flush()
-    active = db.scalars(
-        select(BadgeRule).where(BadgeRule.archived_at.is_(None)).order_by(BadgeRule.position)
-    )
-    new = _badge_values(list(active))
-    if old == new:
-        return False
-    decision_log.append(
-        db, signer, "config.changed", {"key": "badges", "old": old, "new": new, "source": "cli"}
-    )
-    return True
+    for section in sections():
+        if name in section.fields and section.replace is not None:
+            return section.replace(db, config, signer)
+    raise CommunityConfigError(f"no feature of this COMMONS reads the {name}: section")
 
 
-def bookings_seeded(db: Session) -> bool:
-    return db.get(ConfigKV, BOOKINGS_SEEDED_KEY) is not None
+def late_seeded(db: Session, section: FileSection) -> bool:
+    return section.seeded_key is None or db.get(ConfigKV, section.seeded_key) is not None
 
 
-def seed_bookings(db: Session, config: CommunityFile, signer: decision_log.Signer) -> None:
-    """Write the bookable things and booking settings and their log entries (caller commits)."""
-    try:
-        for spec in config.all_things():
-            bookables.create(db, spec)
-    except bookables.BookablesError as e:
-        raise CommunityConfigError(f"community.yaml: {e}") from None
-    settings = config.bookings.model_dump(mode="json")
-    db.add(ConfigKV(key=bookables.SETTINGS_KEY, value_json=settings))
-    things = [bookables.values(t) for t in bookables.list_all(db)]
-    _log_seeded(db, signer, {"bookable": things, bookables.SETTINGS_KEY: settings})
-    db.add(ConfigKV(key=BOOKINGS_SEEDED_KEY, value_json=utcnow().isoformat()))
+def seed_late(
+    db: Session, section: FileSection, config: CommunityFile, signer: decision_log.Signer
+) -> None:
+    """Seed a section that came after the first boxes were seeded (caller commits)."""
+    _log_seeded(db, signer, section.seed(db, config))
+    db.add(ConfigKV(key=section.seeded_key, value_json=utcnow().isoformat()))
     db.flush()
 
 
@@ -518,23 +435,24 @@ def seed_once(engine: Engine, path: Path | None, log, signer: decision_log.Signe
         return
     with Session(engine) as db, db.begin():
         db.execute(text("SELECT pg_advisory_xact_lock(:id)"), {"id": decision_log.LOG_LOCK_ID})
-        if is_seeded(db) and bookings_seeded(db) and guide_seeded(db):
+        late = [section for section in sections() if not late_seeded(db, section)]
+        if is_seeded(db) and not late and guide_seeded(db):
             log.info("community.yaml was seeded before; the database is the source of truth")
             upgrade_voting(db, path, signer, log)
             return
         config = load(path)
         if is_seeded(db):
             # Seeded before these sections existed: add only the missing ones.
-            if not bookings_seeded(db):
-                seed_bookings(db, config, signer)
-                log.info("seeded bookable things from %s", path)
+            for section in late:
+                seed_late(db, section, config, signer)
+                log.info("seeded %s from %s", ", ".join(section.fields), path)
             if not guide_seeded(db):
                 seed_guide(db, config, signer)
                 log.info("seeded the guide from %s: %d topics", path, len(config.guide))
             upgrade_voting(db, path, signer, log)
             return
         seed(db, config, signer)
-    log.info("seeded from %s: %d resource categories", path, len(config.resource_categories))
+    log.info("seeded from %s", path)
 
 
 def upgrade_voting(db: Session, path: Path, signer: decision_log.Signer, log) -> bool:

@@ -59,6 +59,7 @@ from app.base.events import PENDING
 from app.base.models import Member
 from app.notifications.models import ChatNotification
 from app.rentals import bookables
+from app.rentals import community_file as rental_file
 from app.rentals import rentals as calendar
 from app.rentals.bookables import ThingSpec
 from app.rentals.models import Bookable
@@ -384,7 +385,7 @@ def _seed_votes(d: _Demo, signer: decision_log.Signer) -> int:
 
 def demo_config(config: community.CommunityFile) -> community.CommunityFile:
     """The community's file, plus a generic thing for each type it has none of."""
-    types = {thing.type for thing in config.all_things()}
+    types = {thing.type for thing in rental_file.all_things(config)}
     extra = [ThingSpec(**spec) for kind, spec in FALLBACK_THINGS.items() if kind not in types]
     return config.model_copy(update={"bookable": [*config.bookable, *extra]})
 

@@ -17,7 +17,6 @@ from app.base import decision_log
 from app.base.events import Event, publish
 from app.base.models import ConfigKV, Member, utcnow
 from app.i18n import en
-from app.notifications.stream import ROOM_KEY, ROOM_SET
 
 # "COMMONS, use this room for updates", "@commons: make this the community room".
 _ADDRESS = r"(?:@?commons\b[^\s]*\s*[,:]?\s*)?"
@@ -29,6 +28,9 @@ _SET_ROOM = re.compile(
     r")(?:\s+please)?\s*[.!]*$",
     re.IGNORECASE,
 )
+
+ROOM_KEY = "matrix.community_room"
+ROOM_SET = "community.room_set"
 
 
 def asks_to_set_room(text: str) -> bool:

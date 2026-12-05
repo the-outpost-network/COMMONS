@@ -4,7 +4,15 @@ from __future__ import annotations
 
 from app.base.features import Feature, NavLink
 from app.i18n import en
-from app.resources import admin_history, admin_resources, board, feed_lines
+from app.resources import (
+    admin_history,
+    admin_resources,
+    board,
+    community_file,
+    contributions,
+    feed_lines,
+    ledger_digest,
+)
 
 FEATURE = Feature(
     name="resources",
@@ -16,5 +24,10 @@ FEATURE = Feature(
         "feed_lines": feed_lines.LINES,
         "feed_follow_ups": feed_lines.level_alerts,
         "room_topic": feed_lines.topic,
+        "daily_seal": ledger_digest.SEAL,
+        "contributions": contributions.section,
+        "badge_counters": contributions.COUNTERS,
+        "member_export": contributions.export,
+        "community_yaml": community_file.SECTION,
     },
 )

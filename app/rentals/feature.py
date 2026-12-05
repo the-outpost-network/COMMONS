@@ -10,7 +10,14 @@ from fastapi import FastAPI
 
 from app.base.features import Feature, NavLink
 from app.i18n import en
-from app.rentals import admin_bookable, feed_lines, reminders
+from app.rentals import (
+    admin_bookable,
+    bookables,
+    community_file,
+    contributions,
+    feed_lines,
+    reminders,
+)
 
 
 @contextlib.asynccontextmanager
@@ -33,5 +40,13 @@ FEATURE = Feature(
     routers=(admin_bookable.router,),
     settings=(NavLink("/admin/bookable", en.BOOKABLE_TITLE, "bookable", 20),),
     lifespan=_lifespan,
-    parts={"feed_lines": feed_lines.LINES},
+    parts={
+        "feed_lines": feed_lines.LINES,
+        "thing_names": bookables.names,
+        "quiet_hours_end": lambda db: bookables.settings(db).quiet_hours_end,
+        "contributions": contributions.section,
+        "badge_counters": contributions.COUNTERS,
+        "member_export": contributions.export,
+        "community_yaml": community_file.SECTION,
+    },
 )

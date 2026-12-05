@@ -1,0 +1,25 @@
+{% set d = section.data %}
+<section class="card" aria-labelledby="h-bookings">
+  <div class="sect-h"><h2 id="h-bookings">{{ en.ME_BOOKINGS }}</h2>
+    <span class="tag">{{ en.ME_BOOKINGS_TOTAL.format(count=d.count, kept=d.honoured) }}</span></div>
+  {% if d.recent %}
+    <div class="table-wrap"><table class="stack">
+      <thead><tr><th>{{ en.ME_COL_WHEN }}</th><th>{{ en.ME_COL_THING }}</th></tr></thead>
+      <tbody>
+      {% for b in d.recent %}
+        <tr>
+          <td data-label="{{ en.ME_COL_WHEN }}" class="nowrap">{{ loc(b.starts_at) }}{% if b.ends_at %} – {{ loc(b.ends_at) }}{% endif %}</td>
+          <td data-label="{{ en.ME_COL_THING }}">
+            <a href="/calendar/bookings/{{ b.id }}">{{ b.bookable.name }}</a>
+            {% if b.note %}<span class="small muted">{{ b.note }}</span>{% endif %}
+            {% if b.cancelled_at %}<span class="tag">{{ en.ME_BOOKING_CANCELLED }}</span>
+            {% elif b.returned_at %}<span class="small muted">{{ en.ME_BOOKING_RETURNED.format(when=loc(b.returned_at)) }}</span>{% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  {% else %}
+    <span class="empty">{{ en.ME_NO_BOOKINGS }}</span>
+  {% endif %}
+</section>
