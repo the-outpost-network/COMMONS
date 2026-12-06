@@ -114,4 +114,4 @@ You need a backup file, one private key, and a machine with Docker, git, age and
 
 | Date | From | To | Result |
 |---|---|---|---|
-| 15 Nov 2026 | Test stack (Mac, Docker Desktop) | Fresh clone, project `commons-restore`, same Mac | Restore in 7 s. `verify-log` ok (14 entries, same head). Members, ledger entries, bookings and decision-log hashes identical to the source; levels identical (water 530 l). MAS issued tokens with the restored keys and listed all 7 accounts; Synapse up; Caddy's certificates restored. Not checked: a browser sign-in, because the drill had no hostnames; repeat on the real box (#7) |
+| 15 Nov 2026 | Test stack (Mac, Docker Desktop) | Fresh clone, project `commons-restore`, same Mac | Restore in 7 s. `verify-log` ok (14 entries, same head). Members, ledger entries, bookings and decision-log hashes identical to the source; levels identical (water 530 l). MAS issued tokens with the restored keys and listed all 7 accounts; Synapse up; Caddy's certificates restored. Not checked: a browser sign-in, because the drill had no hostnames; to be repeated on the on-site box |
