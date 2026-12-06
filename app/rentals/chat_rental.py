@@ -1,13 +1,13 @@
-"""Bookings from chat: "I want to use the theatre from 01.12.26 to 13.12.26 for a workshop".
+"""Rentals from chat: "I want to use the theatre from 01.12.26 to 13.12.26 for a workshop".
 
-Everything the web calendar can do with a member's own bookings works here too,
+Everything the web calendar can do with a member's own rentals works here too,
 for spaces, vehicles and tools alike:
 
-- book a thing now or later, with an optional end, a note and, for a vehicle,
+- rent a thing now or later, with an optional end, a note and, for a vehicle,
   where to ("I'm taking the saw", "car tomorrow 9:00 to 13:00 to town"),
 - ask whether a thing is free, who has it and where it is,
-- list the things that can be booked and one's own bookings,
-- give a thing back, extend or shorten one's booking, cancel it.
+- list the things that can be rented and one's own rentals,
+- give a thing back, extend or shorten one's rental, cancel it.
 
 As with logging, the rules here catch the common phrasings and the model is
 only asked for the rest. Either way the proposal is just words: which action,
@@ -17,12 +17,12 @@ day.month.year), so a misread date can't come from the model. Code then
 
 - finds the thing by its name, and asks when none or several match,
 - acts as the sender through `app.rentals.rentals` (`channel="matrix"`), with the
-  same checks as the web; someone else's booking is out of reach,
+  same checks as the web; someone else's rental is out of reach,
 - repeats what it understood, and on a conflict says who has the thing and
   offers the nearest free time,
 - and asks "yes or no?" before writing anything the model had to guess: a
   thing the member didn't name in this message ("I returned it"), or a time
-  from an earlier message. Named things are booked, given back or cancelled
+  from an earlier message. Named things are rented, given back or cancelled
   at once, and the reply says what was done.
 """
 
@@ -43,11 +43,11 @@ from app.base.chat_text import is_question, without_greeting
 from app.base.models import User
 from app.base.textfmt import when_range
 from app.i18n import en
-from app.rentals import bookables
+from app.rentals import rentables
 from app.rentals import rentals as cal
-from app.rentals.models import Bookable, Booking
+from app.rentals.models import Rentable, Rental
 
-ACTIONS = ("book", "availability", "mine", "list", "return", "cancel", "change")
+ACTIONS = ("rent", "availability", "mine", "list", "return", "cancel", "change")
 # Looking for the nearest free time gives up after this many tries.
 FREE_SLOT_TRIES = 50
 
@@ -67,12 +67,12 @@ class Span:
 
 
 @dataclass(frozen=True)
-class BookingRequest:
+class RentalRequest:
     action: str  # one of ACTIONS
     thing: str | None = None  # words naming the thing (from the model); None: read the text
     note: str | None = None
     destination: str | None = None
-    booking_ref: int | None = None  # "booking #12"
+    rental_ref: int | None = None  # "rental #12"
     about_someone_else: bool = False
     from_model: bool = False
     # COMMONS' last message in this chat ("You said you'd give back the Saw …"):
@@ -84,13 +84,13 @@ class BookingRequest:
 class Pending:
     """A write that waits for the member's "yes"."""
 
-    kind: str  # book / cancel / return / change
+    kind: str  # rent / cancel / return / change
     thing_id: int | None = None
     starts_at: datetime | None = None
     ends_at: datetime | None = None
     note: str | None = None
     destination: str | None = None
-    booking_id: int | None = None
+    rental_id: int | None = None
 
 
 # --- reading times -------------------------------------------------------------
@@ -163,7 +163,7 @@ def _make_date(year: int, month: int, day_: int) -> date:
     try:
         return date(year, month, day_)
     except ValueError:
-        raise ChatTimeError(en.CHAT_BOOK_BAD_DATE) from None
+        raise ChatTimeError(en.CHAT_RENT_BAD_DATE) from None
 
 
 def _date_of(m: re.Match[str], today: date) -> date:
@@ -186,7 +186,7 @@ def _date_of(m: re.Match[str], today: date) -> date:
         d = int(g["d3"] or g["d4"])
         mo = _MONTHS[(g["mon3"] or g["mon4"])[:3].lower()]
         return _make_date(_year(g["y3"] or g["y4"], mo, d, today), mo, d)
-    raise ChatTimeError(en.CHAT_BOOK_BAD_DATE)  # pragma: no cover - the regex has no other dates
+    raise ChatTimeError(en.CHAT_RENT_BAD_DATE)  # pragma: no cover - the regex has no other dates
 
 
 def _time_of(m: re.Match[str]) -> tuple[time, bool]:
@@ -203,12 +203,12 @@ def _time_of(m: re.Match[str]) -> tuple[time, bool]:
         h, mi, ap = int(g["h3"]), 0, None
     if ap:
         if not 1 <= h <= 12:
-            raise ChatTimeError(en.CHAT_BOOK_BAD_TIME)
+            raise ChatTimeError(en.CHAT_RENT_BAD_TIME)
         h = h % 12 + (12 if ap.lower().startswith("p") else 0)
     if h == 24 and mi == 0:
         return time(0), True
     if h > 23 or mi > 59:
-        raise ChatTimeError(en.CHAT_BOOK_BAD_TIME)
+        raise ChatTimeError(en.CHAT_RENT_BAD_TIME)
     return time(h, mi), False
 
 
@@ -395,18 +395,18 @@ def _matches(text: str, name: str) -> list[tuple[int, int]]:
 
 @dataclass(frozen=True)
 class Found:
-    things: list[Bookable]  # distinct, in the order named
+    things: list[Rentable]  # distinct, in the order named
     end: int = -1  # where the (first) thing's name ends in the text
 
 
 def find_things(db: Session, text: str) -> Found:
-    """The bookable things the text names, active ones first for a shared name.
+    """The rentable things the text names, active ones first for a shared name.
 
     In "the theatre from … for a workshop" the Workshop is the purpose, not a
     second thing: a name after "for", following another name, doesn't count.
     """
-    all_ = sorted(bookables.list_all(db), key=lambda t: (-len(t.name), not t.is_active))
-    hits: list[tuple[int, int, Bookable]] = []
+    all_ = sorted(rentables.list_all(db), key=lambda t: (-len(t.name), not t.is_active))
+    hits: list[tuple[int, int, Rentable]] = []
     taken: list[tuple[int, int]] = []
     seen_names: set[str] = set()
     for thing in all_:
@@ -426,7 +426,7 @@ def find_things(db: Session, text: str) -> Found:
         if cut is not None:
             limit = first_end + cut.start()
             hits = [h for h in hits if h[0] < limit]
-    things: list[Bookable] = []
+    things: list[Rentable] = []
     for _, _, t in hits:
         if t not in things:
             things.append(t)
@@ -442,7 +442,7 @@ _DEST = re.compile(
 )
 
 
-def note_and_destination(text: str, thing: Bookable | None, after: int) -> tuple[str | None, ...]:
+def note_and_destination(text: str, thing: Rentable | None, after: int) -> tuple[str | None, ...]:
     """The note ("for a workshop") and, for a vehicle, where to ("to town"), after the name."""
     rest = _blank(text, time_spans(text))[max(after, 0) :]
     rest = re.sub(r"\b(?:on|at|from|and|please)\s*$", " ", rest.rstrip(), flags=re.IGNORECASE)
@@ -462,15 +462,16 @@ def note_and_destination(text: str, thing: Bookable | None, after: int) -> tuple
 # --- rules -------------------------------------------------------------------------
 
 _LIST = re.compile(
-    r"^(?:what|which)\s+(?:things\s+)?(?:can|could)\s+(?:i|we|be)\s+(?:book|borrow|use|reserve"
-    r"|booked|borrowed|reserved)\b"
-    r"|^(?:list|show)\s+(?:me\s+)?(?:the\s+|all\s+)?(?:bookables|bookable\s+things|things"
-    r"(?:\s+to\s+book)?)\b|^what\s+is\s+there\s+to\s+(?:book|borrow)\b",
+    r"^(?:what|which)\s+(?:things\s+)?(?:can|could)\s+(?:i|we|be)\s+(?:book|rent|borrow|use"
+    r"|reserve|booked|rented|borrowed|reserved)\b"
+    r"|^(?:list|show)\s+(?:me\s+)?(?:the\s+|all\s+)?(?:bookables|rentables|(?:bookable|rentable)\s+things"
+    r"|things(?:\s+to\s+(?:book|rent))?)\b|^what\s+is\s+there\s+to\s+(?:book|rent|borrow)\b",
     re.IGNORECASE,
 )
 _MINE = re.compile(
-    r"^(?:(?:show|list|what\s+are)\s+(?:me\s+)?)?my\s+bookings\b|^what\s+(?:have|did)\s+i\s+book"
-    r"|^what\s+do\s+i\s+have\s+(?:booked|borrowed)\b|^bookings\s*\??$",
+    r"^(?:(?:show|list|what\s+are)\s+(?:me\s+)?)?my\s+(?:bookings|rentals)\b"
+    r"|^what\s+(?:have|did)\s+i\s+(?:book|rent)|^what\s+do\s+i\s+have\s+(?:booked|rented|borrowed)\b"
+    r"|^(?:bookings|rentals)\s*\??$",
     re.IGNORECASE,
 )
 _RETURN = re.compile(
@@ -484,7 +485,7 @@ _CANCEL = re.compile(
     r"|\b(?:don'?t|do\s+not|won'?t|will\s+not|no\s+longer)\s+need\b",
     re.IGNORECASE,
 )
-# "I don't want the car", "not taking the saw": never a booking by the rules.
+# "I don't want the car", "not taking the saw": never a rental by the rules.
 _NEGATED = re.compile(r"\b(?:don'?t|do\s+not|won'?t|will\s+not|not|no\s+longer|never)\b", re.I)
 _CHANGE = re.compile(
     r"^(?:please\s+)?(?:(?:can|could)\s+i\s+)?(?:extend|keep|prolong|shorten|change|move)\b"
@@ -492,18 +493,21 @@ _CHANGE = re.compile(
     re.IGNORECASE,
 )
 _AVAIL = re.compile(
-    r"^(?:is|are)\s+.+?\b(?:free|available|booked|taken|in\s+use|busy)\b"
-    r"|^who\s+(?:has|have|took|is\s+using|booked|got)\b|^where\s+(?:is|are)\b"
+    r"^(?:is|are)\s+.+?\b(?:free|available|booked|rented|taken|in\s+use|busy)\b"
+    r"|^who\s+(?:has|have|took|is\s+using|booked|rented|got)\b|^where\s+(?:is|are)\b"
     r"|^when\s+is\s+.+?\b(?:free|available)\b|^is\s+(?:anyone|anybody|someone)\s+using\b"
-    r"|^(?:can|could|may)\s+(?:i|we)\s+(?:book|use|borrow|have|take|reserve)\b",
+    r"|^(?:can|could|may)\s+(?:i|we)\s+(?:book|rent|use|borrow|have|take|reserve)\b",
     re.IGNORECASE,
 )
-_BOOK = re.compile(
-    r"\b(?:book|reserve|use|using|take|taking|borrow|borrowing|grab|grabbing|need|want|have"
+_RENT = re.compile(
+    r"\b(?:book|rent|reserve|use|using|take|taking|borrow|borrowing|grab|grabbing|need|want|have"
     r"|get|getting)\b",
     re.IGNORECASE,
 )
-_REF = re.compile(r"\bbooking\s*#\s?(?P<ref>\d{1,9})\b|#\s?(?P<ref2>\d{1,9})\b", re.IGNORECASE)
+_REF = re.compile(
+    r"\b(?:booking|rental)\s*#\s?(?P<ref>\d{1,9})\b|#\s?(?P<ref2>\d{1,9})\b", re.IGNORECASE
+)
+_RENTAL_WORD = re.compile(r"\b(?:booking|rental)\b", re.IGNORECASE)
 _TAKE_NOW = re.compile(
     r"\b(?:take|taking|took|borrow|borrowing|grab|grabbing|getting)\b", re.IGNORECASE
 )
@@ -521,29 +525,29 @@ def _clean(text: str) -> str:
     return without_greeting(text.replace("\u2019", "'")).strip()
 
 
-def parse_rule(db: Session, text: str) -> BookingRequest | None:
-    """A BookingRequest for the common phrasings, or None (then the model decides)."""
+def parse_rule(db: Session, text: str) -> RentalRequest | None:
+    """A RentalRequest for the common phrasings, or None (then the model decides)."""
     t = _clean(text)
     if _LIST.search(t):
-        return BookingRequest("list")
+        return RentalRequest("list")
     if _MINE.search(t):
-        return BookingRequest("mine")
+        return RentalRequest("mine")
     named = bool(find_things(db, t).things)
     ref = _ref(t)
     if _RETURN.search(t) and (named or ref or re.search(r"\b(?:it|that)\b", t, re.IGNORECASE)):
-        return BookingRequest("return", booking_ref=ref)
-    if _CANCEL.search(t) and (named or ref or re.search(r"\bbooking\b", t, re.IGNORECASE)):
-        return BookingRequest("cancel", booking_ref=ref)
+        return RentalRequest("return", rental_ref=ref)
+    if _CANCEL.search(t) and (named or ref or _RENTAL_WORD.search(t)):
+        return RentalRequest("cancel", rental_ref=ref)
     if not named and not ref:
         return None
     if _CHANGE.search(t):
-        return BookingRequest("change", booking_ref=ref)
+        return RentalRequest("change", rental_ref=ref)
     if not named:
         return None
     if _AVAIL.search(t) or t.endswith("?"):
-        return BookingRequest("availability")
-    if _BOOK.search(t) and not _NEGATED.search(t):
-        return BookingRequest("book")
+        return RentalRequest("availability")
+    if _RENT.search(t) and not _NEGATED.search(t):
+        return RentalRequest("rent")
     return None
 
 
@@ -555,44 +559,44 @@ def _ref(text: str) -> int | None:
 # --- acting ------------------------------------------------------------------------
 
 
-def _who(b: Booking) -> str:
+def _who(b: Rental) -> str:
     return members.member_name(b.member)
 
 
-def _when(b: Booking, tz: ZoneInfo) -> str:
+def _when(b: Rental, tz: ZoneInfo) -> str:
     return when_range(b.starts_at, b.ends_at, tz)
 
 
 def _details(note: str | None, destination: str | None) -> str:
     out = ""
     if destination:
-        out += en.CHAT_BOOK_DEST.format(destination=destination)
+        out += en.CHAT_RENT_DEST.format(destination=destination)
     if note:
-        out += en.CHAT_BOOK_NOTE.format(note=note)
+        out += en.CHAT_RENT_NOTE.format(note=note)
     return out
 
 
 def _list(db: Session) -> str:
-    things = bookables.list_active(db)
+    things = rentables.list_active(db)
     if not things:
-        return en.CHAT_BOOK_NOTHING_CONFIGURED
+        return en.CHAT_RENT_NOTHING_CONFIGURED
     lines = []
     for t in things:
-        where = en.CHAT_BOOK_WHERE.format(location=t.location) if t.location else ""
-        lines.append(f"- {t.name} ({en.CHAT_BOOK_TYPES[t.type]}{where})")
-    return en.CHAT_BOOK_LIST.format(lines="\n".join(lines))
+        where = en.CHAT_RENT_WHERE.format(location=t.location) if t.location else ""
+        lines.append(f"- {t.name} ({en.CHAT_RENT_TYPES[t.type]}{where})")
+    return en.CHAT_RENT_LIST.format(lines="\n".join(lines))
 
 
-def _which(db: Session, found: list[Bookable], *, verb: str) -> str:
+def _which(db: Session, found: list[Rentable], *, verb: str) -> str:
     if found:
-        return en.CHAT_BOOK_WHICH.format(names=" or ".join(t.name for t in found))
-    things = bookables.list_active(db)
+        return en.CHAT_RENT_WHICH.format(names=" or ".join(t.name for t in found))
+    things = rentables.list_active(db)
     if not things:
-        return en.CHAT_BOOK_NOTHING_CONFIGURED
-    return en.CHAT_BOOK_WHAT.format(verb=verb, names=", ".join(t.name for t in things))
+        return en.CHAT_RENT_NOTHING_CONFIGURED
+    return en.CHAT_RENT_WHAT.format(verb=verb, names=", ".join(t.name for t in things))
 
 
-def _resolve(db: Session, req: BookingRequest, text: str) -> Found:
+def _resolve(db: Session, req: RentalRequest, text: str) -> Found:
     if req.thing:
         found = find_things(db, req.thing)
         if found.things:
@@ -602,37 +606,37 @@ def _resolve(db: Session, req: BookingRequest, text: str) -> Found:
     return find_things(db, text)
 
 
-def open_bookings(db: Session, member: User, now: datetime) -> list[Booking]:
-    """The sender's bookings that aren't over: upcoming, running, or a thing still with them."""
+def open_rentals(db: Session, member: User, now: datetime) -> list[Rental]:
+    """The sender's rentals that aren't over: upcoming, running, or a thing still with them."""
     q = (
-        select(Booking)
-        .join(Bookable)
+        select(Rental)
+        .join(Rentable)
         .where(
-            Booking.user_id == member.id,
-            Booking.cancelled_at.is_(None),
-            Booking.returned_at.is_(None),
-            or_(Booking.ends_at.is_(None), Booking.ends_at > now, Bookable.type != "space"),
+            Rental.user_id == member.id,
+            Rental.cancelled_at.is_(None),
+            Rental.returned_at.is_(None),
+            or_(Rental.ends_at.is_(None), Rental.ends_at > now, Rentable.type != "space"),
         )
-        .order_by(Booking.starts_at, Booking.id)
+        .order_by(Rental.starts_at, Rental.id)
     )
     return list(db.scalars(q))
 
 
 def own_lines(db: Session, member: User, now: datetime, tz: ZoneInfo) -> list[str]:
-    return [_line(b, tz) for b in open_bookings(db, member, now)]
+    return [_line(b, tz) for b in open_rentals(db, member, now)]
 
 
 def _mine(db: Session, member: User, now: datetime, tz: ZoneInfo) -> str:
     lines = own_lines(db, member, now, tz)
-    return en.CHAT_BOOK_MINE.format(lines="\n".join(lines)) if lines else en.CHAT_BOOK_MINE_NONE
+    return en.CHAT_RENT_MINE.format(lines="\n".join(lines)) if lines else en.CHAT_RENT_MINE_NONE
 
 
-def _line(b: Booking, tz: ZoneInfo) -> str:
-    return f"- #{b.id} {b.bookable.name}, {_when(b, tz)}{_details(b.note, b.destination)}"
+def _line(b: Rental, tz: ZoneInfo) -> str:
+    return f"- #{b.id} {b.rentable.name}, {_when(b, tz)}{_details(b.note, b.destination)}"
 
 
 def next_free(
-    db: Session, thing: Bookable, starts_at: datetime, ends_at: datetime | None, now: datetime
+    db: Session, thing: Rentable, starts_at: datetime, ends_at: datetime | None, now: datetime
 ) -> tuple[datetime, datetime | None] | None:
     """The nearest time from `starts_at` on when `thing` is free for as long as asked."""
     tz = community.timezone(db)
@@ -658,23 +662,23 @@ def next_free(
     return None
 
 
-def _busy_line(db: Session, thing: Bookable, blocking: list[Booking], tz: ZoneInfo) -> str:
+def _busy_line(db: Session, thing: Rentable, blocking: list[Rental], tz: ZoneInfo) -> str:
     first = blocking[0] if blocking else None
     if first is None:
-        return en.BOOKING_CONFLICT.format(name=thing.name)
+        return en.RENTAL_CONFLICT.format(name=thing.name)
     if first.ends_at is None:
         since = when_range(first.starts_at, None, tz).removeprefix("from ")
-        return en.BOOKING_WITH.format(name=thing.name, who=_who(first), since=since)
-    return en.CHAT_BOOK_BUSY.format(name=thing.name, who=_who(first), when=_when(first, tz))
+        return en.RENTAL_WITH.format(name=thing.name, who=_who(first), since=since)
+    return en.CHAT_RENT_BUSY.format(name=thing.name, who=_who(first), when=_when(first, tz))
 
 
 def _offer(
     db: Session,
     member: User,
-    thing: Bookable,
+    thing: Rentable,
     starts_at: datetime,
     ends_at: datetime | None,
-    blocking: list[Booking],
+    blocking: list[Rental],
     note: str | None,
     destination: str | None,
     now: datetime,
@@ -682,25 +686,25 @@ def _offer(
     tz = community.timezone(db)
     if blocking and blocking[0].user_id == member.id:
         return Outcome(
-            en.CHAT_BOOK_YOURS_ALREADY.format(
+            en.CHAT_RENT_YOURS_ALREADY.format(
                 name=thing.name, when=_when(blocking[0], tz), lower=thing.name.lower()
             )
         )
     busy = _busy_line(db, thing, blocking, tz)
     slot = next_free(db, thing, starts_at, ends_at, now)
     if slot is None:
-        return Outcome(en.CHAT_BOOK_NO_SLOT.format(busy=busy))
+        return Outcome(en.CHAT_RENT_NO_SLOT.format(busy=busy))
     s, e = slot
     return Outcome(
-        en.CHAT_BOOK_OFFER.format(busy=busy, when=when_range(s, e, tz)),
-        Pending("book", thing.id, s, e, note, destination),
+        en.CHAT_RENT_OFFER.format(busy=busy, when=when_range(s, e, tz)),
+        Pending("rent", thing.id, s, e, note, destination),
     )
 
 
-def _book_now(
+def _rent_now(
     db: Session,
     member: User,
-    thing: Bookable,
+    thing: Rentable,
     starts_at: datetime,
     ends_at: datetime | None,
     note: str | None,
@@ -709,7 +713,7 @@ def _book_now(
 ) -> Outcome:
     tz = community.timezone(db)
     try:
-        booking = cal.book(
+        rental = cal.rent(
             db,
             member,
             thing,
@@ -723,32 +727,32 @@ def _book_now(
     except cal.Conflict as e:
         db.rollback()
         return _offer(db, member, thing, starts_at, ends_at, e.blocking, note, destination, now)
-    except cal.BookingError as e:
+    except cal.RentalError as e:
         db.rollback()
-        return Outcome(en.CHAT_BOOK_REFUSED.format(reason=str(e)))
+        return Outcome(en.CHAT_RENT_REFUSED.format(reason=str(e)))
     db.commit()
-    hint = en.CHAT_BOOK_UNDO_HINT
-    if booking.ends_at is None or booking.starts_at <= now:
-        hint = en.CHAT_BOOK_RETURN_HINT.format(name=thing.name.lower())
-    reply = en.CHAT_BOOK_DONE.format(
+    hint = en.CHAT_RENT_UNDO_HINT
+    if rental.ends_at is None or rental.starts_at <= now:
+        hint = en.CHAT_RENT_RETURN_HINT.format(name=thing.name.lower())
+    reply = en.CHAT_RENT_DONE.format(
         name=thing.name,
-        when=_when(booking, tz),
-        details=_details(booking.note, booking.destination),
+        when=_when(rental, tz),
+        details=_details(rental.note, rental.destination),
     )
     return Outcome(f"{reply} {hint}", done=True)
 
 
-def _context(db: Session, req: BookingRequest, text: str) -> tuple[Found, Bookable | None]:
+def _context(db: Session, req: RentalRequest, text: str) -> tuple[Found, Rentable | None]:
     found = _resolve(db, req, text)
     return found, found.things[0] if len(found.things) == 1 else None
 
 
 def _span(
-    db: Session, text: str, earlier: list[str], thing: Bookable, now: datetime, tz: ZoneInfo
+    db: Session, text: str, earlier: list[str], thing: Rentable, now: datetime, tz: ZoneInfo
 ) -> tuple[Span, str]:
     """The time said in this message, else in the member's last message that says one.
 
-    "is the theatre free on monday at 12?" … "book it": the model knows "it" is
+    "is the theatre free on monday at 12?" … "rent it": the model knows "it" is
     the theatre from the chat; the time comes from the earlier message. Only one
     that names this thing or no thing at all counts.
     """
@@ -762,14 +766,14 @@ def _span(
             continue
         if not found.said:
             continue
-        named = [t for t in bookables.list_all(db) if _matches(before, t.name)]
+        named = [t for t in rentables.list_all(db) if _matches(before, t.name)]
         if not named or thing in named:
             return found, before
         break
     return span, text
 
 
-def _note(text: str, thing: Bookable, found: Found, said_in: str) -> tuple[str | None, ...]:
+def _note(text: str, thing: Rentable, found: Found, said_in: str) -> tuple[str | None, ...]:
     note, destination = note_and_destination(text, thing, found.end)
     if note is None and destination is None and said_in != text:
         spots = _matches(said_in, thing.name)
@@ -777,10 +781,10 @@ def _note(text: str, thing: Bookable, found: Found, said_in: str) -> tuple[str |
     return note, destination
 
 
-def _book(
+def _rent(
     db: Session,
     member: User,
-    req: BookingRequest,
+    req: RentalRequest,
     text: str,
     now: datetime,
     earlier: tuple[str, ...] | list[str] = (),
@@ -788,9 +792,9 @@ def _book(
     tz = community.timezone(db)
     found, thing = _context(db, req, text)
     if thing is None:
-        return Outcome(_which(db, found.things, verb="book"))
+        return Outcome(_which(db, found.things, verb="rent"))
     if not thing.is_active:
-        return Outcome(en.BOOKING_ARCHIVED.format(name=thing.name).capitalize() + ".")
+        return Outcome(en.RENTAL_ARCHIVED.format(name=thing.name).capitalize() + ".")
     try:
         span, said_in = _span(db, text, list(earlier), thing, now, tz)
     except ChatTimeError as e:
@@ -799,7 +803,7 @@ def _book(
         if _TAKE_NOW.search(text):
             span = Span(True, now.replace(second=0, microsecond=0), None, True)
         else:
-            return Outcome(en.CHAT_BOOK_WHEN.format(name=thing.name))
+            return Outcome(en.CHAT_RENT_WHEN.format(name=thing.name))
     note, destination = _note(text, thing, found, said_in)
     if req.from_model:
         # The model's own note or destination only if the member wrote it.
@@ -815,34 +819,34 @@ def _book(
         avail = cal.availability(db, thing, starts_at, ends_at)
         if not avail.free:
             out = _offer(
-                db, member, thing, starts_at, ends_at, avail.bookings, note, destination, now
+                db, member, thing, starts_at, ends_at, avail.rentals, note, destination, now
             )
         else:
             out = Outcome(
-                en.CHAT_BOOK_CONFIRM.format(
+                en.CHAT_RENT_CONFIRM.format(
                     name=thing.name,
                     when=when_range(starts_at, ends_at, tz),
                     details=_details(note, destination),
                 ),
-                Pending("book", thing.id, starts_at, ends_at, note, destination),
+                Pending("rent", thing.id, starts_at, ends_at, note, destination),
             )
     else:
-        out = _book_now(db, member, thing, starts_at, ends_at, note, destination, now)
+        out = _rent_now(db, member, thing, starts_at, ends_at, note, destination, now)
     return out
 
 
-def named_here(thing: Bookable, text: str) -> bool:
+def named_here(thing: Rentable, text: str) -> bool:
     """Whether the member named `thing` in this message ("the theater" counts)."""
     return bool(_matches(text, thing.name))
 
 
-def mentioned(db: Session, req: BookingRequest, chat: str) -> bool:
+def mentioned(db: Session, req: RentalRequest, chat: str) -> bool:
     """Whether anyone in the chat mentioned the thing the model picked."""
     things = find_things(db, req.thing).things if req.thing else []
     return not things or any(named_here(t, chat) for t in things)
 
 
-def _meant(thing: Bookable, text: str, req: BookingRequest) -> bool:
+def _meant(thing: Rentable, text: str, req: RentalRequest) -> bool:
     """Named here, or the one thing COMMONS' last message was about ("I returned it").
 
     After a list ("#1 Theatre … #3 Saw") nothing counts as meant: that's a guess. Neither
@@ -858,11 +862,11 @@ def _meant(thing: Bookable, text: str, req: BookingRequest) -> bool:
     return db is not None and find_things(db, req.last_reply).things == [thing]
 
 
-def _picked_here(booking: Booking, text: str, req: BookingRequest) -> bool:
-    """Whether the member clearly meant this booking: its thing, or its number ("#12")."""
+def _picked_here(rental: Rental, text: str, req: RentalRequest) -> bool:
+    """Whether the member clearly meant this rental: its thing, or its number ("#12")."""
     if is_question(text):
         return False
-    return _meant(booking.bookable, text, req) or _ref(text) == booking.id
+    return _meant(rental.rentable, text, req) or _ref(text) == rental.id
 
 
 def _grounded(value: str | None, text: str, cue: str) -> str | None:
@@ -881,7 +885,7 @@ def _grounded(value: str | None, text: str, cue: str) -> str | None:
 def _availability(
     db: Session,
     member: User,
-    req: BookingRequest,
+    req: RentalRequest,
     text: str,
     now: datetime,
     earlier: tuple[str, ...] | list[str] = (),
@@ -895,7 +899,7 @@ def _availability(
 def _availability_of(
     db: Session,
     member: User,
-    thing: Bookable,
+    thing: Rentable,
     found: Found,
     text: str,
     now: datetime,
@@ -903,25 +907,25 @@ def _availability_of(
 ) -> Outcome:
     tz = community.timezone(db)
     if not thing.is_active:
-        return Outcome(en.BOOKING_ARCHIVED.format(name=thing.name).capitalize() + ".")
+        return Outcome(en.RENTAL_ARCHIVED.format(name=thing.name).capitalize() + ".")
     try:
         span, said_in = _span(db, text, list(earlier), thing, now, tz)
     except ChatTimeError as e:
         return Outcome(str(e))
-    where = en.CHAT_BOOK_WHERE_IS.format(location=thing.location) if thing.location else ""
+    where = en.CHAT_RENT_WHERE_IS.format(location=thing.location) if thing.location else ""
     if not span.said or (span.start_is_now and span.ends_at is None):
         holders = cal.who_has(db, thing, now)
         if holders:
             lines = [
-                en.CHAT_BOOK_WITH_NOW.format(name=thing.name, who=_who(b), when=_when(b, tz))
+                en.CHAT_RENT_WITH_NOW.format(name=thing.name, who=_who(b), when=_when(b, tz))
                 for b in holders
             ]
             reply = " ".join(lines)
         else:
-            reply = en.CHAT_BOOK_FREE_NOW.format(name=thing.name, where=where)
-        following = cal.next_booking(db, thing, now)
+            reply = en.CHAT_RENT_FREE_NOW.format(name=thing.name, where=where)
+        following = cal.next_rental(db, thing, now)
         if following is not None:
-            reply += " " + en.CHAT_BOOK_NEXT.format(who=_who(following), when=_when(following, tz))
+            reply += " " + en.CHAT_RENT_NEXT.format(who=_who(following), when=_when(following, tz))
         return Outcome(reply)
     if span.starts_at is None:  # pragma: no cover - a said span always has a start
         return Outcome(en.ASSISTANT_NOT_UNDERSTOOD)
@@ -931,14 +935,14 @@ def _availability_of(
         destination = None
     if not avail.free:
         out = _offer(
-            db, member, thing, span.starts_at, span.ends_at, avail.bookings, note, destination, now
+            db, member, thing, span.starts_at, span.ends_at, avail.rentals, note, destination, now
         )
     else:
         out = Outcome(
-            en.CHAT_BOOK_FREE_THEN.format(
+            en.CHAT_RENT_FREE_THEN.format(
                 name=thing.name, when=when_range(span.starts_at, span.ends_at, tz)
             ),
-            Pending("book", thing.id, span.starts_at, span.ends_at, note, destination),
+            Pending("rent", thing.id, span.starts_at, span.ends_at, note, destination),
         )
     return out
 
@@ -946,63 +950,61 @@ def _availability_of(
 def _pick(
     db: Session,
     member: User,
-    req: BookingRequest,
+    req: RentalRequest,
     text: str,
-    candidates: list[Booking],
+    candidates: list[Rental],
     *,
     verb: str,
     none_msg: str,
-) -> Booking | str:
-    """The one booking the member means, or a question back."""
+) -> Rental | str:
+    """The one rental the member means, or a question back."""
     tz = community.timezone(db)
-    if req.booking_ref is not None:
-        b = cal.get(db, req.booking_ref)
+    if req.rental_ref is not None:
+        b = cal.get(db, req.rental_ref)
         if b is None or b.user_id != member.id:
-            return en.CHAT_BOOK_NOT_YOURS.format(ref=req.booking_ref)
+            return en.CHAT_RENT_NOT_YOURS.format(ref=req.rental_ref)
         return b
     found = _resolve(db, req, text)
     if len(found.things) > 1:
         return _which(db, found.things, verb=verb)
     if found.things:
         thing = found.things[0]
-        candidates = [b for b in candidates if b.bookable_id == thing.id]
+        candidates = [b for b in candidates if b.rentable_id == thing.id]
         if not candidates:
             return none_msg.format(name=thing.name)
     elif not candidates:
-        return none_msg.format(name=en.CHAT_BOOK_ANYTHING)
+        return none_msg.format(name=en.CHAT_RENT_ANYTHING)
     if len(candidates) > 1:
-        return en.CHAT_BOOK_SEVERAL.format(
+        return en.CHAT_RENT_SEVERAL.format(
             lines="\n".join(_line(b, tz) for b in candidates), verb=verb, ref=candidates[0].id
         )
     return candidates[0]
 
 
-def _return(db: Session, member: User, req: BookingRequest, text: str, now: datetime) -> Outcome:
-    started = [b for b in open_bookings(db, member, now) if b.starts_at <= now]
+def _return(db: Session, member: User, req: RentalRequest, text: str, now: datetime) -> Outcome:
+    started = [b for b in open_rentals(db, member, now) if b.starts_at <= now]
     picked = _pick(
-        db, member, req, text, started, verb="give back", none_msg=en.CHAT_BOOK_NOT_WITH_YOU
+        db, member, req, text, started, verb="give back", none_msg=en.CHAT_RENT_NOT_WITH_YOU
     )
     if isinstance(picked, str):
         return Outcome(picked)
     if req.from_model and not _picked_here(picked, text, req):
         return Outcome(
-            en.CHAT_BOOK_CONFIRM_RETURN.format(name=picked.bookable.name),
-            Pending("return", booking_id=picked.id),
+            en.CHAT_RENT_CONFIRM_RETURN.format(name=picked.rentable.name),
+            Pending("return", rental_id=picked.id),
         )
     return give_back(db, member, picked, now)
 
 
-def give_back(db: Session, member: User, booking: Booking, now: datetime) -> Outcome:
+def give_back(db: Session, member: User, rental: Rental, now: datetime) -> Outcome:
     try:
-        cal.return_item(db, member, booking, now=now)
-    except cal.BookingError as e:
+        cal.return_item(db, member, rental, now=now)
+    except cal.RentalError as e:
         db.rollback()
-        return Outcome(en.CHAT_BOOK_REFUSED.format(reason=str(e)))
+        return Outcome(en.CHAT_RENT_REFUSED.format(reason=str(e)))
     db.commit()
     return Outcome(
-        en.CHAT_BOOK_RETURNED.format(
-            name=booking.bookable.name, took=_took(now - booking.starts_at)
-        ),
+        en.CHAT_RENT_RETURNED.format(name=rental.rentable.name, took=_took(now - rental.starts_at)),
         done=True,
     )
 
@@ -1017,73 +1019,73 @@ def _took(d: timedelta) -> str:
     return f"{hours // 24} days"
 
 
-def _cancel(db: Session, member: User, req: BookingRequest, text: str, now: datetime) -> Outcome:
-    upcoming = [b for b in open_bookings(db, member, now) if b.starts_at > now]
+def _cancel(db: Session, member: User, req: RentalRequest, text: str, now: datetime) -> Outcome:
+    upcoming = [b for b in open_rentals(db, member, now) if b.starts_at > now]
     picked = _pick(
-        db, member, req, text, upcoming, verb="cancel", none_msg=en.CHAT_BOOK_NO_UPCOMING
+        db, member, req, text, upcoming, verb="cancel", none_msg=en.CHAT_RENT_NO_UPCOMING
     )
     if isinstance(picked, str):
         return Outcome(picked)
     tz = community.timezone(db)
     if req.from_model and not _picked_here(picked, text, req):
         return Outcome(
-            en.CHAT_BOOK_CONFIRM_CANCEL.format(name=picked.bookable.name, when=_when(picked, tz)),
-            Pending("cancel", booking_id=picked.id),
+            en.CHAT_RENT_CONFIRM_CANCEL.format(name=picked.rentable.name, when=_when(picked, tz)),
+            Pending("cancel", rental_id=picked.id),
         )
-    return cancel_booking(db, member, picked, now)
+    return cancel_rental(db, member, picked, now)
 
 
-def cancel_booking(db: Session, member: User, booking: Booking, now: datetime) -> Outcome:
+def cancel_rental(db: Session, member: User, rental: Rental, now: datetime) -> Outcome:
     tz = community.timezone(db)
-    if booking.starts_at <= now and booking.user_id == member.id:
-        return Outcome(en.CHAT_BOOK_ALREADY_STARTED.format(name=booking.bookable.name.lower()))
+    if rental.starts_at <= now and rental.user_id == member.id:
+        return Outcome(en.CHAT_RENT_ALREADY_STARTED.format(name=rental.rentable.name.lower()))
     try:
-        cal.cancel(db, member, booking, now=now)
-    except cal.BookingError as e:
+        cal.cancel(db, member, rental, now=now)
+    except cal.RentalError as e:
         db.rollback()
-        return Outcome(en.CHAT_BOOK_REFUSED.format(reason=str(e)))
+        return Outcome(en.CHAT_RENT_REFUSED.format(reason=str(e)))
     db.commit()
     return Outcome(
-        en.CHAT_BOOK_CANCELLED.format(name=booking.bookable.name, when=_when(booking, tz)),
+        en.CHAT_RENT_CANCELLED.format(name=rental.rentable.name, when=_when(rental, tz)),
         done=True,
     )
 
 
-def _change(db: Session, member: User, req: BookingRequest, text: str, now: datetime) -> Outcome:
+def _change(db: Session, member: User, req: RentalRequest, text: str, now: datetime) -> Outcome:
     tz = community.timezone(db)
     picked = _pick(
         db,
         member,
         req,
         text,
-        open_bookings(db, member, now),
+        open_rentals(db, member, now),
         verb="change",
-        none_msg=en.CHAT_BOOK_NO_BOOKING,
+        none_msg=en.CHAT_RENT_NO_RENTAL,
     )
     if isinstance(picked, str):
         return Outcome(picked)
     try:
-        # "keep the saw until 14:00": a time without a day counts from the booking's start.
+        # "keep the saw until 14:00": a time without a day counts from the rental's start.
         span = parse_span(_until_only(text), max(now, picked.starts_at), tz)
     except ChatTimeError as e:
         return Outcome(str(e))
     if not span.said or span.ends_at is None:
-        return Outcome(en.CHAT_BOOK_CHANGE_WHEN.format(name=picked.bookable.name))
+        return Outcome(en.CHAT_RENT_CHANGE_WHEN.format(name=picked.rentable.name))
     new_end = span.ends_at
     if new_end <= picked.starts_at:
-        return Outcome(en.CHAT_BOOK_REFUSED.format(reason=en.BOOKING_END_BEFORE_START))
+        return Outcome(en.CHAT_RENT_REFUSED.format(reason=en.RENTAL_END_BEFORE_START))
     if req.from_model and not _picked_here(picked, text, req):
         return Outcome(
-            en.CHAT_BOOK_CONFIRM_CHANGE.format(
-                name=picked.bookable.name, when=when_range(picked.starts_at, new_end, tz)
+            en.CHAT_RENT_CONFIRM_CHANGE.format(
+                name=picked.rentable.name, when=when_range(picked.starts_at, new_end, tz)
             ),
-            Pending("change", booking_id=picked.id, ends_at=new_end),
+            Pending("change", rental_id=picked.id, ends_at=new_end),
         )
     return change_end(db, member, picked, new_end, now)
 
 
 def _until_only(text: str) -> str:
-    """ "extend the car booking to Sunday": every time word here is the new end."""
+    """ "extend the car rental to Sunday": every time word here is the new end."""
     for m in _real_tokens(text):
         if m.group("to"):
             return text[m.start() :]
@@ -1091,44 +1093,44 @@ def _until_only(text: str) -> str:
 
 
 def change_end(
-    db: Session, member: User, booking: Booking, ends_at: datetime, now: datetime
+    db: Session, member: User, rental: Rental, ends_at: datetime, now: datetime
 ) -> Outcome:
     tz = community.timezone(db)
     try:
-        cal.change(db, member, booking, ends_at=ends_at, now=now)
+        cal.change(db, member, rental, ends_at=ends_at, now=now)
     except cal.Conflict as e:
         db.rollback()
         return Outcome(
-            en.CHAT_BOOK_CHANGE_BUSY.format(busy=_busy_line(db, booking.bookable, e.blocking, tz))
+            en.CHAT_RENT_CHANGE_BUSY.format(busy=_busy_line(db, rental.rentable, e.blocking, tz))
         )
-    except cal.BookingError as e:
+    except cal.RentalError as e:
         db.rollback()
-        return Outcome(en.CHAT_BOOK_REFUSED.format(reason=str(e)))
+        return Outcome(en.CHAT_RENT_REFUSED.format(reason=str(e)))
     db.commit()
     return Outcome(
-        en.CHAT_BOOK_CHANGED.format(name=booking.bookable.name, when=_when(booking, tz)), done=True
+        en.CHAT_RENT_CHANGED.format(name=rental.rentable.name, when=_when(rental, tz)), done=True
     )
 
 
 def handle(
     db: Session,
     member: User,
-    req: BookingRequest,
+    req: RentalRequest,
     text: str,
     now: datetime,
     earlier: tuple[str, ...] | list[str] = (),
 ) -> Outcome:
-    """Answer one booking request from `member`, acting only as them.
+    """Answer one rental request from `member`, acting only as them.
 
     `earlier` are the member's previous messages in this chat, newest first: a
-    follow-up that leaves out the time ("book it") takes it from there.
+    follow-up that leaves out the time ("rent it") takes it from there.
     """
     text = _clean(text)
     if req.about_someone_else or (
-        req.action in ("book", "cancel", "change", "return")
+        req.action in ("rent", "cancel", "change", "return")
         and members.other_member_named(db, member, text, req.action)
     ):
-        return Outcome(en.CHAT_BOOK_ONLY_YOU)
+        return Outcome(en.CHAT_RENT_ONLY_YOU)
     tz = community.timezone(db)
     if req.action == "list":
         return Outcome(_list(db))
@@ -1142,30 +1144,30 @@ def handle(
         return _cancel(db, member, req, text, now)
     if req.action == "change":
         return _change(db, member, req, text, now)
-    return _book(db, member, req, text, now, earlier)
+    return _rent(db, member, req, text, now, earlier)
 
 
 def confirm(db: Session, member: User, pending: Pending, now: datetime) -> Outcome:
     """The member said yes: do what was offered, with every check again."""
-    if pending.kind == "book":
-        thing = bookables.get(db, pending.thing_id) if pending.thing_id else None
+    if pending.kind == "rent":
+        thing = rentables.get(db, pending.thing_id) if pending.thing_id else None
         if thing is None:
             return Outcome(en.ASSISTANT_NOT_UNDERSTOOD)
         if not thing.is_active:
-            return Outcome(en.BOOKING_ARCHIVED.format(name=thing.name).capitalize() + ".")
+            return Outcome(en.RENTAL_ARCHIVED.format(name=thing.name).capitalize() + ".")
         starts_at = pending.starts_at or now
         if starts_at < now and pending.ends_at is None:
             starts_at = now.replace(second=0, microsecond=0)
-        return _book_now(
+        return _rent_now(
             db, member, thing, starts_at, pending.ends_at, pending.note, pending.destination, now
         )
-    booking = cal.get(db, pending.booking_id) if pending.booking_id else None
-    if booking is None or booking.user_id != member.id:
+    rental = cal.get(db, pending.rental_id) if pending.rental_id else None
+    if rental is None or rental.user_id != member.id:
         return Outcome(en.ASSISTANT_NOT_UNDERSTOOD)
     if pending.kind == "return":
-        return give_back(db, member, booking, now)
+        return give_back(db, member, rental, now)
     if pending.kind == "cancel":
-        return cancel_booking(db, member, booking, now)
+        return cancel_rental(db, member, rental, now)
     if pending.ends_at is None:
         return Outcome(en.ASSISTANT_NOT_UNDERSTOOD)
-    return change_end(db, member, booking, pending.ends_at, now)
+    return change_end(db, member, rental, pending.ends_at, now)

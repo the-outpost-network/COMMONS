@@ -8,7 +8,7 @@ and the link stops working the moment it is revoked, replaced or the member is
 deactivated. The box is only reachable on the LAN/VPN, so the link only works
 for phones that are.
 
-The feed holds only the member's own bookings for now; choosing what it shows
+The feed holds only the member's own rentals for now; choosing what it shows
 is a later setting. It is written by hand (RFC 5545) instead of with a library:
 a few lines of escaping and folding, tested, and no new dependency.
 """
@@ -27,7 +27,7 @@ from app.base.auth import hash_token
 from app.base.models import User, utcnow
 from app.calendar.models import CalendarToken
 from app.i18n import en
-from app.rentals.models import Booking
+from app.rentals.models import Rental
 
 # How far back the feed goes; everything ahead is included.
 PAST = timedelta(days=30)
@@ -107,7 +107,7 @@ def _utc(t: datetime) -> str:
     return t.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
-def _shown_end(b: Booking, now: datetime) -> datetime:
+def _shown_end(b: Rental, now: datetime) -> datetime:
     """The end a phone shows: given back, else the end, else open: until now at the earliest."""
     if b.returned_at is not None:
         return b.returned_at
@@ -116,14 +116,14 @@ def _shown_end(b: Booking, now: datetime) -> datetime:
     return max(b.blocks_until, now)
 
 
-def bookings_for(db: Session, member: User, now: datetime) -> list[Booking]:
-    """The member's bookings in the feed: not cancelled, from 30 days ago on, or still out."""
-    q = select(Booking).where(
-        Booking.user_id == member.id,
-        Booking.cancelled_at.is_(None),
-        or_(Booking.blocks_until >= now - PAST, Booking.returned_at.is_(None)),
+def rentals_for(db: Session, member: User, now: datetime) -> list[Rental]:
+    """The member's rentals in the feed: not cancelled, from 30 days ago on, or still out."""
+    q = select(Rental).where(
+        Rental.user_id == member.id,
+        Rental.cancelled_at.is_(None),
+        or_(Rental.blocks_until >= now - PAST, Rental.returned_at.is_(None)),
     )
-    return list(db.scalars(q.order_by(Booking.starts_at, Booking.id)))
+    return list(db.scalars(q.order_by(Rental.starts_at, Rental.id)))
 
 
 def ics(db: Session, member: User, host: str, *, now: datetime | None = None) -> str:
@@ -132,25 +132,26 @@ def ics(db: Session, member: User, host: str, *, now: datetime | None = None) ->
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
-        "PRODID:-//COMMONS//Bookings//EN",
+        "PRODID:-//COMMONS//Rentals//EN",
         "CALSCALE:GREGORIAN",
         "METHOD:PUBLISH",
         f"X-WR-CALNAME:{_escape(en.ICS_CALENDAR_NAME)}",
         "REFRESH-INTERVAL;VALUE=DURATION:PT15M",
         "X-PUBLISHED-TTL:PT15M",
     ]
-    for b in bookings_for(db, member, now):
-        thing = b.bookable
+    for b in rentals_for(db, member, now):
+        thing = b.rentable
         summary = thing.name
         if b.destination:
             summary += en.ICS_GOING_TO.format(destination=b.destination)
         if b.ends_at is None and b.returned_at is None:
             summary += en.ICS_OPEN
         description = [b.note] if b.note else []
-        description.append(en.ICS_BOOKED_IN)
+        description.append(en.ICS_RENTED_IN)
         changed = b.updated_at or b.created_at
         event = [
             "BEGIN:VEVENT",
+            # Kept from before rentals had their name: phones match events by UID.
             f"UID:booking-{b.id}@{host}",
             f"DTSTAMP:{_utc(now)}",
             f"LAST-MODIFIED:{_utc(changed)}",

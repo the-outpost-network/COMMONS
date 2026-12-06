@@ -64,12 +64,12 @@ log = logging.getLogger("commons.assistant")
 HISTORY_MESSAGES = 10
 MAX_ROOMS = 500
 MAX_REPLY_CHARS = 1500
-# An offer ("Shall I book it? (yes/no)") waits this long for the answer.
+# An offer ("Shall I rent it? (yes/no)") waits this long for the answer.
 PENDING_SECONDS = 600
 
 _YES = re.compile(
     r"^(?:y|yes|yeah|yep|yup|yea|ya|jep|jup|ja|jo|yo|sure|ok|okay|k|please|yes,?\s+please"
-    r"|do\s+it|book\s+it|go\s+ahead|confirm|correct|right|that'?s\s+right|\U0001f44d|\u2705)"
+    r"|do\s+it|(?:book|rent)\s+it|go\s+ahead|confirm|correct|right|that'?s\s+right|\U0001f44d|\u2705)"
     r"\W*$",
     re.IGNORECASE,
 )
@@ -194,17 +194,17 @@ def said_in_exchange(history: list[dict[str, str]], text: str) -> str:
 
 # The model's answers never change anything, so one that says it did, or will, is wrong.
 _DID = (
-    r"(?:booked|reserved|logged|recorded|noted|cancell?ed|undone|corrected|updated|changed"
+    r"(?:booked|rented|reserved|logged|recorded|noted|cancell?ed|undone|corrected|updated|changed"
     r"|added|removed|marked|registered|voted|put\s+you\s+down)"
 )
 _WILL = (
-    r"(?:book|reserve|create|open|start|log|record|note|cancel|undo|correct|update|change"
+    r"(?:book|rent|reserve|create|open|start|log|record|note|cancel|undo|correct|update|change"
     r"|add|remove|mark|notify)"
 )
 _CLAIMS_A_CHANGE = re.compile(
     rf"\bI(?:'ve|\s+have|\s+just|\s+already|\s+now)*\s+(?:{_DID}|created|opened|started)\b"
     rf"|\bI(?:'ll|\s+will)\b[^.?!\n]{{0,40}}\b{_WILL}\b"
-    rf"|\byou(?:'ve|\s+have)\s+(?:now\s+)?(?:voted|booked)\b"
+    rf"|\byou(?:'ve|\s+have)\s+(?:now\s+)?(?:voted|booked|rented)\b"
     rf"|\b(?:has|have|is|are)\s+(?:now\s+|been\s+)+{_DID}\b"
     r"|\bis\s+now\s+back\b|\bthank(?:s|\s+you)\s+for\s+(?:your\s+vote|voting)\b",
     re.IGNORECASE,

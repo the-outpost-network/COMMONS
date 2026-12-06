@@ -18,11 +18,11 @@ SHARED = {"i18n"}  # text for people, used by every part
 
 # What each feature may use besides the Base and Notifications.
 LINKS = {
-    "forecast": {"resources", "bookings", "tasks"},
+    "forecast": {"resources", "rentals", "tasks"},
     "tasks": {"voting"},
     "money": {"voting", "rentals"},
     "events": {"rentals"},
-    "calendar": {"rentals", "bookings", "events", "tasks"},
+    "calendar": {"rentals", "events", "tasks"},
 }
 
 

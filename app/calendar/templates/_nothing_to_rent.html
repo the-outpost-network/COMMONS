@@ -1,0 +1,8 @@
+{# Nothing can be rented yet: admins get the way to add things, members whom to ask. #}
+<section class="card tight empty-state">
+  <p><b>{{ en.CAL_NOTHING_TO_RENT }}</b></p>
+  {% if may_add_things %}
+    <p>{{ en.CAL_NOTHING_TO_RENT_ADMIN }}</p>
+    <p><a class="btn" href="/admin/rentable/new">{{ en.CAL_ADD_THING }}</a></p>
+  {% elif admins %}<p class="muted">{{ en.ASK_ADMIN.format(names=admins | join(en.ASK_ADMIN_OR)) }}</p>{% endif %}
+</section>

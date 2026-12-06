@@ -14,7 +14,7 @@ from sqlalchemy.exc import DBAPIError
 
 from app.base.db import make_engine, make_sessionmaker
 from app.base.models import User
-from app.rentals.models import Bookable, Booking
+from app.rentals.models import Rentable, Rental
 from app.resources.models import ResourceCategory, ResourceEntry
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,9 +47,9 @@ def entry(category, member, kind="reading", *, at=DAY_1, channel="matrix", **fie
     )
 
 
-def booking(thing, member, *, at=DAY_1, channel="web", **fields):
-    return Booking(
-        bookable_id=thing.id,
+def rental(thing, member, *, at=DAY_1, channel="web", **fields):
+    return Rental(
+        rentable_id=thing.id,
         user_id=member.id,
         starts_at=at + timedelta(days=30),
         blocks_until=at + timedelta(days=30, hours=2),
@@ -61,7 +61,7 @@ def booking(thing, member, *, at=DAY_1, channel="web", **fields):
 
 @pytest.fixture
 def box(clean_db):
-    """Sam logs and books; Una's only entry is undone; Cy's only booking cancelled."""
+    """Sam logs and rents; Una's only entry is undone; Cy's only rental cancelled."""
     with make_sessionmaker(clean_db)() as db, db.begin():
         sam = User(matrix_user_id="@sam:example.test", display_name="Secret Sam")
         una = User(matrix_user_id="@una:example.test", display_name="Una")
@@ -72,7 +72,7 @@ def box(clean_db):
         old = ResourceCategory(
             slug="old", name="Old thing", unit="x", kind="flow", archived_at=DAY_1
         )
-        theatre = Bookable(slug="theatre", name="Theatre", type="space")
+        theatre = Rentable(slug="theatre", name="Theatre", type="space")
         db.add_all([sam, una, cy, idle, water, wood, old, theatre])
         db.flush()
 
@@ -85,8 +85,8 @@ def box(clean_db):
             [
                 entry(water, sam, "correction", at=DAY_1, corrects_id=fixed.id),
                 entry(water, una, "correction", at=DAY_5, corrects_id=undone.id, void=True),
-                booking(theatre, sam, at=DAY_5, note="for my birthday"),
-                booking(
+                rental(theatre, sam, at=DAY_5, note="for my birthday"),
+                rental(
                     theatre,
                     cy,
                     at=DAY_5 + timedelta(days=1),
@@ -105,7 +105,7 @@ def report(module, engine, **kw):
 
 def test_counts_only_what_really_happened(report_module, box):
     r = report(report_module, box)
-    assert r.active_members == 1  # Una's entry was undone, Cy's booking cancelled
+    assert r.active_members == 1  # Una's entry was undone, Cy's rental cancelled
     assert r.member_accounts == 4
     assert r.first_use == date(2026, 11, 10)
     assert r.days_in_use == 9
@@ -114,8 +114,8 @@ def test_counts_only_what_really_happened(report_module, box):
     water, wood = r.categories
     assert (water.name, water.entries, water.corrections, water.undone) == ("Water", 1, 1, 1)
     assert (wood.name, wood.entries, wood.corrections, wood.undone) == ("Firewood", 1, 0, 0)
-    assert [(b.name, b.bookings, b.cancelled) for b in r.bookables] == [("Theatre", 1, 1)]
-    # Reading + correction in chat; the use and the booking on the web.
+    assert [(b.name, b.rentals, b.cancelled) for b in r.rentables] == [("Theatre", 1, 1)]
+    # Reading + correction in chat; the use and the rental on the web.
     assert r.channels == {"matrix": 2, "web": 2, "sensor": 0}
 
 
@@ -225,7 +225,7 @@ def test_csv_is_machine_readable(report_module, box):
     rows = list(csv.DictReader(io.StringIO(report_module.to_csv(report(report_module, box)))))
     found = {(x["section"], x["item"], x["metric"]): x["value"] for x in rows}
     assert found["resource", "Water", "entries"] == "1"
-    assert found["bookable", "Theatre", "cancelled"] == "1"
+    assert found["rentable", "Theatre", "cancelled"] == "1"
     assert found["channel", "web", "share_percent"] == "50"
 
 

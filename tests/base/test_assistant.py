@@ -190,14 +190,14 @@ def test_in_a_shared_room_the_model_reads_who_said_what(client, db, nora, fake_l
 
 @pytest.mark.features("rentals", "voting")
 def test_the_answer_gets_the_current_state_in_a_user_turn(client, db, nora, fake_llm) -> None:
-    from app.rentals import bookables
+    from app.rentals import rentables
 
-    bookables.create(db, bookables.ThingSpec(name="Saw", type="tool", location="the barn"))
+    rentables.create(db, rentables.ThingSpec(name="Saw", type="tool", location="the barn"))
     db.commit()
     fake_llm.says("It's in the barn.")
     reply(client, "where is the saw?")
     system, state, *_ = fake_llm.answer_calls[0]
-    assert "Free now and not booked: Saw (tool, kept in the barn)" in state["content"]
+    assert "Free now and not rented: Saw (tool, kept in the barn)" in state["content"]
     assert state["role"] == "user"
     assert "barn" not in system["content"]
 
@@ -233,15 +233,15 @@ def test_the_models_own_check_catches_other_phrasings(client, nora, fake_llm) ->
 
 @pytest.mark.features("rentals")
 def test_a_second_look_does_what_the_member_wanted(client, db, nora, fake_llm) -> None:
-    from app.rentals import bookables
-    from app.rentals.models import Booking
+    from app.rentals import rentables
+    from app.rentals.models import Rental
 
-    bookables.create(db, bookables.ThingSpec(name="Van", type="vehicle", location="the barn"))
+    rentables.create(db, rentables.ThingSpec(name="Van", type="vehicle", location="the barn"))
     db.commit()
     fake_llm.says("I've booked the van for you.")
-    fake_llm.picks("book", bookable="Van")
-    assert reply(client, "need the van tomorrow 10:00 to 12:00").startswith("Booked for you: Van")
-    assert db.scalar(select(Booking)).user_id == nora.id
+    fake_llm.picks("rent", rentable="Van")
+    assert reply(client, "need the van tomorrow 10:00 to 12:00").startswith("Rented for you: Van")
+    assert db.scalar(select(Rental)).user_id == nora.id
 
 
 @pytest.mark.parametrize(
@@ -267,17 +267,17 @@ def test_invented_codes_and_links_are_not_sent(client, nora, fake_llm) -> None:
 
 @pytest.mark.features("rentals")
 def test_what_is_missing_is_asked_in_the_models_words(client, db, nora, fake_llm) -> None:
-    from app.rentals import bookables
+    from app.rentals import rentables
 
-    bookables.create(db, bookables.ThingSpec(name="Van", type="vehicle", location="the barn"))
+    rentables.create(db, rentables.ThingSpec(name="Van", type="vehicle", location="the barn"))
     db.commit()
-    fake_llm.picks("book", bookable="Van")
+    fake_llm.picks("rent", rentable="Van")
     fake_llm.answers.append("Sure! When would you like it?")
     assert reply(client, "I need the van") == "Sure! When would you like it?"
-    assert en.CHAT_BOOK_WHEN.format(name="Van") in fake_llm.answer_calls[0][-1]["content"]
+    assert en.CHAT_RENT_WHEN.format(name="Van") in fake_llm.answer_calls[0][-1]["content"]
     # Without an answer from the model, code asks.
-    fake_llm.picks("book", bookable="Van")
-    assert reply(client, "I need the van") == en.CHAT_BOOK_WHEN.format(name="Van")
+    fake_llm.picks("rent", rentable="Van")
+    assert reply(client, "I need the van") == en.CHAT_RENT_WHEN.format(name="Van")
 
 
 def test_an_answer_to_a_question_belongs_to_what_was_said_before() -> None:
@@ -354,7 +354,7 @@ def test_the_model_can_only_name_what_exists() -> None:
         s["properties"]["tool"]["const"]: s["properties"] for s in step_schema(c, "Nora")["anyOf"]
     }
     assert set(steps) == names(c)
-    assert steps["book"]["bookable"] == {"enum": ["Van"]}
+    assert steps["rent"]["rentable"] == {"enum": ["Van"]}
     assert steps[VOTE]["vote_ref"] == {"enum": [13]}
     assert "confirm" not in steps
     # Nothing set up, nothing to pick.
@@ -371,8 +371,8 @@ def test_the_model_can_only_name_what_exists() -> None:
         )
     )
     assert everything == {
-        "reply", "confirm", VOTE, "log_entry", "correct_entry", "show_history", "book",
-        "change_booking", "return_item", "cancel_booking", "set_display_name", PROPOSE,
+        "reply", "confirm", VOTE, "log_entry", "correct_entry", "show_history", "rent",
+        "change_rental", "return_item", "cancel_rental", "set_display_name", PROPOSE,
     }  # fmt: skip
 
 
@@ -597,11 +597,11 @@ def test_llm_client_errors(response: httpx.Response) -> None:
 def test_a_question_is_answered_when_the_model_took_it_for_a_request(
     client, db, nora, fake_llm
 ) -> None:
-    from app.rentals import bookables
+    from app.rentals import rentables
 
-    bookables.create(db, bookables.ThingSpec(name="Van", type="vehicle", location="the barn"))
+    rentables.create(db, rentables.ThingSpec(name="Van", type="vehicle", location="the barn"))
     db.commit()
-    fake_llm.picks("book", bookable="Van")
+    fake_llm.picks("rent", rentable="Van")
     fake_llm.answers.append("The proposal doesn't say.")
     assert reply(client, "What type of Van?") == "The proposal doesn't say."
     assert "nothing was changed" not in fake_llm.answer_calls[0][-1]["content"]

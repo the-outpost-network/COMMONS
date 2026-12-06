@@ -13,7 +13,7 @@ witnesses nothing.
 a signed entry (Resources: the ledger digest, `app/resources/ledger_digest.py`).
 Missed days (the box was off) are caught up, oldest first.
 
-The daily work runs when the community's quiet hours end (`bookings.quiet_hours_end`
+The daily work runs when the community's quiet hours end (`rentals.quiet_hours_end`
 while Rentals is installed, otherwise 08:00), so the room line never arrives at night.
 """
 

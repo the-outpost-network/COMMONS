@@ -6,7 +6,7 @@ source of truth (admins change it on the settings pages) and the file is not
 even read, so a later typo in it can't stop a running box.
 
 The features add their own sections (`FileSection`, the `community_yaml` part):
-resource categories, bookable things and badge rules, each into their own
+resource categories, rentable things and badge rules, each into their own
 table. Every installed feature's sections are read, on or off, so one file fits
 any choice of features. The Base's sections (community, roles, voting) are
 checked strictly and stored as JSON in `config_kv` until the features that use

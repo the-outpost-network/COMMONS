@@ -2,7 +2,7 @@
 
 Admin pages call this in the same transaction as the change, so the log and
 the configuration never disagree. `key` names one configured thing, e.g.
-`bookables.saw` or `resource_categories.water`; `old` is None for something new
+`rentables.saw` or `resource_categories.water`; `old` is None for something new
 and `new` is None for something deleted.
 """
 

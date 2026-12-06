@@ -19,8 +19,8 @@ from app.base import community
 from app.base import decision_log as dl
 from app.base.main import create_app
 from app.base.models import ConfigKV, DecisionLog
-from app.rentals import bookables
 from app.rentals import community_file as rental_file
+from app.rentals import rentables
 from app.resources import categories
 
 EXAMPLE = Path(__file__).parents[2] / "community.yaml.example"
@@ -50,7 +50,7 @@ def test_example_is_valid():
         ("Car", "vehicle"),
         ("Saw", "tool"),
     ]
-    assert config.bookings.open_booking_hours == 2
+    assert config.rentals.open_rental_hours == 2
     assert config.voting.quorum_pct is None
     assert config.voting.threshold_pct == 50
     assert [t.slug for t in config.voting.types] == ["spending", "rules", "events"]
@@ -85,7 +85,7 @@ def test_sections_other_than_categories_are_optional():
     assert config.config_values() == {}
     assert rental_file.all_things(config) == []
     assert config.guide == []
-    assert config.bookings == bookables.BookingSettings()
+    assert config.rentals == rentables.RentalSettings()
 
 
 def test_typo_is_an_error_not_ignored():
@@ -104,7 +104,7 @@ def test_all_problems_reported_with_location():
     msg = problems(source)
     for expected in (
         "community.timezone: unknown time zone 'Mars/Base'",
-        "bookable[3].type: must be space, vehicle, tool",
+        "rentable[3].type: must be space, vehicle, tool",
         "voting.threshold_pct: must be less than 100",
         "badges[4] (voter).rule.count: must be",
     ):
@@ -113,7 +113,7 @@ def test_all_problems_reported_with_location():
 
 def test_duplicate_slugs_and_names_rejected():
     source = example().replace("name: Workshop", "name: theatre")
-    assert "the name 'theatre' is used for two bookable things" in problems(source)
+    assert "the name 'theatre' is used for two things to rent" in problems(source)
     assert "spaces: slug 'theatre' is used twice" in problems(
         LEGACY.replace("slug: workshop", "slug: theatre")
     )
@@ -184,7 +184,7 @@ def test_seed_writes_config_and_signed_log(clean_db, signer):
             ("first-log", {"count": "ledger_entries", "min": 1}),
             ("regular", {"count": "ledger_entries", "min": 10}),
             ("week-of-logs", {"count": "ledger_days_in_a_row", "min": 7}),
-            ("good-borrower", {"count": "bookings_honoured", "min": 1}),
+            ("good-borrower", {"count": "rentals_honoured", "min": 1}),
             ("voter", {"count": "votes", "min": 5}),
         ]
         entries = dl.load_entries(db)
@@ -192,7 +192,7 @@ def test_seed_writes_config_and_signed_log(clean_db, signer):
         keys = [e["payload"]["key"] for e in entries]
         assert keys[0] == "resource_categories"
         assert set(keys) >= {community.NAME_KEY, "roles", "voting", "badges"}
-        assert set(keys) >= {"bookable", "bookings", community.GUIDE_KEY}
+        assert set(keys) >= {"rentable", "rentals", community.GUIDE_KEY}
         assert community.guide_seeded(db)
         prompt = community.guide_for_prompt(db)
         assert prompt.startswith("## About the Outpost\n")
@@ -332,7 +332,7 @@ def test_app_start_creates_key_seeds_and_keeps_both(settings, fake_llm):
     again.state.engine.dispose()
 
 
-# --- bookable things and booking settings ----------------------------------------
+# --- rentable things and rental settings ----------------------------------------
 
 LEGACY = """\
 resource_categories:
@@ -343,29 +343,43 @@ spaces:
 """
 
 
-def test_bookings_sections_are_checked():
+def test_a_file_with_the_names_from_before_rentals_still_reads_the_same():
+    older = (
+        example()
+        .replace("rentable:", "bookable:")
+        .replace("rentals:\n  open_rental_hours: 2", "bookings:\n  open_booking_hours: 3")
+        .replace("count: rentals_honoured", "count: bookings_honoured")
+    )
+    assert older != example()
+    old, new = community.parse(older), community.parse(example())
+    assert old.rentable == new.rentable
+    assert old.rentals.open_rental_hours == 3
+    assert [b.rule.count for b in old.badges] == [b.rule.count for b in new.badges]
+
+
+def test_rentals_sections_are_checked():
     assert "must be less than or equal to 24" in problems(
-        example().replace("open_booking_hours: 2", "open_booking_hours: 48")
+        example().replace("open_rental_hours: 2", "open_rental_hours: 48")
     )
     # Unquoted 22:00 is a number in YAML; the message says to quote it.
     assert 'use a time like "22:00", in quotes' in problems(
         example().replace('quiet_hours_start: "22:00"', "quiet_hours_start: 22:00")
     )
-    clash = LEGACY + "bookable:\n  - {name: THEATRE, type: space}\n"
-    assert "the name 'Theatre' is used for two bookable things" in problems(clash)
+    clash = LEGACY + "rentable:\n  - {name: THEATRE, type: space}\n"
+    assert "the name 'Theatre' is used for two things to rent" in problems(clash)
 
 
-def test_seed_creates_bookable_and_settings(clean_db, signer):
+def test_seed_creates_rentable_and_settings(clean_db, signer):
     community.seed_once(clean_db, EXAMPLE, LOG, signer)
     with Session(clean_db) as db:
-        things = {t.slug: (t.type, t.location) for t in bookables.list_active(db)}
+        things = {t.slug: (t.type, t.location) for t in rentables.list_active(db)}
         assert things == {
             "theatre": ("space", None),
             "workshop": ("space", None),
             "car": ("vehicle", "the barn"),
             "saw": ("tool", "the workshop"),
         }
-        assert bookables.settings(db).quiet_hours_start == "22:00"
+        assert rentables.settings(db).quiet_hours_start == "22:00"
         assert community.late_seeded(db, rental_file.SECTION)
         assert community.get(db, "spaces") is None
 
@@ -375,14 +389,14 @@ def test_old_spaces_list_becomes_type_space(clean_db, signer, tmp_path):
     legacy.write_text(LEGACY, encoding="utf-8")
     community.seed_once(clean_db, legacy, LOG, signer)
     with Session(clean_db) as db:
-        assert [(t.slug, t.type, t.description) for t in bookables.list_active(db)] == [
+        assert [(t.slug, t.type, t.description) for t in rentables.list_active(db)] == [
             ("theatre", "space", ""),
             ("workshop", "space", "Tools and benches"),
         ]
 
 
-def test_box_seeded_before_bookings_gets_only_the_bookings(clean_db, signer, monkeypatch):
-    from app.rentals import bookables
+def test_box_seeded_before_rentals_gets_only_the_rentals(clean_db, signer, monkeypatch):
+    from app.rentals import rentables
 
     with monkeypatch.context() as m:  # what a box seeded before G1 looks like
         m.setattr(community, "seed_late", lambda *a: None)
@@ -394,9 +408,9 @@ def test_box_seeded_before_bookings_gets_only_the_bookings(clean_db, signer, mon
     community.seed_once(clean_db, EXAMPLE, LOG, signer)
     with Session(clean_db) as db:
         assert [c.slug for c in categories.list_all(db)] == ["water", "firewood"]
-        assert len(bookables.list_active(db)) == 4
+        assert len(rentables.list_active(db)) == 4
         added = dl.load_entries(db)[before:]
-        assert [e["payload"]["key"] for e in added] == ["bookable", "bookings"]
+        assert [e["payload"]["key"] for e in added] == ["rentable", "rentals"]
         assert dl.verify_db(db).ok
 
     community.seed_once(clean_db, EXAMPLE, LOG, signer)  # and only once
@@ -418,7 +432,7 @@ def test_box_seeded_before_the_guide_gets_only_the_guide(clean_db, signer, monke
         added = dl.load_entries(db)[before:]
         assert [e["payload"]["key"] for e in added] == [community.GUIDE_KEY]
         assert "## Sauna\n" in community.guide_for_prompt(db)
-        assert len(bookables.list_active(db)) == 4  # bookings not seeded twice
+        assert len(rentables.list_active(db)) == 4  # rentals not seeded twice
         assert dl.verify_db(db).ok
 
     community.seed_once(clean_db, EXAMPLE, LOG, signer)  # and only once

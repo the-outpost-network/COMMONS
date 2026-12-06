@@ -17,7 +17,7 @@ from app.base import community, decision_log
 from app.base.db import make_engine, make_sessionmaker, upgrade_database
 from app.base.models import ConfigKV, User
 from app.notifications.models import ChatNotification, EventFeed
-from app.rentals.models import Bookable, Booking
+from app.rentals.models import Rentable, Rental
 from app.resources import categories, ledger
 from app.resources.models import ResourceEntry
 from app.voting.models import Proposal, Vote
@@ -142,17 +142,17 @@ def test_one_category_runs_low_and_the_others_do_not(seeded):
     assert water[0] > water[1] > water[-1]  # falling towards the warning level
 
 
-def test_bookings_keep_the_rules_and_some_are_still_ahead(seeded):
+def test_rentals_keep_the_rules_and_some_are_still_ahead(seeded):
     with make_sessionmaker(seeded)() as db:
-        bookings = db.scalars(select(Booking)).all()
-    assert {b.bookable.type for b in bookings} == {"space", "vehicle", "tool"}
-    assert any(b.starts_at > datetime(2026, 11, 18, tzinfo=UTC) for b in bookings)
-    assert any(b.cancelled_at for b in bookings)
-    assert any(b.returned_at for b in bookings)
-    live = [b for b in bookings if b.cancelled_at is None]
+        rentals = db.scalars(select(Rental)).all()
+    assert {b.rentable.type for b in rentals} == {"space", "vehicle", "tool"}
+    assert any(b.starts_at > datetime(2026, 11, 18, tzinfo=UTC) for b in rentals)
+    assert any(b.cancelled_at for b in rentals)
+    assert any(b.returned_at for b in rentals)
+    live = [b for b in rentals if b.cancelled_at is None]
     for a in live:
         for b in live:
-            if a.id < b.id and a.bookable_id == b.bookable_id:
+            if a.id < b.id and a.rentable_id == b.rentable_id:
                 assert a.blocks_until <= b.starts_at or b.blocks_until <= a.starts_at
 
 
@@ -232,14 +232,14 @@ def test_the_same_date_gives_the_same_history(seed_demo, seeded, config, tmp_pat
         "SELECT category_id, user_id, channel, entry_type, amount, occurred_at, void "
         "FROM resource_entry ORDER BY id"
     )
-    sql_bookings = "SELECT bookable_id, user_id, starts_at, ends_at FROM booking ORDER BY id"
-    first = rows(seeded, sql_entries), rows(seeded, sql_bookings)
+    sql_rentals = "SELECT rentable_id, user_id, starts_at, ends_at FROM rental ORDER BY id"
+    first = rows(seeded, sql_entries), rows(seeded, sql_rentals)
     with pg_engine.begin() as connection:
         connection.exec_driver_sql("DROP SCHEMA public CASCADE")
         connection.exec_driver_sql("CREATE SCHEMA public")
     upgrade_database(pg_engine)
     run_seed(seed_demo, pg_engine, config, tmp_path)
-    assert (rows(pg_engine, sql_entries), rows(pg_engine, sql_bookings)) == first
+    assert (rows(pg_engine, sql_entries), rows(pg_engine, sql_rentals)) == first
 
 
 def test_uses_the_given_cast(seed_demo, clean_db, config, tmp_path):
@@ -283,7 +283,7 @@ def test_an_older_community_file_still_gives_a_complete_demo(seed_demo, clean_db
     )
     run_seed(seed_demo, clean_db, older, tmp_path)
     with make_sessionmaker(clean_db)() as db:
-        assert {b.bookable.type for b in db.scalars(select(Booking))} == {
+        assert {b.rentable.type for b in db.scalars(select(Rental))} == {
             "space",
             "vehicle",
             "tool",
@@ -295,14 +295,14 @@ def test_an_older_community_file_still_gives_a_complete_demo(seed_demo, clean_db
     assert {slug for (slug,) in earned} >= {"first-log"}
 
 
-def test_every_resource_is_logged_and_every_thing_is_booked(seeded):
+def test_every_resource_is_logged_and_every_thing_is_rented(seeded):
     with make_sessionmaker(seeded)() as db:
         active = categories.list_active(db)
         for category in active:
             assert ledger.counted_entries(db, category), category.slug
-        booked = {b.bookable.name for b in db.scalars(select(Booking))}
-        things = {t.name for t in db.scalars(select(Bookable))}
-    assert booked == things
+        rented = {b.rentable.name for b in db.scalars(select(Rental))}
+        things = {t.name for t in db.scalars(select(Rentable))}
+    assert rented == things
 
 
 def test_only_one_resource_is_close_to_running_out(seeded):

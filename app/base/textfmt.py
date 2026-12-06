@@ -56,7 +56,7 @@ def day(dt: datetime) -> str:
 
 
 def when_range(start: datetime, end: datetime | None, tz: tzinfo) -> str:
-    """A booking's time in local time, as short as it stays clear.
+    """A rental's time in local time, as short as it stays clear.
 
     Whole days: "Tue 1 Dec 2026 - Sun 13 Dec 2026" (or one day); one day with
     times: "Sat 14 Nov 2026, 10:00-16:00"; otherwise both ends with times.

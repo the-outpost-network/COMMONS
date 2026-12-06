@@ -404,7 +404,7 @@ def reset_database(engine, *, rebuild: bool = False) -> None:
         return
     with engine.begin() as connection:
         # Test code only: bypass the append-only TRUNCATE triggers (decision_log,
-        # booking, resource_entry) for this one reset. The test database runs as
+        # rental, resource_entry) for this one reset. The test database runs as
         # a superuser; the app's own role could never do this.
         connection.exec_driver_sql("SET LOCAL session_replication_role = replica")
         connection.exec_driver_sql(state.truncate)

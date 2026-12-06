@@ -1,12 +1,12 @@
-"""What the calendar page shows: days, and the bookings on each day.
+"""What the calendar page shows: days, and the rentals on each day.
 
 Pure reading; the page (app/calendar/calendar_page.py) renders it. All days are days in
-the community's time zone, so a booking from 23:00 to 01:00 shows on both days,
+the community's time zone, so a rental from 23:00 to 01:00 shows on both days,
 and the daylight-saving switches don't shift anything.
 
-A booking shows from its start until it was given back, or its end, or (no end
-and still out) until now at the earliest; cancelled bookings don't show. There
-are no private bookings: everyone sees the thing, the member, the note and, for
+A rental shows from its start until it was given back, or its end, or (no end
+and still out) until now at the earliest; cancelled rentals don't show. There
+are no private rentals: everyone sees the thing, the member, the note and, for
 vehicles, where to.
 """
 
@@ -20,9 +20,9 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.base.models import utcnow
-from app.rentals import bookables
+from app.rentals import rentables
 from app.rentals import rentals as cal
-from app.rentals.models import THING_TYPES, Bookable, Booking
+from app.rentals.models import THING_TYPES, Rentable, Rental
 
 VIEWS = ("month", "week")
 PER_DAY = 3  # month view: more than this become "+n more" (two-line chips)
@@ -30,9 +30,9 @@ PER_DAY = 3  # month view: more than this become "+n more" (two-line chips)
 
 @dataclass
 class Item:
-    """One booking on one day."""
+    """One rental on one day."""
 
-    booking: Booking
+    rental: Rental
     starts_today: bool
     ends_today: bool
     start: datetime  # local
@@ -59,10 +59,10 @@ class Day:
 
 @dataclass
 class Filter:
-    """Which bookings to show: all, one type, or one thing."""
+    """Which rentals to show: all, one type, or one thing."""
 
     type: str | None = None
-    thing: Bookable | None = None
+    thing: Rentable | None = None
 
     def query(self) -> dict[str, str]:
         if self.thing is not None:
@@ -75,7 +75,7 @@ class Filter:
 def make_filter(db: Session, type_: str | None, thing: str | None) -> Filter:
     """Unknown values are ignored, not errors: an old bookmark still opens the calendar."""
     if thing:
-        found = bookables.by_slug(db, thing)
+        found = rentables.by_slug(db, thing)
         if found is not None:
             return Filter(thing=found)
     if type_ in THING_TYPES:
@@ -83,29 +83,29 @@ def make_filter(db: Session, type_: str | None, thing: str | None) -> Filter:
     return Filter()
 
 
-def shown_end(b: Booking, now: datetime) -> datetime:
+def shown_end(b: Rental, now: datetime) -> datetime:
     """Given back: then. An end: the end, or now if it is past and the thing is still out
     (vehicles, tools). No end: the blocked window, or now if it is still out after that."""
     if b.returned_at is not None:
         return b.returned_at
     out = b.starts_at <= now
     if b.ends_at is not None:
-        if out and b.ends_at < now and b.bookable.type != "space":
+        if out and b.ends_at < now and b.rentable.type != "space":
             return now
         return b.ends_at
     return max(b.blocks_until, now) if out else b.blocks_until
 
 
-def is_holding(b: Booking, now: datetime) -> bool:
+def is_holding(b: Rental, now: datetime) -> bool:
     """Someone has it now with no end, or after their end: "with Ana since 14:00"."""
     if b.returned_at is not None or b.cancelled_at is not None or b.starts_at > now:
         return False
     if b.ends_at is None:
         return True
-    return b.ends_at <= now and b.bookable.type != "space"
+    return b.ends_at <= now and b.rentable.type != "space"
 
 
-def is_late(b: Booking, now: datetime) -> bool:
+def is_late(b: Rental, now: datetime) -> bool:
     return is_holding(b, now) and b.ends_at is not None
 
 
@@ -114,28 +114,28 @@ def local_range(first: date, last: date, tz: ZoneInfo) -> tuple[datetime, dateti
     return cal.day_range(first, last, tz)
 
 
-def bookings_between(
+def rentals_between(
     db: Session, start: datetime, end: datetime, flt: Filter, now: datetime
-) -> list[Booking]:
-    """Bookings that show somewhere in [start, end): not cancelled, overlapping."""
+) -> list[Rental]:
+    """Rentals that show somewhere in [start, end): not cancelled, overlapping."""
     q = (
-        select(Booking)
-        .join(Booking.bookable)
-        .where(Booking.cancelled_at.is_(None), Booking.starts_at < end)
+        select(Rental)
+        .join(Rental.rentable)
+        .where(Rental.cancelled_at.is_(None), Rental.starts_at < end)
         .where(
             or_(
-                Booking.blocks_until > start,
-                Booking.ends_at > start,
+                Rental.blocks_until > start,
+                Rental.ends_at > start,
                 # Still out: shows up to now.
-                Booking.returned_at.is_(None) & (Booking.starts_at <= now),
+                Rental.returned_at.is_(None) & (Rental.starts_at <= now),
             )
         )
     )
     if flt.thing is not None:
-        q = q.where(Booking.bookable_id == flt.thing.id)
+        q = q.where(Rental.rentable_id == flt.thing.id)
     elif flt.type is not None:
-        q = q.where(Bookable.type == flt.type)
-    found = db.scalars(q.order_by(Booking.starts_at, Booking.id)).unique()
+        q = q.where(Rentable.type == flt.type)
+    found = db.scalars(q.order_by(Rental.starts_at, Rental.id)).unique()
     return [b for b in found if shown_end(b, now) > start]
 
 
@@ -147,8 +147,8 @@ def days(first: date, last: date, month: int | None, today: date) -> list[Day]:
     return out
 
 
-def place(days_: list[Day], found: list[Booking], tz: ZoneInfo, now: datetime) -> None:
-    """Put each booking on every day it touches."""
+def place(days_: list[Day], found: list[Rental], tz: ZoneInfo, now: datetime) -> None:
+    """Put each rental on every day it touches."""
     by_day = {d.day: d for d in days_}
     for b in found:
         start = b.starts_at.astimezone(tz)
@@ -159,7 +159,7 @@ def place(days_: list[Day], found: list[Booking], tz: ZoneInfo, now: datetime) -
             if d in by_day:
                 by_day[d].items.append(
                     Item(
-                        booking=b,
+                        rental=b,
                         starts_today=d == start.date(),
                         ends_today=d == last,
                         start=start,
@@ -181,7 +181,7 @@ class View:
     prev: date
     next: date
     flt: Filter
-    holders: list[Booking]  # who has what right now
+    holders: list[Rental]  # who has what right now
 
     @property
     def title_month(self) -> str:
@@ -215,11 +215,11 @@ def build(
         nxt = next_month
     all_days = days(first, last, month, today)
     start, end = local_range(first, last, tz)
-    place(all_days, bookings_between(db, start, end, flt, now), tz, now)
+    place(all_days, rentals_between(db, start, end, flt, now), tz, now)
     weeks = [all_days[i : i + 7] for i in range(0, len(all_days), 7)]
     holders = [
         b
-        for t in bookables.list_active(db)
+        for t in rentables.list_active(db)
         if (flt.thing is None or t.id == flt.thing.id) and (flt.type in (None, t.type))
         for b in cal.who_has(db, t, now)
         if is_holding(b, now)

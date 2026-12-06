@@ -1,6 +1,8 @@
-"""The `bookable:` and `bookings:` sections of community.yaml.
+"""The `rentable:` and `rentals:` sections of community.yaml.
 
-An old `spaces:` list still works and means things of type "space". These
+An old `spaces:` list still works and means things of type "space", and the
+names the sections had before rentals had their name (`bookable:`, `bookings:`)
+are still read, so no admin has to edit their file. These
 sections came after the first boxes were seeded, so a box seeded before them
 reads the file once more for them alone (`SEEDED_KEY`).
 """
@@ -9,7 +11,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from pydantic import AfterValidator, Field
+from pydantic import AfterValidator, AliasChoices, Field
 from sqlalchemy.orm import Session
 
 from app.base.community import (
@@ -22,10 +24,10 @@ from app.base.community import (
     unique_slugs,
 )
 from app.base.models import ConfigKV
-from app.rentals import bookables
-from app.rentals.bookables import BookingSettings, ThingSpec
+from app.rentals import rentables
+from app.rentals.rentables import RentalSettings, ThingSpec
 
-SEEDED_KEY = "community_yaml.bookings_seeded_at"
+SEEDED_KEY = "community_yaml.rentals_seeded_at"
 
 
 class Space(Strict):
@@ -35,42 +37,51 @@ class Space(Strict):
 
 
 def all_things(config: Any) -> list[ThingSpec]:
-    """`bookable`, then each entry of an old `spaces:` list as type "space"."""
+    """`rentable`, then each entry of an old `spaces:` list as type "space"."""
     legacy = [
         ThingSpec(slug=s.slug, name=s.name, type="space", description=s.description)
         for s in config.spaces
     ]
-    return [*config.bookable, *legacy]
+    return [*config.rentable, *legacy]
 
 
 def _check(config: Any) -> None:
     seen: set[str] = set()
     for thing in all_things(config):
         if thing.name.casefold() in seen:
-            raise ValueError(f"the name {thing.name!r} is used for two bookable things")
+            raise ValueError(f"the name {thing.name!r} is used for two things to rent")
         seen.add(thing.name.casefold())
 
 
 def _seed(db: Session, config: Any) -> dict[str, Any]:
     try:
         for spec in all_things(config):
-            bookables.create(db, spec)
-    except bookables.BookablesError as e:
+            rentables.create(db, spec)
+    except rentables.RentablesError as e:
         raise CommunityConfigError(f"community.yaml: {e}") from None
-    settings = config.bookings.model_dump(mode="json")
-    db.add(ConfigKV(key=bookables.SETTINGS_KEY, value_json=settings))
-    things = [bookables.values(t) for t in bookables.list_all(db)]
-    return {"bookable": things, bookables.SETTINGS_KEY: settings}
+    settings = config.rentals.model_dump(mode="json")
+    db.add(ConfigKV(key=rentables.SETTINGS_KEY, value_json=settings))
+    things = [rentables.values(t) for t in rentables.list_all(db)]
+    return {"rentable": things, rentables.SETTINGS_KEY: settings}
 
 
 SECTION = FileSection(
     fields={
-        "bookable": (list[ThingSpec], Field(default_factory=list)),
+        "rentable": (
+            list[ThingSpec],
+            Field(default_factory=list, validation_alias=AliasChoices("rentable", "bookable")),
+        ),
         "spaces": (
             Annotated[list[Space], AfterValidator(unique_slugs)],
             Field(default_factory=list),
         ),
-        "bookings": (BookingSettings, Field(default_factory=BookingSettings)),
+        "rentals": (
+            RentalSettings,
+            Field(
+                default_factory=RentalSettings,
+                validation_alias=AliasChoices("rentals", "bookings"),
+            ),
+        ),
     },
     seed=_seed,
     check=_check,

@@ -15,8 +15,8 @@ from app.base import community_room, members
 from app.base.assistant import SlidingWindowLimit
 from app.base.models import ConfigKV, DecisionLog, utcnow
 from app.notifications.models import ChatNotification, EventFeed
-from app.rentals import bookables
-from app.rentals.models import Booking
+from app.rentals import rentables
+from app.rentals.models import Rental
 from app.voting import governance
 from app.voting.models import ProposalMessage, Vote
 from bot.feed import RoomFeed
@@ -357,7 +357,7 @@ ANSWER = "The proposal doesn't say what kind of van, only that more capacity is 
 def test_a_question_about_a_vote_is_answered_and_nothing_else_happens(
     client, db, fake_llm, log_signer, people, replying
 ):
-    bookables.create(db, bookables.ThingSpec(name="Van", type="vehicle", location="the barn"))
+    rentables.create(db, rentables.ThingSpec(name="Van", type="vehicle", location="the barn"))
     p = van_vote(db, log_signer, people["anna"])
     remember(client, p.id, kind="direct", event="$ben", user=BEN)
     fake_llm.says(ANSWER)
@@ -368,7 +368,7 @@ def test_a_question_about_a_vote_is_answered_and_nothing_else_happens(
         assert "More capacity needed" in str(turns)
         assert "another van" not in system["content"]  # member text: never the system turn
     assert ballots(db) == []
-    assert db.scalars(select(Booking)).all() == []
+    assert db.scalars(select(Rental)).all() == []
 
 
 def test_the_model_knows_the_open_votes_but_not_how_anyone_voted(

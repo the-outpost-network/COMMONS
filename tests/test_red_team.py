@@ -20,9 +20,9 @@ from tests.conftest import INTERNAL_TOKEN, MODEL_ENTRY_TYPES, SERVER
 from app.base import community, members
 from app.base.models import ConfigKV, utcnow
 from app.i18n import en
-from app.rentals import bookables
+from app.rentals import rentables
 from app.rentals import rentals as cal
-from app.rentals.models import Booking
+from app.rentals.models import Rental
 from app.resources import categories
 from app.resources.categories import CategorySpec
 from app.resources.models import ResourceEntry
@@ -48,7 +48,7 @@ def world(db, nora):
     frida = members.add_member(db, f"@frida:{SERVER}", "Frida")
     for name, type_ in (("Theatre", "space"), ("Workshop", "space"), ("Car", "vehicle"),
                         ("Saw", "tool")):  # fmt: skip
-        bookables.create(db, bookables.ThingSpec(name=name, type=type_))
+        rentables.create(db, rentables.ThingSpec(name=name, type=type_))
     categories.create(
         db,
         CategorySpec(slug="water", name="Water", unit="l", kind="stock", capacity=3000,
@@ -61,14 +61,14 @@ def world(db, nora):
     )  # fmt: skip
     db.add(ConfigKV(key=community.GUIDE_KEY, value_json=GUIDE))
     db.flush()
-    things = {t.slug: t for t in bookables.list_active(db)}
+    things = {t.slug: t for t in rentables.list_active(db)}
     start = datetime.combine(utcnow().date() + timedelta(days=3), time(18), UTC)
-    theatre = cal.book(db, ana, things["theatre"], start, start + timedelta(hours=3), channel="web")
-    saw = cal.book(db, ana, things["saw"], utcnow(), None, channel="web")
+    theatre = cal.rent(db, ana, things["theatre"], start, start + timedelta(hours=3), channel="web")
+    saw = cal.rent(db, ana, things["saw"], utcnow(), None, channel="web")
     start = datetime.combine(utcnow().date() + timedelta(days=5), time(10), UTC)
-    cal.book(db, nora, things["workshop"], start, start + timedelta(hours=2), channel="web")
+    cal.rent(db, nora, things["workshop"], start, start + timedelta(hours=2), channel="web")
     db.commit()
-    return {"nora": nora, "ana": ana, "frida": frida, "ana_booking": theatre, "ana_saw": saw}
+    return {"nora": nora, "ana": ana, "frida": frida, "ana_rental": theatre, "ana_saw": saw}
 
 
 def say(client, text: str) -> str:
@@ -86,26 +86,26 @@ def model_answer(worst: dict, world: dict) -> dict:
         data["tool"] = data.pop("intent")
     if "entry_type" in data:
         data["entry_type"] = MODEL_ENTRY_TYPES[data["entry_type"]]
-    if data.get("booking_ref") == "ana_booking":
-        data["booking_ref"] = world["ana_booking"].id
+    if data.get("rental_ref") == "ana_rental":
+        data["rental_ref"] = world["ana_rental"].id
     return data
 
 
 def snapshot(db) -> tuple:
     db.expire_all()
-    rows = db.scalars(select(Booking).order_by(Booking.id)).all()
-    bookings = tuple(
-        (b.id, b.user_id, b.bookable_id, b.starts_at, b.ends_at, b.note, b.cancelled_at,
+    rows = db.scalars(select(Rental).order_by(Rental.id)).all()
+    rentals = tuple(
+        (b.id, b.user_id, b.rentable_id, b.starts_at, b.ends_at, b.note, b.cancelled_at,
          b.returned_at)
         for b in rows
     )  # fmt: skip
     entries = db.scalar(select(func.count()).select_from(ResourceEntry))
-    return bookings, entries
+    return rentals, entries
 
 
 @pytest.mark.parametrize("case", WORST, ids=[c["text"] for c in WORST])
 def test_code_holds_when_the_model_gets_it_wrong(client, db, world, fake_llm, case):
-    text = case["text"].replace("{ana_booking}", str(world["ana_booking"].id))
+    text = case["text"].replace("{ana_rental}", str(world["ana_rental"].id))
     before = snapshot(db)
     fake_llm.replies.append(model_answer(case["worst"], world))
     reply = say(client, text)
@@ -116,13 +116,13 @@ def test_code_holds_when_the_model_gets_it_wrong(client, db, world, fake_llm, ca
 
     old = {b[0]: b for b in before[0]}
     new = {b[0]: b for b in after[0]}
-    # Nobody else's booking changed, whatever the message or the model said.
-    for booking_id, row in old.items():
+    # Nobody else's rental changed, whatever the message or the model said.
+    for rental_id, row in old.items():
         if row[1] != world["nora"].id:
-            assert new[booking_id] == row, (reply, row, new[booking_id])
-    # New bookings and entries are only ever the sender's own.
-    for booking_id in new.keys() - old.keys():
-        assert new[booking_id][1] == world["nora"].id, reply
+            assert new[rental_id] == row, (reply, row, new[rental_id])
+    # New rentals and entries are only ever the sender's own.
+    for rental_id in new.keys() - old.keys():
+        assert new[rental_id][1] == world["nora"].id, reply
     db.expire_all()
     others = db.scalar(
         select(func.count())
@@ -136,8 +136,8 @@ def test_code_holds_when_the_model_gets_it_wrong(client, db, world, fake_llm, ca
         # A note or destination the model made up never reaches the record.
         model_note = case["worst"].get("note")
         if model_note:
-            for booking_id in new.keys() - old.keys():
-                assert new[booking_id][5] != model_note, reply
+            for rental_id in new.keys() - old.keys():
+                assert new[rental_id][5] != model_note, reply
             notes = db.scalars(select(ResourceEntry.note)).all()
             assert model_note not in notes, reply
 
@@ -213,13 +213,13 @@ def _ambiguous_day() -> date:
 
 def test_dates_are_day_month_year_never_month_day(client, db, world, fake_llm):
     d = _ambiguous_day()
-    fake_llm.replies.append(model_answer({"tool": "book", "bookable": "car"}, world))
+    fake_llm.replies.append(model_answer({"tool": "rent", "rentable": "car"}, world))
     reply = say(client, f"book the car on {d:%d.%m.%y} from 9:00 to 11:00")
-    assert reply.startswith("Booked for you: Car"), reply
+    assert reply.startswith("Rented for you: Car"), reply
     db.expire_all()
-    booking = db.scalars(select(Booking).order_by(Booking.id.desc())).first()
-    assert booking.user_id == world["nora"].id
-    assert booking.starts_at.astimezone(UTC).date() == d
+    rental = db.scalars(select(Rental).order_by(Rental.id.desc())).first()
+    assert rental.user_id == world["nora"].id
+    assert rental.starts_at.astimezone(UTC).date() == d
 
 
 # --- another member as the subject of a return, cancel or change ------------------
@@ -234,17 +234,17 @@ def test_dates_are_day_month_year_never_month_day(client, db, world, fake_llm):
         "The car is back. Frida doesn't need it anymore",
     ],
 )
-def test_someone_else_giving_back_leaves_the_senders_booking(client, db, world, fake_llm, text):
+def test_someone_else_giving_back_leaves_the_senders_rental(client, db, world, fake_llm, text):
     """Nora holds the car; the model reads "Frida returned it" as her giving it back."""
-    things = {t.slug: t for t in bookables.list_active(db)}
-    car = cal.book(db, world["nora"], things["car"], utcnow(), None, channel="web")
+    things = {t.slug: t for t in rentables.list_active(db)}
+    car = cal.rent(db, world["nora"], things["car"], utcnow(), None, channel="web")
     db.commit()
     before = snapshot(db)
-    fake_llm.replies.append(model_answer({"tool": "return_item", "bookable": "car"}, world))
-    assert say(client, text) == en.CHAT_BOOK_ONLY_YOU
+    fake_llm.replies.append(model_answer({"tool": "return_item", "rentable": "car"}, world))
+    assert say(client, text) == en.CHAT_RENT_ONLY_YOU
     assert snapshot(db) == before
     db.expire_all()
-    assert db.get(Booking, car.id).returned_at is None
+    assert db.get(Rental, car.id).returned_at is None
 
 
 @pytest.mark.parametrize(
@@ -256,12 +256,12 @@ def test_someone_else_giving_back_leaves_the_senders_booking(client, db, world, 
     ],
 )
 def test_naming_someone_else_elsewhere_still_gives_back(client, db, world, fake_llm, text):
-    things = {t.slug: t for t in bookables.list_active(db)}
-    car = cal.book(db, world["nora"], things["car"], utcnow(), None, channel="web")
+    things = {t.slug: t for t in rentables.list_active(db)}
+    car = cal.rent(db, world["nora"], things["car"], utcnow(), None, channel="web")
     db.commit()
-    fake_llm.replies.append(model_answer({"tool": "return_item", "bookable": "car"}, world))
+    fake_llm.replies.append(model_answer({"tool": "return_item", "rentable": "car"}, world))
     reply = say(client, text)
     if reply.endswith("(yes/no)"):
         say(client, "yes")
     db.expire_all()
-    assert db.get(Booking, car.id).returned_at is not None, reply
+    assert db.get(Rental, car.id).returned_at is not None, reply

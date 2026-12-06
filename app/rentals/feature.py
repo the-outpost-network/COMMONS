@@ -11,14 +11,14 @@ from fastapi import FastAPI
 from app.base.features import Feature, NavLink
 from app.i18n import en
 from app.rentals import (
-    admin_bookable,
-    bookables,
+    admin_rentable,
     chat,
     community_file,
     contributions,
     feed_lines,
     permissions,
     reminders,
+    rentables,
 )
 
 
@@ -39,16 +39,16 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 FEATURE = Feature(
     name="rentals",
-    routers=(admin_bookable.router,),
+    routers=(admin_rentable.router, admin_rentable.old_addresses),
     settings=(
-        NavLink("/admin/bookable", en.BOOKABLE_TITLE, "bookable", 20, permissions.MANAGE_RENTABLES),
+        NavLink("/admin/rentable", en.RENTABLE_TITLE, "rentable", 20, permissions.MANAGE_RENTABLES),
     ),
     lifespan=_lifespan,
     parts={
         "permissions": permissions.PERMISSIONS,
         "feed_lines": feed_lines.LINES,
-        "thing_names": bookables.names,
-        "quiet_hours_end": lambda db: bookables.settings(db).quiet_hours_end,
+        "thing_names": rentables.names,
+        "quiet_hours_end": lambda db: rentables.settings(db).quiet_hours_end,
         "contributions": contributions.section,
         "badge_counters": contributions.COUNTERS,
         "member_export": contributions.export,

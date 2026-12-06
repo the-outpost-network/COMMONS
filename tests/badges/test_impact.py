@@ -27,8 +27,8 @@ from app.base.assistant import parse_rules
 from app.base.db import upgrade_database
 from app.base.models import utcnow
 from app.i18n import en
-from app.rentals import bookables
 from app.rentals import contributions as rental_contributions
+from app.rentals import rentables
 from app.rentals import rentals as cal
 from app.resources import categories, ledger
 from app.resources import contributions as resource_contributions
@@ -60,9 +60,9 @@ def world(db):
         db, categories.CategorySpec(slug="firewood", name="Firewood", unit="m³", kind="stock")
     )
     for name, type_ in (("Theatre", "space"), ("Saw", "tool")):
-        bookables.create(db, bookables.ThingSpec(name=name, type=type_))
+        rentables.create(db, rentables.ThingSpec(name=name, type=type_))
     db.commit()
-    things = {t.slug: t for t in bookables.list_active(db)}
+    things = {t.slug: t for t in rentables.list_active(db)}
     return {"water": water, "wood": wood, **things}
 
 
@@ -123,21 +123,21 @@ def test_streak_restarts_after_a_gap(db, world, nora):
     assert moments == [base, base + D, base + 7 * D]  # best run reached 3 on the 3rd day in a row
 
 
-def test_honoured_bookings(db, world, nora):
+def test_honoured_rentals(db, world, nora):
     now = utcnow()
     past = now - 3 * D
-    space_done = cal.book(db, nora, world["theatre"], past, past + H, channel="web", now=past - H)
-    space_now = cal.book(
+    space_done = cal.rent(db, nora, world["theatre"], past, past + H, channel="web", now=past - H)
+    space_now = cal.rent(
         db, nora, world["theatre"], now - H, now + H, channel="web", now=now - 2 * H
     )
-    on_time = cal.book(db, nora, world["saw"], past, past + 2 * H, channel="web", now=past - H)
+    on_time = cal.rent(db, nora, world["saw"], past, past + 2 * H, channel="web", now=past - H)
     cal.return_item(db, nora, on_time, now=past + H)
-    late = cal.book(db, nora, world["saw"], past + D, past + D + H, channel="web", now=past)
+    late = cal.rent(db, nora, world["saw"], past + D, past + D + H, channel="web", now=past)
     cal.return_item(db, nora, late, now=past + D + 3 * H)
-    kept = cal.book(
+    kept = cal.rent(
         db, nora, world["saw"], now - 5 * H, now - 4 * H, channel="web", now=now - 6 * H
     )
-    cancelled = cal.book(db, nora, world["theatre"], now + D, now + D + H, channel="web", now=now)
+    cancelled = cal.rent(db, nora, world["theatre"], now + D, now + D + H, channel="web", now=now)
     cal.cancel(db, nora, cancelled, now=now)
     db.commit()
     assert rental_contributions.honoured(space_done, now) == past + H
@@ -290,14 +290,14 @@ def _signed_in(app, db, fake_matrix, log_signer, name: str, roles=()) -> TestCli
     return client
 
 
-def test_page_shows_my_badges_entries_and_bookings(app, client, db, world, fake_matrix, log_signer):
+def test_page_shows_my_badges_entries_and_rentals(app, client, db, world, fake_matrix, log_signer):
     rule(db, "first-log", "ledger_entries", 1, name="First log")
     rule(db, "regular", "ledger_entries", 5, position=1, name="Regular")
     rule(db, "voter", "votes", 5, position=2, name="Voter")
     db.commit()
     ana = _signed_in(app, db, fake_matrix, log_signer, "Ana")
     log(db, ana.member, world["water"], utcnow() - 2 * H, amount=812)
-    cal.book(
+    cal.rent(
         db,
         ana.member,
         world["theatre"],
@@ -321,14 +321,14 @@ def test_page_shows_my_badges_entries_and_bookings(app, client, db, world, fake_
     assert "1 of the 1 water entries in the last 30 days were yours." in html
     assert "Theatre" in html
     assert "rehearsal" in html
-    assert "1 bookings, 1 kept as agreed" in html
+    assert "1 rentals, 1 kept as agreed" in html
     assert db.scalar(select(func.count()).select_from(MemberBadge)) == 1
 
 
 def test_page_never_shows_another_members_data(app, client, db, world, fake_matrix, log_signer):
     frida = members.add_member(db, f"@frida:{SERVER}", "Frida", signer=log_signer)
     log(db, frida, world["water"], utcnow() - H, amount=777)
-    cal.book(
+    cal.rent(
         db,
         frida,
         world["theatre"],

@@ -210,19 +210,56 @@ def test_payload_text_is_escaped(client, fake_matrix, db, log_signer, nora):
         (
             "config.changed",
             {
-                "key": "bookable.saw",
+                "key": "rentable.saw",
                 "old": {"name": "Saw", "archived": False},
                 "new": {"name": "Saw", "archived": True},
             },
-            "Archived Saw: it can't be booked any more",
+            "Archived Saw: it can't be rented any more",
         ),
         (
-            "booking.cancelled_by_admin",
-            {"booking_id": 4, "bookable": "saw", "member_id": 7, "reason": "broken"},
-            "Cancelled Nora's booking of Saw: broken",
+            "rental.cancelled_by_admin",
+            {"rental_id": 4, "rentable": "saw", "member_id": 7, "reason": "broken"},
+            "Cancelled Nora's rental of Saw: broken",
         ),
     ],
 )
 def test_summaries(kind, payload, expected):
     names = audit.Names(by_matrix_id={NORA: "Nora"}, by_user_id={7: "Nora"}, things={"saw": "Saw"})
     assert audit.summarize(kind, payload, names) == expected
+
+
+# Lines signed before rentals had their name; they are never rewritten.
+OLD_LINES = [
+    (
+        "booking.cancelled_by_admin",
+        {"booking_id": 4, "bookable": "saw", "member_id": 7, "reason": "broken"},
+        "Cancelled Nora's rental of Saw: broken",
+    ),
+    (
+        "booking.changed_by_admin",
+        {"booking_id": 4, "bookable": "saw", "member_id": 7, "old": {}, "new": {}},
+        "Changed Nora's rental of Saw",
+    ),
+    (
+        "config.changed",
+        {"key": "bookable.saw", "old": None, "new": {"name": "Saw", "archived": False}},
+        "Added Saw to the things to rent",
+    ),
+]
+
+
+@pytest.mark.parametrize(("kind", "payload", "expected"), OLD_LINES)
+def test_lines_signed_with_the_old_names_read_in_plain_words(kind, payload, expected):
+    names = audit.Names(by_matrix_id={NORA: "Nora"}, by_user_id={7: "Nora"}, things={"saw": "Saw"})
+    assert audit.summarize(kind, payload, names) == expected
+
+
+def test_lines_signed_with_the_old_names_still_verify(db, log_signer, ada, monkeypatch):
+    monkeypatch.setattr(decision_log, "KINDS", decision_log.KINDS | {k for k, _, _ in OLD_LINES})
+    for kind, payload, _ in OLD_LINES:
+        decision_log.append(db, log_signer, kind, payload, actor=ada.id)
+    db.commit()
+    monkeypatch.undo()
+    assert decision_log.verify_db(db).ok
+    with pytest.raises(decision_log.DecisionLogError, match="unknown"):
+        decision_log.append(db, log_signer, "booking.cancelled_by_admin", OLD_LINES[0][1])

@@ -1,5 +1,5 @@
-"""Bookings of bookable things: overlaps, the optional end,
-the open-booking window, changes, returns, cancels, database guards, room lines."""
+"""Rentals of rentable things: overlaps, the optional end,
+the open-rental window, changes, returns, cancels, database guards, room lines."""
 
 from __future__ import annotations
 
@@ -17,9 +17,9 @@ from app.base import decision_log as dl
 from app.base.models import ConfigKV, DecisionLog, User
 from app.base.textfmt import DASH
 from app.notifications.models import EventFeed
-from app.rentals import bookables
+from app.rentals import rentables
 from app.rentals import rentals as cal
-from app.rentals.models import Bookable, Booking
+from app.rentals.models import Rentable, Rental
 
 NOW = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
 STOCKHOLM = ZoneInfo("Europe/Stockholm")
@@ -34,9 +34,9 @@ def things(db):
         ("Car", "vehicle", "the barn"),
         ("Saw", "tool", None),
     ):
-        bookables.create(db, bookables.ThingSpec(name=name, type=type_, location=where))
+        rentables.create(db, rentables.ThingSpec(name=name, type=type_, location=where))
     db.commit()
-    return {t.slug: t for t in bookables.list_active(db)}
+    return {t.slug: t for t in rentables.list_active(db)}
 
 
 @pytest.fixture
@@ -68,9 +68,9 @@ def heard():
     stop()
 
 
-def book(db, member, thing, start_h, end_h=None, **kw):
-    """Book `thing` from NOW + start_h hours to NOW + end_h hours (None: no end)."""
-    return cal.book(
+def rent(db, member, thing, start_h, end_h=None, **kw):
+    """Rent `thing` from NOW + start_h hours to NOW + end_h hours (None: no end)."""
+    return cal.rent(
         db,
         member,
         thing,
@@ -85,54 +85,54 @@ def book(db, member, thing, start_h, end_h=None, **kw):
 # --- overlaps ------------------------------------------------------------------
 
 
-def test_overlapping_booking_rejected_with_what_is_in_the_way(db, things, ana, bob):
+def test_overlapping_rental_rejected_with_what_is_in_the_way(db, things, ana, bob):
     theatre = things["theatre"]
-    first = book(db, ana, theatre, 24, 48)
+    first = rent(db, ana, theatre, 24, 48)
     db.commit()
-    with pytest.raises(cal.Conflict, match="Theatre is already booked") as e:
-        book(db, bob, theatre, 36, 60)
+    with pytest.raises(cal.Conflict, match="Theatre is already rented") as e:
+        rent(db, bob, theatre, 36, 60)
     assert [b.id for b in e.value.blocking] == [first.id]
     db.rollback()
-    assert len(db.scalars(select(Booking)).all()) == 1
+    assert len(db.scalars(select(Rental)).all()) == 1
 
 
-def test_back_to_back_bookings_do_not_clash(db, things, ana, bob):
-    book(db, ana, things["theatre"], 24, 48)
-    book(db, bob, things["theatre"], 48, 50)
-    book(db, bob, things["theatre"], 20, 24)
+def test_back_to_back_rentals_do_not_clash(db, things, ana, bob):
+    rent(db, ana, things["theatre"], 24, 48)
+    rent(db, bob, things["theatre"], 48, 50)
+    rent(db, bob, things["theatre"], 20, 24)
     db.commit()
 
 
 def test_other_things_are_independent(db, things, ana, bob):
-    book(db, ana, things["theatre"], 24, 48)
-    book(db, bob, things["saw"], 24, 48)
+    rent(db, ana, things["theatre"], 24, 48)
+    rent(db, bob, things["saw"], 24, 48)
     db.commit()
 
 
-def test_whole_day_theatre_booking_from_chat_dates(db, things, ana, bob):
-    """Two members book the theatre for overlapping days; one gets it."""
+def test_whole_day_theatre_rental_from_chat_dates(db, things, ana, bob):
+    """Two members rent the theatre for overlapping days; one gets it."""
     start, end = cal.day_range(date(2026, 12, 1), date(2026, 12, 13), STOCKHOLM)
-    cal.book(db, ana, things["theatre"], start, end, channel="matrix", now=NOW)
+    cal.rent(db, ana, things["theatre"], start, end, channel="matrix", now=NOW)
     db.commit()
     start2, end2 = cal.day_range(date(2026, 12, 13), date(2026, 12, 14), STOCKHOLM)
     with pytest.raises(cal.Conflict):
-        cal.book(db, bob, things["theatre"], start2, end2, channel="web", now=NOW)
+        cal.rent(db, bob, things["theatre"], start2, end2, channel="web", now=NOW)
     db.rollback()
     start3, end3 = cal.day_range(date(2026, 12, 14), date(2026, 12, 14), STOCKHOLM)
-    cal.book(db, bob, things["theatre"], start3, end3, channel="web", now=NOW)
+    cal.rent(db, bob, things["theatre"], start3, end3, channel="web", now=NOW)
     db.commit()
 
 
-def test_concurrent_overlapping_bookings_one_wins(app, things, ana, bob):
-    """Two sessions book at the same moment; the database lets exactly one through."""
+def test_concurrent_overlapping_rentals_one_wins(app, things, ana, bob):
+    """Two sessions rent at the same moment; the database lets exactly one through."""
     flushed = threading.Event()
     results: dict[str, object] = {}
     theatre_id = things["theatre"].id
 
     def first():
         with app.state.sessionmaker() as s:
-            cal.book(
-                s, s.get(User, ana.id), s.get(Bookable, theatre_id), NOW + 24 * H,
+            cal.rent(
+                s, s.get(User, ana.id), s.get(Rentable, theatre_id), NOW + 24 * H,
                 NOW + 48 * H, channel="web", now=NOW,
             )  # fmt: skip
             flushed.set()  # row written, not committed: the second insert must wait
@@ -144,8 +144,8 @@ def test_concurrent_overlapping_bookings_one_wins(app, things, ana, bob):
         flushed.wait(5)
         with app.state.sessionmaker() as s:
             try:
-                cal.book(
-                    s, s.get(User, bob.id), s.get(Bookable, theatre_id), NOW + 30 * H,
+                cal.rent(
+                    s, s.get(User, bob.id), s.get(Rentable, theatre_id), NOW + 30 * H,
                     NOW + 40 * H, channel="matrix", now=NOW,
                 )  # fmt: skip
                 s.commit()
@@ -161,49 +161,49 @@ def test_concurrent_overlapping_bookings_one_wins(app, things, ana, bob):
     assert results == {"first": "booked", "second": ("conflict", [ana.id])}
 
 
-def test_cancelled_booking_frees_the_time(db, things, ana, bob):
-    b = book(db, ana, things["theatre"], 24, 48)
+def test_cancelled_rental_frees_the_time(db, things, ana, bob):
+    b = rent(db, ana, things["theatre"], 24, 48)
     cal.cancel(db, ana, b, now=NOW)
-    book(db, bob, things["theatre"], 24, 48)
+    rent(db, bob, things["theatre"], 24, 48)
     db.commit()
 
 
-def test_failed_booking_keeps_earlier_events_of_the_transaction(db, things, ana, bob, heard):
-    book(db, ana, things["theatre"], 24, 48)
+def test_failed_rental_keeps_earlier_events_of_the_transaction(db, things, ana, bob, heard):
+    rent(db, ana, things["theatre"], 24, 48)
     with pytest.raises(cal.Conflict):
-        book(db, bob, things["theatre"], 30, 40)
+        rent(db, bob, things["theatre"], 30, 40)
     db.commit()
-    assert [e.kind for e in heard] == ["booking.created"]
+    assert [e.kind for e in heard] == ["rental.created"]
 
 
-def test_booking_rolled_back_announces_nothing(db, things, ana, heard):
-    book(db, ana, things["theatre"], 24, 48)  # its savepoint is released, not committed
+def test_rental_rolled_back_announces_nothing(db, things, ana, heard):
+    rent(db, ana, things["theatre"], 24, 48)  # its savepoint is released, not committed
     assert heard == []
     db.rollback()
     db.commit()
     assert heard == []
 
 
-# --- no end: the open-booking window ---------------------------------------------
+# --- no end: the open-rental window ---------------------------------------------
 
 
-def test_no_end_blocks_for_two_hours_then_others_can_book(db, things, ana, bob, heard):
-    """Ana takes the saw with no end: refused for 2 h, then Bob can book and Ana hears."""
+def test_no_end_blocks_for_two_hours_then_others_can_rent(db, things, ana, bob, heard):
+    """Ana takes the saw with no end: refused for 2 h, then Bob can rent and Ana hears."""
     saw = things["saw"]
-    ana_saw = book(db, ana, saw, 0)
+    ana_saw = rent(db, ana, saw, 0)
     db.commit()
     assert (ana_saw.ends_at, ana_saw.blocks_until) == (None, NOW + 2 * H)
     with pytest.raises(cal.Conflict, match="Saw is with Ana since") as e:
-        book(db, bob, saw, 1, 3)
+        rent(db, bob, saw, 1, 3)
     assert [b.id for b in e.value.blocking] == [ana_saw.id]
     db.rollback()
-    # Three days later Ana still has it; Bob books it from 10 minutes from now.
+    # Three days later Ana still has it; Bob rents it from 10 minutes from now.
     later = NOW + 72 * H
-    bob_saw = cal.book(db, bob, saw, later + timedelta(minutes=10), channel="matrix", now=later)
+    bob_saw = cal.rent(db, bob, saw, later + timedelta(minutes=10), channel="matrix", now=later)
     db.commit()
-    assert heard[-1].kind == "booking.created"
+    assert heard[-1].kind == "rental.created"
     assert heard[-1].data["still_with"] == [ana_saw.id]
-    # Ana's booking stays open: nothing is ended on her behalf.
+    # Ana's rental stays open: nothing is ended on her behalf.
     db.refresh(ana_saw)
     assert (ana_saw.ends_at, ana_saw.returned_at) == (None, None)
     assert {b.id for b in cal.who_has(db, saw, later + timedelta(minutes=20))} == {
@@ -212,19 +212,19 @@ def test_no_end_blocks_for_two_hours_then_others_can_book(db, things, ana, bob, 
     }
 
 
-def test_open_booking_window_is_a_community_setting(db, things, ana, bob):
-    db.add(ConfigKV(key=bookables.SETTINGS_KEY, value_json={"open_booking_hours": 4}))
+def test_open_rental_window_is_a_community_setting(db, things, ana, bob):
+    db.add(ConfigKV(key=rentables.SETTINGS_KEY, value_json={"open_rental_hours": 4}))
     db.commit()
-    book(db, ana, things["saw"], 0)
+    rent(db, ana, things["saw"], 0)
     with pytest.raises(cal.Conflict):
-        book(db, bob, things["saw"], 3, 5)
+        rent(db, bob, things["saw"], 3, 5)
     db.rollback()
-    book(db, bob, things["saw"], 4, 5)
+    rent(db, bob, things["saw"], 4, 5)
 
 
-def test_a_booking_with_an_end_blocks_exactly_until_it(db, things, ana, bob):
-    book(db, ana, things["car"], 0, 2, destination="town")
-    book(db, bob, things["car"], 2, 4)
+def test_a_rental_with_an_end_blocks_exactly_until_it(db, things, ana, bob):
+    rent(db, ana, things["car"], 0, 2, destination="town")
+    rent(db, bob, things["car"], 2, 4)
     db.commit()
 
 
@@ -233,64 +233,64 @@ def test_a_booking_with_an_end_blocks_exactly_until_it(db, things, ana, bob):
 
 def test_late_return_is_recorded_not_extended(db, things, ana, bob, heard):
     car = things["car"]
-    trip = book(db, ana, car, 0, 2)
-    nxt = book(db, bob, car, 2, 4)
+    trip = rent(db, ana, car, 0, 2)
+    nxt = rent(db, bob, car, 2, 4)
     db.commit()
-    # Past her end, Ana still has the car; Bob's booking has started too.
+    # Past her end, Ana still has the car; Bob's rental has started too.
     assert {b.id for b in cal.who_has(db, car, NOW + 3 * H)} == {trip.id, nxt.id}
     cal.return_item(db, ana, trip, now=NOW + 3 * H)
     db.commit()
     db.refresh(trip)
     assert (trip.ends_at, trip.returned_at) == (NOW + 2 * H, NOW + 3 * H)
-    assert heard[-1].kind == "booking.returned"
+    assert heard[-1].kind == "rental.returned"
     assert heard[-1].data["late"] is True
 
 
 def test_a_space_is_free_again_at_its_end(db, things, ana):
-    b = book(db, ana, things["theatre"], 0, 2)
+    b = rent(db, ana, things["theatre"], 0, 2)
     assert cal.who_has(db, things["theatre"], NOW + H) == [b]
     assert cal.who_has(db, things["theatre"], NOW + 3 * H) == []
 
 
-def test_early_return_and_return_of_an_open_booking_free_the_thing(db, things, ana, bob):
+def test_early_return_and_return_of_an_open_rental_free_the_thing(db, things, ana, bob):
     saw = things["saw"]
-    b = book(db, ana, saw, 0)
+    b = rent(db, ana, saw, 0)
     cal.return_item(db, ana, b, now=NOW + timedelta(minutes=30))
     assert (b.ends_at, b.blocks_until) == (None, NOW + timedelta(minutes=30))
-    book(db, bob, saw, 1, 2)
+    rent(db, bob, saw, 1, 2)
     db.commit()
 
 
 def test_return_rules(db, things, ana, bob):
-    future = book(db, ana, things["saw"], 5, 6)
-    with pytest.raises(cal.BookingError, match="hasn't started"):
+    future = rent(db, ana, things["saw"], 5, 6)
+    with pytest.raises(cal.RentalError, match="hasn't started"):
         cal.return_item(db, ana, future, now=NOW)
-    now_b = book(db, ana, things["car"], 0, 2)
+    now_b = rent(db, ana, things["car"], 0, 2)
     with pytest.raises(cal.NotAllowed):
         cal.return_item(db, bob, now_b, now=NOW + H)
     cal.return_item(db, ana, now_b, now=NOW + H)
-    with pytest.raises(cal.BookingError, match="already given back"):
+    with pytest.raises(cal.RentalError, match="already given back"):
         cal.return_item(db, ana, now_b, now=NOW + H)
 
 
-# --- what a booking asks ------------------------------------------------------------
+# --- what a rental asks ------------------------------------------------------------
 
 
 def test_only_vehicles_say_where_to(db, things, ana):
-    car = book(db, ana, things["car"], 0, 2, destination="  to town  for shopping ")
+    car = rent(db, ana, things["car"], 0, 2, destination="  to town  for shopping ")
     assert car.destination == "to town for shopping"
-    with pytest.raises(cal.BookingError, match="only a vehicle"):
-        book(db, ana, things["saw"], 0, 2, destination="town")
+    with pytest.raises(cal.RentalError, match="only a vehicle"):
+        rent(db, ana, things["saw"], 0, 2, destination="town")
 
 
 def test_note_is_one_line_and_short(db, things, ana):
-    assert book(db, ana, things["saw"], 0, 1, note=" cutting   firewood ").note == (
+    assert rent(db, ana, things["saw"], 0, 1, note=" cutting   firewood ").note == (
         "cutting firewood"
     )
-    with pytest.raises(cal.BookingError, match="one line"):
-        book(db, ana, things["saw"], 2, 3, note="a\x00b")
-    with pytest.raises(cal.BookingError, match="at most 200"):
-        book(db, ana, things["saw"], 2, 3, note="x" * 201)
+    with pytest.raises(cal.RentalError, match="one line"):
+        rent(db, ana, things["saw"], 2, 3, note="a\x00b")
+    with pytest.raises(cal.RentalError, match="at most 200"):
+        rent(db, ana, things["saw"], 2, 3, note="x" * 201)
 
 
 @pytest.mark.parametrize(
@@ -303,69 +303,69 @@ def test_note_is_one_line_and_short(db, things, ana):
 )
 def test_times(db, things, ana, start_h, end_h, message):
     if message is None:
-        book(db, ana, things["saw"], start_h, end_h)
+        rent(db, ana, things["saw"], start_h, end_h)
         return
-    with pytest.raises(cal.BookingError, match=message):
-        book(db, ana, things["saw"], start_h, end_h)
+    with pytest.raises(cal.RentalError, match=message):
+        rent(db, ana, things["saw"], start_h, end_h)
 
 
 def test_too_far_ahead_and_naive_times_rejected(db, things, ana):
-    with pytest.raises(cal.BookingError, match="two years"):
-        book(db, ana, things["theatre"], 24 * 800, 24 * 801)
-    with pytest.raises(cal.BookingError, match="timezone"):
-        cal.book(
+    with pytest.raises(cal.RentalError, match="two years"):
+        rent(db, ana, things["theatre"], 24 * 800, 24 * 801)
+    with pytest.raises(cal.RentalError, match="timezone"):
+        cal.rent(
             db, ana, things["theatre"], datetime(2026, 12, 1, 10),  # noqa: DTZ001
             channel="web", now=NOW,
         )  # fmt: skip
 
 
 def test_deactivated_member_and_archived_thing(db, things, ana, ada, log_signer):
-    bookables.archive(db, things["theatre"])
-    with pytest.raises(cal.BookingError, match="can't be booked"):
-        book(db, ana, things["theatre"], 1, 2)
+    rentables.archive(db, things["theatre"])
+    with pytest.raises(cal.RentalError, match="can't be rented"):
+        rent(db, ana, things["theatre"], 1, 2)
     members.deactivate(db, ana, ada.id, signer=log_signer, channel="web")
     with pytest.raises(cal.NotAllowed):
-        book(db, ana, things["saw"], 1, 2)
+        rent(db, ana, things["saw"], 1, 2)
 
 
-# --- changing a booking ------------------------------------------------------------
+# --- changing a rental ------------------------------------------------------------
 
 
 def test_member_extends_shortens_and_removes_the_end(db, things, ana, bob, heard):
     saw = things["saw"]
-    b = book(db, ana, saw, 0, 2)
-    book(db, bob, saw, 4, 6)
+    b = rent(db, ana, saw, 0, 2)
+    rent(db, bob, saw, 4, 6)
     db.commit()
     cal.change(db, ana, b, ends_at=NOW + 4 * H, now=NOW + H)  # extend while free
     assert b.blocks_until == NOW + 4 * H
-    with pytest.raises(cal.Conflict, match="already booked"):
+    with pytest.raises(cal.Conflict, match="already rented"):
         cal.change(db, ana, b, ends_at=NOW + 5 * H, now=NOW + H)
     db.refresh(b)
     assert b.ends_at == NOW + 4 * H  # the refused change left it as it was
     cal.change(db, ana, b, ends_at=NOW + 3 * H, note="almost done", now=NOW + H)
     db.commit()
-    assert [e.kind for e in heard][-2:] == ["booking.changed", "booking.changed"]
+    assert [e.kind for e in heard][-2:] == ["rental.changed", "rental.changed"]
     assert heard[-1].data["old"]["ends_at"] == (NOW + 4 * H).isoformat()
 
 
 def test_removing_the_end_blocks_for_the_window_from_the_start(db, things, ana):
-    b = book(db, ana, things["saw"], 1, 5)
+    b = rent(db, ana, things["saw"], 1, 5)
     cal.change(db, ana, b, ends_at=None, now=NOW)
     assert (b.ends_at, b.blocks_until) == (None, NOW + 3 * H)
 
 
-def test_a_started_booking_keeps_its_start_and_no_change_is_quiet(db, things, ana, heard):
-    b = book(db, ana, things["theatre"], 0, 2)
+def test_a_started_rental_keeps_its_start_and_no_change_is_quiet(db, things, ana, heard):
+    b = rent(db, ana, things["theatre"], 0, 2)
     db.commit()
-    with pytest.raises(cal.BookingError, match="start stays"):
+    with pytest.raises(cal.RentalError, match="start stays"):
         cal.change(db, ana, b, starts_at=NOW + H, now=NOW + timedelta(minutes=5))
     cal.change(db, ana, b, ends_at=NOW + 2 * H, now=NOW)
     db.commit()
-    assert [e.kind for e in heard] == ["booking.created"]
+    assert [e.kind for e in heard] == ["rental.created"]
 
 
-def test_only_the_member_or_an_admin_changes_a_booking(db, things, ana, bob, ada, log_signer):
-    b = book(db, ana, things["car"], 1, 2)
+def test_only_the_member_or_an_admin_changes_a_rental(db, things, ana, bob, ada, log_signer):
+    b = rent(db, ana, things["car"], 1, 2)
     db.commit()
     with pytest.raises(cal.NotAllowed):
         cal.change(db, bob, b, ends_at=NOW + 3 * H, now=NOW)
@@ -376,7 +376,7 @@ def test_only_the_member_or_an_admin_changes_a_booking(db, things, ana, bob, ada
     )
     db.commit()
     entry = db.scalars(
-        select(DecisionLog).where(DecisionLog.kind == "booking.changed_by_admin")
+        select(DecisionLog).where(DecisionLog.kind == "rental.changed_by_admin")
     ).one()
     assert entry.actor_user_id == ada.id
     assert entry.payload_json["member_id"] == ana.id
@@ -386,10 +386,10 @@ def test_only_the_member_or_an_admin_changes_a_booking(db, things, ana, bob, ada
     assert dl.verify_db(db).ok
 
 
-def test_given_back_or_cancelled_bookings_cant_change(db, things, ana):
-    b = book(db, ana, things["saw"], 2, 3)
+def test_given_back_or_cancelled_rentals_cant_change(db, things, ana):
+    b = rent(db, ana, things["saw"], 2, 3)
     cal.cancel(db, ana, b, now=NOW)
-    with pytest.raises(cal.BookingError, match="cancelled"):
+    with pytest.raises(cal.RentalError, match="cancelled"):
         cal.change(db, ana, b, note="x", now=NOW)
 
 
@@ -397,80 +397,80 @@ def test_given_back_or_cancelled_bookings_cant_change(db, things, ana):
 
 
 def test_cancel_rules(db, things, ana, bob):
-    b = book(db, ana, things["theatre"], 24, 48)
+    b = rent(db, ana, things["theatre"], 24, 48)
     with pytest.raises(cal.NotAllowed):
         cal.cancel(db, bob, b, now=NOW)
-    started = book(db, ana, things["saw"], 0, 2)
-    with pytest.raises(cal.BookingError, match="already started"):
+    started = rent(db, ana, things["saw"], 0, 2)
+    with pytest.raises(cal.RentalError, match="already started"):
         cal.cancel(db, ana, started, now=NOW + H)
 
 
 def test_admin_cancel_is_logged_with_reason(db, things, ana, ada, log_signer, heard):
-    b = book(db, ana, things["theatre"], 24, 48)
+    b = rent(db, ana, things["theatre"], 24, 48)
     db.commit()
     cal.admin_cancel(db, ada, b, "  double booked by mistake ", log_signer, now=NOW)
     db.commit()
     entry = db.scalars(
-        select(DecisionLog).where(DecisionLog.kind == "booking.cancelled_by_admin")
+        select(DecisionLog).where(DecisionLog.kind == "rental.cancelled_by_admin")
     ).one()
     assert entry.actor_user_id == ada.id
     assert entry.payload_json["reason"] == "double booked by mistake"
-    assert entry.payload_json["bookable"] == "theatre"
+    assert entry.payload_json["rentable"] == "theatre"
     assert heard[-1].data["by_admin"] is True
     assert dl.verify_db(db).ok
 
 
 def test_admin_cancel_needs_admin_and_reason(db, things, ana, bob, ada, log_signer):
-    b = book(db, ana, things["theatre"], 24, 48)
+    b = rent(db, ana, things["theatre"], 24, 48)
     with pytest.raises(cal.NotAllowed):
         cal.admin_cancel(db, bob, b, "mine now", log_signer, now=NOW)
-    with pytest.raises(cal.BookingError, match="reason"):
+    with pytest.raises(cal.RentalError, match="reason"):
         cal.admin_cancel(db, ada, b, "   ", log_signer, now=NOW)
 
 
 # --- database guards -----------------------------------------------------------------
 
 
-def test_bookings_are_never_deleted_and_who_booked_what_stays(db, things, ana, bob):
-    b = book(db, ana, things["theatre"], 24, 48)
+def test_rentals_are_never_deleted_and_who_rented_what_stays(db, things, ana, bob):
+    b = rent(db, ana, things["theatre"], 24, 48)
     db.commit()
     for sql, match in [
-        ("DELETE FROM booking", "never deleted"),
-        ("TRUNCATE booking", "never deleted"),
-        ("UPDATE booking SET user_id = :bob", "can't change"),
-        ("UPDATE booking SET bookable_id = :saw", "can't change"),
+        ("DELETE FROM rental", "never deleted"),
+        ("TRUNCATE rental", "never deleted"),
+        ("UPDATE rental SET user_id = :bob", "can't change"),
+        ("UPDATE rental SET rentable_id = :saw", "can't change"),
     ]:
         with pytest.raises(DBAPIError, match=match):
             db.execute(text(sql), {"bob": bob.id, "saw": things["saw"].id})
         db.rollback()
     later = (
-        "UPDATE booking SET ends_at = ends_at + interval '1 hour', "
+        "UPDATE rental SET ends_at = ends_at + interval '1 hour', "
         "blocks_until = blocks_until + interval '1 hour'"
     )
     db.execute(text(later))  # an end can move later now, while the time is free
     db.commit()
-    db.execute(text("UPDATE booking SET cancelled_at = now(), cancelled_by = user_id"))
+    db.execute(text("UPDATE rental SET cancelled_at = now(), cancelled_by = user_id"))
     db.commit()
-    for sql in ("UPDATE booking SET cancel_reason = 'rewritten'", later):
+    for sql in ("UPDATE rental SET cancel_reason = 'rewritten'", later):
         with pytest.raises(DBAPIError, match="already cancelled"):
             db.execute(text(sql))
         db.rollback()
-    assert db.get(Booking, b.id) is not None
+    assert db.get(Rental, b.id) is not None
 
 
-def test_a_given_back_booking_keeps_its_times(db, things, ana):
-    book(db, ana, things["saw"], 0, 2)
-    b = db.scalars(select(Booking)).one()
+def test_a_given_back_rental_keeps_its_times(db, things, ana):
+    rent(db, ana, things["saw"], 0, 2)
+    b = db.scalars(select(Rental)).one()
     cal.return_item(db, ana, b, now=NOW + H)
     db.commit()
     with pytest.raises(DBAPIError, match="already given back"):
-        db.execute(text("UPDATE booking SET returned_at = NULL"))
+        db.execute(text("UPDATE rental SET returned_at = NULL"))
     db.rollback()
 
 
 def test_database_checks_the_blocking_end(db, things, ana):
     insert = text(
-        "INSERT INTO booking (bookable_id, user_id, starts_at, ends_at, blocks_until, channel, "
+        "INSERT INTO rental (rentable_id, user_id, starts_at, ends_at, blocks_until, channel, "
         "created_at) VALUES (:b, :m, :s, :e, :u, 'web', now())"
     )
     for ends, until in [(NOW + H, NOW + 2 * H), (None, NOW), (NOW - H, NOW - H)]:
@@ -486,18 +486,18 @@ def test_database_checks_the_blocking_end(db, things, ana):
 
 def test_availability(db, things, ana):
     saw = things["saw"]
-    b = book(db, ana, saw, 2, 4)
+    b = rent(db, ana, saw, 2, 4)
     assert not cal.availability(db, saw, NOW + 3 * H, NOW + 5 * H).free
     free = cal.availability(db, saw, NOW + 4 * H, NOW + 6 * H)
-    assert (free.free, free.bookings) == (True, [])
+    assert (free.free, free.rentals) == (True, [])
     assert not cal.availability(db, saw, NOW + 3 * H).free  # no end: the 2-hour window
-    assert cal.next_booking(db, saw, NOW).id == b.id
+    assert cal.next_rental(db, saw, NOW).id == b.id
 
 
 def test_day_range_follows_the_local_calendar_across_dst():
     start, end = cal.day_range(date(2026, 10, 25), date(2026, 10, 25), STOCKHOLM)
     assert (start, end - start) == (datetime(2026, 10, 24, 22, 0, tzinfo=UTC), timedelta(hours=25))
-    with pytest.raises(cal.BookingError):
+    with pytest.raises(cal.RentalError):
         cal.day_range(date(2026, 12, 2), date(2026, 12, 1), STOCKHOLM)
 
 
@@ -509,29 +509,29 @@ def feed_lines(db) -> list[str]:
     return [line.replace(DASH, "-") for line in rows]
 
 
-def test_every_booking_and_change_gets_a_room_line(db, things, ana, bob, ada, log_signer):
+def test_every_rental_and_change_gets_a_room_line(db, things, ana, bob, ada, log_signer):
     community.main_property(db).timezone = "Europe/Stockholm"
     db.commit()
-    trip = book(db, ana, things["car"], 1, 3, destination="town for shopping", note="bags")
+    trip = rent(db, ana, things["car"], 1, 3, destination="town for shopping", note="bags")
     db.commit()
     cal.change(db, ana, trip, ends_at=NOW + 4 * H, now=NOW)
     db.commit()
     cal.change(db, ada, trip, ends_at=NOW + 5 * H, signer=log_signer, now=NOW)
     db.commit()
-    saw = book(db, bob, things["saw"], 0)
+    saw = rent(db, bob, things["saw"], 0)
     db.commit()
     later = NOW + 5 * H
-    cal.book(db, ana, things["saw"], later, later + H, channel="web", now=later)
+    cal.rent(db, ana, things["saw"], later, later + H, channel="web", now=later)
     db.commit()
     cal.return_item(db, bob, saw, now=later + 2 * H)
     db.commit()
     lines = feed_lines(db)
     assert lines[0] == (
-        "Ana booked Car: Tue 10 Nov 2026, 14:00-16:00, going to town for shopping (bags)"
+        "Ana rented Car: Tue 10 Nov 2026, 14:00-16:00, going to town for shopping (bags)"
     )
-    assert lines[1].startswith("Ana changed the booking of Car: now Tue 10 Nov 2026, 14:00-17:00")
-    assert lines[2].startswith("Ada changed Ana's booking of Car: now")
-    assert lines[3] == "Bob booked Saw: from Tue 10 Nov 2026, 13:00"
+    assert lines[1].startswith("Ana changed the rental of Car: now Tue 10 Nov 2026, 14:00-17:00")
+    assert lines[2].startswith("Ada changed Ana's rental of Car: now")
+    assert lines[3] == "Bob rented Saw: from Tue 10 Nov 2026, 13:00"
     assert lines[4].endswith("; Bob still has it")
     assert lines[5] == "Bob gave back Saw"
 

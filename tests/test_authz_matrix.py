@@ -31,9 +31,9 @@ from tests.test_security_headers import EXPECTED_CSP
 
 from app.base import members
 from app.base.models import ConfigKV, DecisionLog, Invite, utcnow
-from app.rentals import bookables
+from app.rentals import rentables
 from app.rentals import rentals as calendar
-from app.rentals.models import Booking
+from app.rentals.models import Rental
 from app.resources import categories
 from app.resources.models import ResourceEntry
 from app.voting import governance
@@ -52,6 +52,9 @@ MATRIX: dict[tuple[str, str], tuple] = {
     ("GET", "/join/{code}"):                      (OK,  OK,  OK,  OK,  OK),
     # The token in the address is the permission; a wrong one is 404 for everyone.
     ("GET", "/calendar/ics/{token}.ics"):         (OK,  OK,  OK,  OK,  OK),
+    # Addresses from before rentals had their name: a redirect, the page itself is guarded.
+    ("GET", "/admin/bookable{rest:path}"):        (OK,  OK,  OK,  OK,  OK),
+    ("GET", "/calendar/bookings{rest:path}"):     (OK,  OK,  OK,  OK,  OK),
     # Signed-in members
     ("POST", "/auth/logout"):                     (401, OK,  OK,  OK,  401),
     ("POST", "/auth/logout-everywhere"):          (401, OK,  OK,  OK,  401),
@@ -70,11 +73,11 @@ MATRIX: dict[tuple[str, str], tuple] = {
     ("POST", "/proposals/{proposal_id}/cancel"):  (401, 403, OK,  OK,  401),
     ("GET", "/calendar"):                         (401, OK,  OK,  OK,  401),
     ("GET", "/calendar/new"):                     (401, OK,  OK,  OK,  401),
-    ("POST", "/calendar/bookings"):               (401, OK,  OK,  OK,  401),
-    ("GET", "/calendar/bookings/{booking_id}"):   (401, OK,  OK,  OK,  401),
-    ("POST", "/calendar/bookings/{booking_id}"):  (401, 403, 403, OK,  401),
-    ("POST", "/calendar/bookings/{booking_id}/return"): (401, 403, 403, 403, 401),
-    ("POST", "/calendar/bookings/{booking_id}/cancel"): (401, 403, 403, OK,  401),
+    ("POST", "/calendar/rentals"):               (401, OK,  OK,  OK,  401),
+    ("GET", "/calendar/rentals/{rental_id}"):   (401, OK,  OK,  OK,  401),
+    ("POST", "/calendar/rentals/{rental_id}"):  (401, 403, 403, OK,  401),
+    ("POST", "/calendar/rentals/{rental_id}/return"): (401, 403, 403, 403, 401),
+    ("POST", "/calendar/rentals/{rental_id}/cancel"): (401, 403, 403, OK,  401),
     ("GET", "/calendar/phone"):                   (401, OK,  OK,  OK,  401),
     ("POST", "/calendar/phone"):                  (401, OK,  OK,  OK,  401),
     ("POST", "/calendar/phone/revoke"):           (401, OK,  OK,  OK,  401),
@@ -104,15 +107,15 @@ MATRIX: dict[tuple[str, str], tuple] = {
     # Usage history: admins only, also the CSV with member names.
     ("GET", "/admin/resources/{category_id}/history"):     (401, 403, 403, OK, 401),
     ("GET", "/admin/resources/{category_id}/history.csv"): (401, 403, 403, OK, 401),
-    ("GET", "/admin/bookable"):                           (401, 403, 403, OK,  401),
-    ("GET", "/admin/bookable/new"):                       (401, 403, 403, OK,  401),
-    ("POST", "/admin/bookable"):                          (401, 403, 403, OK,  401),
-    ("GET", "/admin/bookable/{thing_id}/edit"):           (401, 403, 403, OK,  401),
-    ("POST", "/admin/bookable/{thing_id}"):               (401, 403, 403, OK,  401),
-    ("POST", "/admin/bookable/{thing_id}/archive"):       (401, 403, 403, OK,  401),
-    ("POST", "/admin/bookable/{thing_id}/restore"):       (401, 403, 403, OK,  401),
-    ("GET", "/admin/bookable/{thing_id}/delete"):         (401, 403, 403, OK,  401),
-    ("POST", "/admin/bookable/{thing_id}/delete"):        (401, 403, 403, OK,  401),
+    ("GET", "/admin/rentable"):                           (401, 403, 403, OK,  401),
+    ("GET", "/admin/rentable/new"):                       (401, 403, 403, OK,  401),
+    ("POST", "/admin/rentable"):                          (401, 403, 403, OK,  401),
+    ("GET", "/admin/rentable/{thing_id}/edit"):           (401, 403, 403, OK,  401),
+    ("POST", "/admin/rentable/{thing_id}"):               (401, 403, 403, OK,  401),
+    ("POST", "/admin/rentable/{thing_id}/archive"):       (401, 403, 403, OK,  401),
+    ("POST", "/admin/rentable/{thing_id}/restore"):       (401, 403, 403, OK,  401),
+    ("GET", "/admin/rentable/{thing_id}/delete"):         (401, 403, 403, OK,  401),
+    ("POST", "/admin/rentable/{thing_id}/delete"):        (401, 403, 403, OK,  401),
     # The bot (internal service token); Caddy also blocks /internal from outside
     ("POST", "/internal/assistant"):              (401, 401, 401, 401, OK),
     ("GET", "/internal/notifications"):           (401, 401, 401, 401, OK),
@@ -137,17 +140,17 @@ FORMS: dict[str, dict] = {
         "capacity": "", "forecast_horizon_days": "30", "aliases": "",
     },
     "/admin/resources/{category_id}/move": {"direction": "down"},
-    "/admin/bookable": {"name": "Van", "type": "vehicle", "location": "", "description": ""},
-    "/admin/bookable/{thing_id}": {"name": "Changed", "type": "tool", "location": "",
+    "/admin/rentable": {"name": "Van", "type": "vehicle", "location": "", "description": ""},
+    "/admin/rentable/{thing_id}": {"name": "Changed", "type": "tool", "location": "",
                                  "description": ""},
     "/ledger/entries": {"entry_type": "reading", "amount": "800"},
     "/proposals": {
         "vote_type": "rules", "question": "Yes or no?", "option_1": "Yes", "option_2": "No",
     },
     "/proposals/{proposal_id}/cancel": {"reason": "matrix test"},
-    "/calendar/bookings": {"thing": "thing", "note": "matrix test"},
-    "/calendar/bookings/{booking_id}": {"end": "", "note": "changed"},
-    "/calendar/bookings/{booking_id}/cancel": {"reason": "matrix test"},
+    "/calendar/rentals": {"thing": "thing", "note": "matrix test"},
+    "/calendar/rentals/{rental_id}": {"end": "", "note": "changed"},
+    "/calendar/rentals/{rental_id}/cancel": {"reason": "matrix test"},
 }  # fmt: skip
 
 ROLES = {"member": (), "board": ("board",), "admin": ("admin",)}
@@ -207,13 +210,13 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
     water = categories.create(
         db, categories.CategorySpec(slug="water", name="Water", unit="l", kind="stock")
     )
-    thing = bookables.create(db, bookables.ThingSpec(name="Thing", type="space"))
-    # Someone else's booking, tomorrow: only its member (or an admin) may touch it.
+    thing = rentables.create(db, rentables.ThingSpec(name="Thing", type="space"))
+    # Someone else's rental, tomorrow: only its member (or an admin) may touch it.
     start = utcnow() + timedelta(days=1)
-    booking = calendar.book(db, target, thing, start, start + timedelta(hours=1), channel="web")
+    rental = calendar.rent(db, target, thing, start, start + timedelta(hours=1), channel="web")
     db.commit()
-    thing_before = bookables.values(thing)
-    booking_before = (booking.starts_at, booking.ends_at, booking.note, booking.cancelled_at)
+    thing_before = rentables.values(thing)
+    rental_before = (rental.starts_at, rental.ends_at, rental.note, rental.cancelled_at)
 
     headers: dict[str, str] = {}
     csrf = ""
@@ -223,14 +226,15 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
         headers["Authorization"] = f"Bearer {INTERNAL_TOKEN}"
     log_before = db.scalar(select(func.count()).select_from(DecisionLog))
 
-    url = path.format(
+    url = path.replace(":path}", "}").format(
+        rest="/1",
         user_id=target.id,
         invite_id=invite.id,
         category_id=water.id,
         proposal_id=proposal.id,
         notification_id=1,
         thing_id=thing.id,
-        booking_id=booking.id,
+        rental_id=rental.id,
         token="A" * 43,
         code="AAAA-BBBB-CCCC-DDDD-EEEE",
     )
@@ -272,11 +276,9 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
     (only,) = categories.list_all(db)
     assert (only.slug, only.name, only.is_active) == ("water", "Water", True)
     db.refresh(thing)
-    assert bookables.values(thing) == thing_before
-    assert len(bookables.list_all(db)) == 1
-    db.refresh(booking)
-    assert (booking.starts_at, booking.ends_at, booking.note, booking.cancelled_at) == (
-        booking_before
-    )
-    assert db.scalar(select(func.count()).select_from(Booking)) == 1
+    assert rentables.values(thing) == thing_before
+    assert len(rentables.list_all(db)) == 1
+    db.refresh(rental)
+    assert (rental.starts_at, rental.ends_at, rental.note, rental.cancelled_at) == (rental_before)
+    assert db.scalar(select(func.count()).select_from(Rental)) == 1
     assert db.scalar(select(func.count()).select_from(DecisionLog)) == log_before

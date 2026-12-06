@@ -65,7 +65,7 @@ def reload(db, m: User) -> User:
 
 
 def test_home_links_admin_page_only_for_admins(client, fake_matrix, ada, nora):
-    # The Settings tab (resources, things to book, members) shows for admins only.
+    # The Settings tab (resources, things to rent, members) shows for admins only.
     as_user(client, fake_matrix, NORA)
     assert 'href="/admin/resources"' not in client.get("/").text
     as_user(client, fake_matrix, ADMIN)
