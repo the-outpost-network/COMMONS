@@ -14,7 +14,7 @@ Badges reward taking part, never using more. A badge rule
 only names community.yaml accepts (`BadgeCounter`):
 
 - `ledger_entries`, `ledger_days_in_a_row`: Resources (app/resources/contributions.py).
-- `bookings_honoured`: Rentals (app/rentals/contributions.py).
+- `rentals_honoured`: Rentals (app/rentals/contributions.py).
 - `votes`: not counted yet.
 
 A counter no installed feature counts shows as "not counted yet" and is never
@@ -47,7 +47,7 @@ from app.base.models import User, utcnow
 from app.i18n import en
 
 # Never resource use: badges reward taking part, not consuming more.
-BadgeCounter = Literal["ledger_entries", "ledger_days_in_a_row", "bookings_honoured", "votes"]
+BadgeCounter = Literal["ledger_entries", "ledger_days_in_a_row", "rentals_honoured", "votes"]
 COUNTERS = get_args(BadgeCounter)
 
 Counter = Callable[[Session, User, ZoneInfo, datetime], list[datetime]]

@@ -7,11 +7,11 @@
 Everything is written through the real services, so the data obeys the same rules
 as real use. The result is the same for a given `--as-of` date and cast.
 
-It uses only what the community file defines: its resources, its bookable things
+It uses only what the community file defines: its resources, its rentable things
 (plus one generic thing for a type the file has none of) and its vote types. In
 three days it shows each part once: readings and use of every resource, a typo
 corrected and a double entry undone, one resource close to its warning level,
-bookings past and ahead (one given back, one cancelled), and three votes: one
+rentals past and ahead (one given back, one cancelled), and three votes: one
 passed, one cancelled and one still open. Three days are too few for a forecast;
 the board says so.
 
@@ -58,11 +58,11 @@ from app.base.db import make_engine, make_sessionmaker, upgrade_database
 from app.base.events import PENDING
 from app.base.models import User
 from app.notifications.models import ChatNotification
-from app.rentals import bookables
 from app.rentals import community_file as rental_file
+from app.rentals import rentables
 from app.rentals import rentals as calendar
-from app.rentals.bookables import ThingSpec
-from app.rentals.models import Bookable
+from app.rentals.models import Rentable
+from app.rentals.rentables import ThingSpec
 from app.resources import categories, ledger
 from app.resources.models import ResourceCategory
 from app.voting import governance
@@ -82,8 +82,8 @@ FALLBACK_THINGS = {
     "vehicle": {"name": "Shared car", "type": "vehicle"},
     "tool": {"name": "Ladder", "type": "tool"},
 }
-BOOKING_NOTES = {"space": "group meeting", "vehicle": "weekly shop", "tool": "small repairs"}
-BOOKING_HOURS = {"space": 3, "vehicle": 4, "tool": 4}
+RENTAL_NOTES = {"space": "group meeting", "vehicle": "weekly shop", "tool": "small repairs"}
+RENTAL_HOURS = {"space": 3, "vehicle": 4, "tool": 4}
 
 # Days are counted back from the demo day (-1 is yesterday), `hour` is local time.
 # `ballots` has one character per member, in cast order (repeated for a longer
@@ -112,7 +112,7 @@ DEMO_VOTES = (
         "options": ["Yes", "No"],
         "ballots": "1-2-",
         # (member index, hours after opening, reason)
-        "cancel": (0, 20, "The space is booked that day; we'll ask again next month."),
+        "cancel": (0, 20, "The space is taken that day; we'll ask again next month."),
     },
     {
         "day": -1,
@@ -132,7 +132,7 @@ DEMO_VOTES = (
 class Seeded:
     members: int
     entries: int
-    bookings: int
+    rentals: int
     votes: int = 0
 
 
@@ -177,7 +177,7 @@ class _Demo:
         self.tz = tz
         self.as_of = as_of
         self.entries = 0
-        self.bookings = 0
+        self.rentals = 0
         self.turn = 0
         self.last_moment = self.at(-1, 18)
 
@@ -211,22 +211,22 @@ class _Demo:
             now=when,
         )
 
-    def book(self, thing, starts, created, *, note=None):
-        self.quiet()  # a booking's savepoint would turn waiting events into room lines
+    def rent(self, thing, starts, created, *, note=None):
+        self.quiet()  # a rental's savepoint would turn waiting events into room lines
         member = self.next_member()
-        booking = calendar.book(
+        rental = calendar.rent(
             self.db,
             member,
             thing,
             starts,
-            starts + timedelta(hours=BOOKING_HOURS[thing.type]),
+            starts + timedelta(hours=RENTAL_HOURS[thing.type]),
             channel=self.channel(),
-            note=note or BOOKING_NOTES[thing.type],
+            note=note or RENTAL_NOTES[thing.type],
             destination="town" if thing.type == "vehicle" else None,
             now=created,
         )
-        self.bookings += 1
-        return member, booking
+        self.rentals += 1
+        return member, rental
 
 
 def _capacity(category: ResourceCategory) -> float:
@@ -279,21 +279,21 @@ def _seed_slips(d: _Demo, stocks: list[ResourceCategory]) -> None:
     d.entries += 1
 
 
-def _seed_bookings(d: _Demo, things: list[Bookable]) -> None:
-    """Each thing booked once in the past; one of each type ahead; the last one cancelled."""
+def _seed_rentals(d: _Demo, things: list[Rentable]) -> None:
+    """Each thing rented once in the past; one of each type ahead; the last one cancelled."""
     ahead: set[str] = set()
     for index, thing in enumerate(things):
         starts = d.at(-3 + index % 2, 10)
-        member, booking = d.book(thing, starts, starts - timedelta(days=1))
+        member, rental = d.rent(thing, starts, starts - timedelta(days=1))
         if thing.type != "space":
-            ends = booking.ends_at or starts + timedelta(hours=BOOKING_HOURS[thing.type])
-            calendar.return_item(d.db, member, booking, now=ends - timedelta(minutes=30))
+            ends = rental.ends_at or starts + timedelta(hours=RENTAL_HOURS[thing.type])
+            calendar.return_item(d.db, member, rental, now=ends - timedelta(minutes=30))
         if thing.type not in ahead:
             ahead.add(thing.type)
-            d.book(thing, d.at(1, 14), d.at(-1, 9))
+            d.rent(thing, d.at(1, 14), d.at(-1, 9))
     if things:
-        member, booking = d.book(things[-1], d.at(2, 10), d.at(-1, 11), note="maybe")
-        calendar.cancel(d.db, member, booking, now=d.at(-1, 15))
+        member, rental = d.rent(things[-1], d.at(2, 10), d.at(-1, 11), note="maybe")
+        calendar.cancel(d.db, member, rental, now=d.at(-1, 15))
 
 
 def _choice(proposal, raw: str) -> governance.Choice:
@@ -387,7 +387,7 @@ def demo_config(config: community.CommunityFile) -> community.CommunityFile:
     """The community's file, plus a generic thing for each type it has none of."""
     types = {thing.type for thing in rental_file.all_things(config)}
     extra = [ThingSpec(**spec) for kind, spec in FALLBACK_THINGS.items() if kind not in types]
-    return config.model_copy(update={"bookable": [*config.bookable, *extra]})
+    return config.model_copy(update={"rentable": [*config.rentable, *extra]})
 
 
 def seed(
@@ -428,14 +428,14 @@ def seed(
         else:
             _seed_flow(demo, category)
     _seed_slips(demo, stocks)
-    _seed_bookings(demo, sorted(bookables.list_active(db), key=lambda t: (t.type, t.name)))
+    _seed_rentals(demo, sorted(rentables.list_active(db), key=lambda t: (t.type, t.name)))
     votes = _seed_votes(demo, signer)
     db.flush()
     db.expire_all()
     for person in people:
         impact.sync(db, person, now=demo.last_moment)
     demo.quiet()
-    return Seeded(len(people), demo.entries, demo.bookings, votes)
+    return Seeded(len(people), demo.entries, demo.rentals, votes)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -482,7 +482,7 @@ def main(
         return EXIT_REFUSED
     print(
         f"seed-demo: {result.members} members, {result.entries} ledger entries, "
-        f"{result.bookings} bookings, {result.votes} votes, ending {as_of - timedelta(days=1)}"
+        f"{result.rentals} rentals, {result.votes} votes, ending {as_of - timedelta(days=1)}"
     )
     return 0
 

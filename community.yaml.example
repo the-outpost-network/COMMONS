@@ -2,7 +2,7 @@
 #
 # `make init` copies this file to community.yaml (git-ignored). The app reads
 # community.yaml once, on first start, to seed the database. After that, admins
-# change categories, bookable things, roles and rules in the web UI, and every change is
+# change categories, things to rent, roles and rules in the web UI, and every change is
 # written to the decision log. Editing this file later does not change a running
 # instance.
 #
@@ -48,22 +48,23 @@ resource_categories:
     forecast_horizon_days: 60     # DRAFT
     aliases: [wood, logs, woodshed]               # DRAFT
 
-# Things members book (spaces, vehicles, tools). Seeded once; after that admins manage them under
-# Community settings -> Bookable.
-#   type:     "space" (theatre, workshop), "vehicle" (the car: a booking can say
+# Things members rent (spaces, vehicles, tools). Seeded once; after that admins manage them under
+# Community settings -> Things to rent.
+#   type:     "space" (theatre, workshop), "vehicle" (the car: a rental can say
 #             where to) or "tool" (the saw)
 #   location: where it is (optional)
 # The id is made from the name. (An older file's `spaces:` list still works:
-# each entry becomes a thing of type "space".)
-bookable:                    # DRAFT
+# each entry becomes a thing of type "space", and the older names `bookable:`
+# and `bookings:` are still read.)
+rentable:                    # DRAFT
   - {name: Theatre, type: space}
   - {name: Workshop, type: space}
   - {name: Car, type: vehicle, location: the barn}
   - {name: Saw, type: tool, location: the workshop}
 
-# How bookings behave. Every booking can have an end, but it is only a hint.
-bookings:
-  open_booking_hours: 2           # a booking without an end blocks the thing this long
+# How rentals behave. Every rental can have an end, but it is only a hint.
+rentals:
+  open_rental_hours: 2            # a rental without an end blocks the thing this long
   reminder_every_hours: 2         # remind the holder this often once due
   reminders_stop_after_hours: 24  # then stop and tell the admins
   quiet_hours_start: "22:00"      # no messages from COMMONS at night (in quotes)
@@ -99,7 +100,7 @@ voting:
 # is earned at `min`:
 #   ledger_entries        readings, uses and adds logged by hand (not undone)
 #   ledger_days_in_a_row  longest run of days in a row with a logged entry
-#   bookings_honoured     bookings kept: a space's time is over, a vehicle or
+#   rentals_honoured      rentals kept:  a space's time is over, a vehicle or
 #                         tool given back by its end
 #   votes                 proposals voted on (not counted until voting is built)
 # Members see theirs on "My contributions" (/me) and by asking the bot "my badges".
@@ -119,8 +120,8 @@ badges:
     rule: {count: ledger_days_in_a_row, min: 7}
   - slug: good-borrower
     name: Good borrower
-    description: Kept a first booking as agreed.
-    rule: {count: bookings_honoured, min: 1}
+    description: Kept a first rental as agreed.
+    rule: {count: rentals_honoured, min: 1}
   - slug: voter
     name: Voter
     description: Voted on five proposals.

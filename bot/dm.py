@@ -5,7 +5,7 @@ bot only delivers it. A feed item of a kind in `DM_KINDS` names the member in
 `to` and is sent to them alone, never to the community room.
 
 The message goes to the member's existing 1:1 room with the bot (where they
-book and log), else to a new encrypted direct room the bot invites them to.
+rent and log), else to a new encrypted direct room the bot invites them to.
 Like bot/feed.py, no Matrix library here (bot/main.py adapts mautrix to
 `Matrix`), so the logic is easy to test.
 """
@@ -20,7 +20,7 @@ from typing import Any, Protocol
 
 log = logging.getLogger("commons.bot.dm")
 
-DM_KINDS = ("booking.overdue", "backup.failed")
+DM_KINDS = ("rental.overdue", "backup.failed")
 
 
 class Matrix(Protocol):

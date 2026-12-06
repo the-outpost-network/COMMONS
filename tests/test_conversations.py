@@ -24,7 +24,7 @@ from app.base import community, members
 from app.base.assistant import Assistant
 from app.base.llm import LLMClient
 from app.base.models import ConfigKV, utcnow
-from app.rentals import bookables
+from app.rentals import rentables
 from app.rentals import rentals as cal
 from app.resources import categories, ledger
 from app.voting import governance
@@ -90,20 +90,20 @@ def world(db, log_signer):
     )
     for kind, names in THINGS.items():
         for name in names:
-            bookables.create(db, bookables.ThingSpec(name=name, type=kind, location="the barn"))
+            rentables.create(db, rentables.ThingSpec(name=name, type=kind, location="the barn"))
     db.commit()
     now = utcnow()
-    things = {t.name: t for t in bookables.list_active(db)}
+    things = {t.name: t for t in rentables.list_active(db)}
     ledger.add_entry(db, people["Nora"], water, "reading", 800, channel="web")
     ledger.add_entry(db, people["Nora"], wood, "reading", 5, channel="web")
     ledger.add_entry(db, people["Adrian"], wood, "use", 3, channel="web")
-    cal.book(db, people["Nora"], things["Car"], now, now + timedelta(hours=3), channel="web")
-    cal.book(
+    cal.rent(db, people["Nora"], things["Car"], now, now + timedelta(hours=3), channel="web")
+    cal.rent(
         db, people["Adrian"], things["Saw"], now - timedelta(days=2), None, channel="web",
         now=now - timedelta(days=2),
     )  # fmt: skip
     evening = datetime.combine(now.date() + timedelta(days=5), time(17), UTC)
-    cal.book(
+    cal.rent(
         db, people["Adrian"], things["Theatre"], evening, evening + timedelta(hours=2),
         channel="web",
     )  # fmt: skip

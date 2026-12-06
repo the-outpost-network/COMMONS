@@ -8,11 +8,11 @@
     <div><a class="back" href="/calendar">{{ en.CAL_BACK }}</a><h1 class="page-title">{{ title }}</h1></div>
   </section>
   {% if not things %}
-    {% include "_nothing_to_book.html" %}
+    {% include "_nothing_to_rent.html" %}
   {% else %}
   <section class="card" aria-label="{{ title }}">
     {% if error and not bad %}<div class="alert-box" role="alert"><span aria-hidden="true">!</span><span>{{ error }}{% if clash %} <a href="{{ clash.href }}">{{ clash.text }}</a>{% endif %}</span></div>{% endif %}
-    <form class="form" method="post" action="/calendar/bookings" novalidate>
+    <form class="form" method="post" action="/calendar/rentals" novalidate>
       <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
       <div class="form-grid">
         <label for="f-thing">{{ en.CAL_FIELDS.thing[0] }}</label>
@@ -20,7 +20,7 @@
           <select class="{{ cls('thing') }}" id="f-thing" name="thing" required{{ invalid('thing') }}>
             <option value="">–</option>
             {% for t in things %}
-              <option value="{{ t.slug }}" {{ "selected" if form.thing == t.slug }} data-type="{{ t.type }}">{{ t.name }} ({{ en.BOOKABLE_TYPES[t.type] }}{% if t.location %}, {{ t.location }}{% endif %})</option>
+              <option value="{{ t.slug }}" {{ "selected" if form.thing == t.slug }} data-type="{{ t.type }}">{{ t.name }} ({{ en.RENTABLE_TYPES[t.type] }}{% if t.location %}, {{ t.location }}{% endif %})</option>
             {% endfor %}
           </select>
           {{ hint("thing") }}

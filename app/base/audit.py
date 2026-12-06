@@ -111,7 +111,7 @@ class Names:
 def _field_name(key: str) -> str:
     if key in en.LOG_FIELD_NAMES:
         return en.LOG_FIELD_NAMES[key]
-    for fields in (en.RESOURCES_FIELDS, en.BOOKABLE_FIELDS):
+    for fields in (en.RESOURCES_FIELDS, en.RENTABLE_FIELDS):
         if key in fields:
             return fields[key][0].lower()
     return key
@@ -157,13 +157,18 @@ def summarize(kind: str, payload: Mapping[str, Any], names: Names | None = None)
     who = names.member(payload)
     if who is not None:
         extra["who"] = who
-    thing = payload.get("bookable")
+    thing = _thing_slug(payload)
     if isinstance(thing, str):
         extra["thing"] = names.things.get(thing, thing)
     try:
         return template.format(**{**payload, **extra})
     except (KeyError, IndexError, ValueError, AttributeError):
         return kind
+
+
+def _thing_slug(payload: Mapping[str, Any]) -> Any:
+    # Lines signed before rentals had their name say "bookable"; they are never rewritten.
+    return payload.get("rentable", payload.get("bookable"))
 
 
 def _names(db, entries: list[DecisionLog]) -> Names:
@@ -175,8 +180,8 @@ def _names(db, entries: list[DecisionLog]) -> Names:
             mxids.add(p["matrix_user_id"])
         if isinstance(p.get("member_id"), int):
             ids.add(p["member_id"])
-        if isinstance(p.get("bookable"), str):
-            slugs.add(p["bookable"])
+        if isinstance(_thing_slug(p), str):
+            slugs.add(_thing_slug(p))
     found = (
         list(db.scalars(select(User).where(User.matrix_user_id.in_(mxids) | User.id.in_(ids))))
         if mxids or ids

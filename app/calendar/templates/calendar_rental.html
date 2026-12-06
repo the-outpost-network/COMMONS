@@ -7,16 +7,16 @@
   {% set own = b.user_id == current.member.id %}
   <section class="page-head">
     <div><a class="back" href="/calendar?view=week&day={{ b.starts_at.astimezone(tz).date().isoformat() }}">{{ en.CAL_BACK }}</a>
-      <h1 class="page-title">{{ b.bookable.name }}</h1></div>
+      <h1 class="page-title">{{ b.rentable.name }}</h1></div>
   </section>
   <section class="card" aria-label="{{ title }}">
     {# Just cancelled: the status line below says it once; no success box on top. #}
     {% if done and not (b.cancelled_at and done == en.CAL_DONE.cancelled) %}<div class="ok-box" role="status">{{ done }}</div>{% endif %}
     {% if error and not bad %}<div class="alert-box" role="alert"><span aria-hidden="true">!</span><span>{{ error }}{% if clash %} <a href="{{ clash.href }}">{{ clash.text }}</a>{% endif %}</span></div>{% endif %}
     <dl class="facts">
-      <dt>{{ en.CAL_BOOKED_BY }}</dt><dd>{{ who(b.member) }}</dd>
+      <dt>{{ en.CAL_RENTED_BY }}</dt><dd>{{ who(b.member) }}</dd>
       <dt>{{ en.CAL_WHEN }}</dt><dd>{{ when }}{% if not b.ends_at %} ({{ en.CAL_OPEN_END }}){% endif %}</dd>
-      {% if b.bookable.location %}<dt>{{ en.BOOKABLE_FIELDS.location[0] }}</dt><dd>{{ b.bookable.location }}</dd>{% endif %}
+      {% if b.rentable.location %}<dt>{{ en.RENTABLE_FIELDS.location[0] }}</dt><dd>{{ b.rentable.location }}</dd>{% endif %}
       {% if b.destination %}<dt>{{ en.CAL_FIELDS.destination[0] }}</dt><dd>{{ b.destination }}</dd>{% endif %}
       {% if b.note %}<dt>{{ en.CAL_FIELDS.note[0] }}</dt><dd>{{ b.note }}</dd>{% endif %}
     </dl>
@@ -26,18 +26,18 @@
     {% elif b.returned_at %}
       <p class="state-line off">{{ en.CAL_STATUS_RETURNED.format(when=loc(b.returned_at)) }}</p>
     {% elif holding %}
-      <p class="state-line{{ ' late' if late }}">{{ en.CAL_WITH_SINCE.format(name=b.bookable.name, who=who(b.member), since=loc(b.starts_at)) }}{% if late %}, {{ en.CAL_LATE.format(when=loc(b.ends_at)) }}{% endif %}</p>
+      <p class="state-line{{ ' late' if late }}">{{ en.CAL_WITH_SINCE.format(name=b.rentable.name, who=who(b.member), since=loc(b.starts_at)) }}{% if late %}, {{ en.CAL_LATE.format(when=loc(b.ends_at)) }}{% endif %}</p>
     {% endif %}
     {% if can_return or can_cancel %}
       <div class="actions">
         {% if can_return %}
-          <form method="post" action="/calendar/bookings/{{ b.id }}/return">
+          <form method="post" action="/calendar/rentals/{{ b.id }}/return">
             <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
             <button class="btn" type="submit">{{ en.CAL_RETURN }}</button>
           </form>
         {% endif %}
         {% if can_cancel %}
-          <form method="post" action="/calendar/bookings/{{ b.id }}/cancel">
+          <form method="post" action="/calendar/rentals/{{ b.id }}/cancel">
             <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
             <button class="btn sm danger" type="submit">{{ en.CAL_CANCEL }}</button>
           </form>
@@ -49,7 +49,7 @@
   {% if can_change %}
   <section class="card" aria-label="{{ en.CAL_CHANGE }}">
     <h3>{{ en.CAL_CHANGE if own else en.CAL_CHANGE_ADMIN }}</h3>
-    <form class="form" method="post" action="/calendar/bookings/{{ b.id }}" novalidate>
+    <form class="form" method="post" action="/calendar/rentals/{{ b.id }}" novalidate>
       <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
       <div class="form-grid">
         <label for="f-start">{{ en.CAL_FIELDS.start[0] }}</label>
@@ -61,7 +61,7 @@
         <div class="field"><input class="{{ cls('end') }}" type="datetime-local" id="f-end" name="end" value="{{ form.end }}"{{ invalid('end') }}>{{ hint("end") }}</div>
         <label for="f-note">{{ en.CAL_FIELDS.note[0] }}</label>
         <div class="field"><input class="{{ cls('note') }}" id="f-note" name="note" maxlength="200" value="{{ form.note }}" autocomplete="off"{{ invalid('note') }}>{{ hint("note") if bad == "note" }}</div>
-        {% if b.bookable.type == "vehicle" %}
+        {% if b.rentable.type == "vehicle" %}
           <label for="f-destination">{{ en.CAL_FIELDS.destination[0] }}</label>
           <div class="field"><input class="{{ cls('destination') }}" id="f-destination" name="destination" maxlength="100" value="{{ form.destination }}" autocomplete="off"{{ invalid('destination') }}>{{ hint("destination") if bad == "destination" }}</div>
         {% endif %}
@@ -74,7 +74,7 @@
   {% if can_admin_cancel %}
   <section class="card" aria-label="{{ en.CAL_ADMIN_CANCEL }}">
     <h3>{{ en.CAL_ADMIN_CANCEL }}</h3>
-    <form class="inline-form" method="post" action="/calendar/bookings/{{ b.id }}/cancel">
+    <form class="inline-form" method="post" action="/calendar/rentals/{{ b.id }}/cancel">
       <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
       <label class="lab" for="f-reason">{{ en.CAL_FIELDS.reason[0] }}</label>
       <div class="inline-row">

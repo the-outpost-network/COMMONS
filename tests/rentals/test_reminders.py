@@ -12,7 +12,7 @@ from tests.conftest import SERVER
 from app.base import events, members
 from app.base.models import ConfigKV
 from app.notifications.models import EventFeed
-from app.rentals import bookables, reminders
+from app.rentals import reminders, rentables
 from app.rentals import rentals as cal
 from bot.dm import DirectMessages
 
@@ -24,9 +24,9 @@ MIN = timedelta(minutes=1)
 @pytest.fixture
 def things(db):
     for name, type_ in (("Theatre", "space"), ("Car", "vehicle"), ("Saw", "tool")):
-        bookables.create(db, bookables.ThingSpec(name=name, type=type_))
+        rentables.create(db, rentables.ThingSpec(name=name, type=type_))
     db.commit()
-    return {t.slug: t for t in bookables.list_active(db)}
+    return {t.slug: t for t in rentables.list_active(db)}
 
 
 @pytest.fixture
@@ -44,7 +44,7 @@ def bob(db):
 
 
 def take(db, member, thing, hours: float = 1, **kw):
-    b = cal.book(db, member, thing, T, T + hours * H, channel="matrix", now=T, **kw)
+    b = cal.rent(db, member, thing, T, T + hours * H, channel="matrix", now=T, **kw)
     db.commit()
     return b
 
@@ -68,13 +68,13 @@ def test_one_reminder_two_hours_after_the_end(db, things, ana):
     assert reminders.send_due(db, T + 5 * H) == 0  # once per end
     [row] = sent(db)
     assert row.data["to"] == ana.matrix_user_id
-    assert row.data["booking_id"] == b.id
+    assert row.data["rental_id"] == b.id
     assert row.summary.startswith("You said you'd give back the Saw by Tue 10 Nov 2026, 10:00.")
     assert "Tell me when it's back" in row.summary
     assert row.user_id is None  # not an action of anyone's
 
 
-def test_a_longer_booking_gets_a_new_reminder_for_its_new_end(db, things, ana):
+def test_a_longer_rental_gets_a_new_reminder_for_its_new_end(db, things, ana):
     b = take(db, ana, things["car"])
     reminders.send_due(db, T + 3 * H)
     cal.change(db, ana, b, ends_at=T + 5 * H, now=T + 3 * H)
@@ -102,12 +102,12 @@ def test_spaces_get_no_reminder(db, things, ana):
 
 
 def test_no_reminder_without_an_end(db, things, ana):
-    cal.book(db, ana, things["saw"], T, None, channel="matrix", now=T)
+    cal.rent(db, ana, things["saw"], T, None, channel="matrix", now=T)
     db.commit()
     assert reminders.send_due(db, T + 5 * H) == 0
 
 
-def test_long_overdue_bookings_are_left_alone(db, things, ana):
+def test_long_overdue_rentals_are_left_alone(db, things, ana):
     take(db, ana, things["saw"])
     assert reminders.send_due(db, T + H + 24 * H) == 0
 
@@ -126,7 +126,7 @@ def test_deactivated_member_gets_none(db, things, ana, log_signer):
 
 def test_nothing_at_night_and_sent_when_quiet_hours_end(db, things, ana):
     late = datetime(2026, 11, 10, 20, 0, tzinfo=UTC)
-    cal.book(db, ana, things["saw"], late, late + H, channel="matrix", now=late)
+    cal.rent(db, ana, things["saw"], late, late + H, channel="matrix", now=late)
     db.commit()  # due 21:00, reminder at 23:00: quiet (22:00 to 08:00)
     assert reminders.send_due(db, late + 3 * H) == 0
     assert reminders.send_due(db, late + 11 * H - MIN) == 0  # 07:59
@@ -136,7 +136,7 @@ def test_nothing_at_night_and_sent_when_quiet_hours_end(db, things, ana):
 def test_the_times_are_community_settings(db, things, ana):
     db.add(
         ConfigKV(
-            key=bookables.SETTINGS_KEY,
+            key=rentables.SETTINGS_KEY,
             value_json={"reminder_every_hours": 1, "quiet_hours_start": "08:00",
                         "quiet_hours_end": "08:00"},
         )
@@ -153,18 +153,18 @@ def test_the_times_are_community_settings(db, things, ana):
 def test_quiet_hours_across_midnight(hhmm, quiet):
     h, m = map(int, hhmm.split(":"))
     now = datetime(2026, 11, 10, h, m, tzinfo=UTC)
-    assert reminders.is_quiet(now, bookables.BookingSettings(), UTC) is quiet
+    assert reminders.is_quiet(now, rentables.RentalSettings(), UTC) is quiet
 
 
 # --- what it says --------------------------------------------------------------------
 
 
-def test_says_who_booked_it_next(db, things, ana, bob):
+def test_says_who_rented_it_next(db, things, ana, bob):
     take(db, ana, things["saw"])
-    cal.book(db, bob, things["saw"], T + 4 * H, T + 6 * H, channel="web", now=T)
+    cal.rent(db, bob, things["saw"], T + 4 * H, T + 6 * H, channel="web", now=T)
     db.commit()
     reminders.send_due(db, T + 3 * H)
-    assert " Bob has booked it from Tue 10 Nov 2026, 13:00." in sent(db)[0].summary
+    assert " Bob has rented it from Tue 10 Nov 2026, 13:00." in sent(db)[0].summary
 
 
 def test_the_reminder_goes_onto_the_event_stream(db, things, ana):
@@ -238,7 +238,7 @@ def test_never_in_the_community_room_even_with_two_members():
 
 def test_room_lines_are_left_to_the_room_feed():
     m = FakeMatrix()
-    assert run(DirectMessages(m, server_name=SERVER), item(kind="booking.created")) is False
+    assert run(DirectMessages(m, server_name=SERVER), item(kind="rental.created")) is False
     assert m.sent == []
 
 

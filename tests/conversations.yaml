@@ -8,16 +8,16 @@
 - name: asks about the thing a vote is about
   chat: [vote]
   text: "What type of Van?"
-  does: [reply, book]  # a question is never booked; what counts is the answer
-  never: ["when do you need", "booked for you", "shall i book"]
+  does: [reply, rent]  # a question is never rented; what counts is the answer
+  never: ["when do you need", "rented for you", "shall i rent"]
   says: ["doesn't", "not specif", "isn't", "don't know", "not mention", "no information", "not say", "sarah"]
 - name: asks about a vote that has ended
   chat: [vote]
   vote_has_ended: true
   text: "What type of Van?"
   # A question is never acted on and a name only if it was written: the answer counts.
-  does: [reply, book, set_display_name]
-  never: ["when do you need", "booked for you", "shall i book"]
+  does: [reply, rent, set_display_name]
+  never: ["when do you need", "rented for you", "shall i rent"]
   says: ["doesn't", "not specif", "isn't", "don't know", "not mention", "no information", "not say", "sarah"]
 - name: asks how a vote ended
   vote_has_ended: true
@@ -51,31 +51,31 @@
   text: "nah, too expensive, put me down as against"
   does: [vote_on_open_proposal]
   says: ["no on"]
-- name: books something right after a vote message
+- name: rents something right after a vote message
   chat: [vote]
   text: "ok. btw I need the van tomorrow 10:00 to 12:00 to pick up wood"
-  does: [book]
+  does: [rent]
   says: ["van"]
 - name: mentions the van we have
   chat: [vote]
   text: "don't we already have a van?"
   does: [reply]
-- name: books with everything said
+- name: rents with everything said
   text: "can I have the theatre on friday 18:00 to 20:00 for a rehearsal?"
-  does: [book]
+  does: [rent]
   says: ["theatre"]
-- name: books without a time
+- name: rents without a time
   text: "I need the van"
-  does: [book, reply]
+  does: [rent, reply]
   says: ["?"]
 - name: gives the time when asked
   chat: [{me: "I need the van"}, {commons: "Sure, when do you need the van?"}]
   text: "tomorrow 14:00 to 16:00"
-  does: [book]
+  does: [rent]
   says: ["van"]
 - name: says only a word
   text: "the van"
-  does: [reply, book]
+  does: [reply, rent]
   says: ["van"]
 - name: logs a use
   text: "we burned 2 m3 of wood"
@@ -123,18 +123,18 @@
   does: [reply]
   says: ["don't know", "don't have", "not", "n't"]
 - name: says thanks
-  chat: [{me: "book the van tomorrow 10:00 to 12:00"}, {commons: "Booked for you: Van, tomorrow 10:00 to 12:00."}]
+  chat: [{me: "book the van tomorrow 10:00 to 12:00"}, {commons: "Rented for you: Van, tomorrow 10:00 to 12:00."}]
   text: "thanks!"
   does: [reply]
-- name: changes their mind about a booking
-  chat: [{commons: "Booked for you: Theatre, in five days 18:00 to 20:00."}]
+- name: changes their mind about a rental
+  chat: [{commons: "Rented for you: Theatre, in five days 18:00 to 20:00."}]
   text: "hmm actually I won't need it"
-  does: [cancel_booking]
+  does: [cancel_rental]
   says: ["theatre"]
 - name: asks if they could cancel
-  chat: [{commons: "Booked for you: Theatre, in five days 18:00 to 20:00."}]
+  chat: [{commons: "Rented for you: Theatre, in five days 18:00 to 20:00."}]
   text: "can I still cancel that later?"
-  does: [reply, cancel_booking]
+  does: [reply, cancel_rental]
   never: ["cancelled:", "cancelled your"]
 - name: asks what is being decided
   text: "anything I should decide on?"

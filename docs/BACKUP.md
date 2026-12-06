@@ -8,7 +8,7 @@ One file per night, `commons-YYYYMMDDTHHMMSSZ.tar.gz.age` (the time is UTC). The
 
 | Part | From | Why |
 |---|---|---|
-| `commons.dump`, `synapse.dump`, `mas.dump` | `pg_dump -Fc` of the three databases | Ledger, bookings, votes, decision log; rooms and messages; accounts and passwords |
+| `commons.dump`, `synapse.dump`, `mas.dump` | `pg_dump -Fc` of the three databases | Ledger, rentals, votes, decision log; rooms and messages; accounts and passwords |
 | `app-data.tar` | `app-data` volume | The **decision-log signing key** (`/data/keys`) and the app's OAuth client |
 | `synapse-data.tar` | `synapse-data` volume | Homeserver media |
 | `bot-data.tar` | `bot-data` volume | The bot's encryption keys (crypto store) and cross-signing recovery key. The bot is stopped for a few seconds while this is copied |

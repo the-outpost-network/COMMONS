@@ -416,12 +416,12 @@ def member_name(member: User) -> str:
     return member.display_name or member.matrix_user_id.removeprefix("@").split(":", 1)[0]
 
 
-def other_member_named(db: Session, member: User, text: str, action: str = "book") -> bool:
-    """ "book the car for Frida", "as @nora", "on behalf of Ana": booking is only for the sender.
+def other_member_named(db: Session, member: User, text: str, action: str = "rent") -> bool:
+    """ "rent the car for Frida", "as @nora", "on behalf of Ana": rental is only for the sender.
 
     "for him" / "for her" is someone else too. For cancelling, changing and giving
-    back, "Ana's" anywhere means Ana's booking ("for Ana's birthday" stays a note
-    when booking).
+    back, "Ana's" anywhere means Ana's rental ("for Ana's birthday" stays a note
+    when rental).
     """
     if re.search(r"\bfor\s+(?:him|her)\b", text, re.IGNORECASE):
         return True
@@ -443,14 +443,14 @@ def other_member_named(db: Session, member: User, text: str, action: str = "book
                 return True
         elif not m.group("poss") and m.group("w").casefold() in names - own:
             return True
-    if action != "book":
+    if action != "rent":
         for m in re.finditer(r"(?:@(?P<mx>[\w.=-]+)|\b(?P<w>[^\W\d_][\w-]*))'s\b", text):
             word = (m.group("mx") or m.group("w")).casefold()
             if word in names - own:
                 return True
         # "Ana is done with the saw", "Frida brought the car back": another member
         # is the one giving back, cancelling or changing, so it isn't the sender's
-        # booking to touch. ("Ana, ..." addresses her and doesn't count.)
+        # rental to touch. ("Ana, ..." addresses her and doesn't count.)
         for m in _SUBJECT.finditer(text):
             word = (m.group("mx") or m.group("w")).casefold()
             if word in names - own:

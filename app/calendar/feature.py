@@ -18,7 +18,7 @@ def _setup(app: FastAPI) -> None:
 
 FEATURE = Feature(
     name="calendar",
-    routers=(calendar_page.router,),
+    routers=(calendar_page.router, calendar_page.old_addresses),
     nav=(NavLink("/calendar", en.CAL_NAV, "calendar", 20),),
     setup=_setup,
 )

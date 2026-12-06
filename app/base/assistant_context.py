@@ -3,7 +3,7 @@
 A small model is good at using what is in front of it and bad at knowing what to look
 up. So code puts the current state in front of it: the weather, who the member is,
 and what the features that are on know (levels, things and who has them, the
-member's bookings, open votes). Every fact comes from the database.
+member's rentals, open votes). Every fact comes from the database.
 
 All of this holds text that members wrote (questions of votes, names, messages), so it
 goes into user turns only, never into the system prompt.

@@ -35,7 +35,7 @@ from sqlalchemy import Connection, Engine, select, text
 from app.base.config import load_settings, read_secret
 from app.base.db import make_engine
 from app.base.models import User
-from app.rentals.models import Bookable, Booking
+from app.rentals.models import Rentable, Rental
 from app.resources.models import ResourceCategory, ResourceEntry
 
 CHANNELS = ("matrix", "web", "sensor")
@@ -61,10 +61,10 @@ class CategoryCount:
 
 
 @dataclass(frozen=True)
-class BookableCount:
+class RentableCount:
     name: str
     kind: str
-    bookings: int
+    rentals: int
     cancelled: int
 
 
@@ -78,7 +78,7 @@ class Report:
     active_members: int
     member_accounts: int
     categories: list[CategoryCount]
-    bookables: list[BookableCount]
+    rentables: list[RentableCount]
     channels: dict[str, int]
     # None: the feature's tables aren't on this box.
     proposals: int | None
@@ -143,20 +143,20 @@ def collect(
         if not r.void and r.corrects_id not in undone_ids and in_period(r.created_at)
     ]
 
-    bookings = [
+    rentals = [
         r
         for r in connection.execute(
             select(
-                Booking.bookable_id,
-                Booking.user_id,
-                Booking.channel,
-                Booking.created_at,
-                Booking.cancelled_at,
+                Rental.rentable_id,
+                Rental.user_id,
+                Rental.channel,
+                Rental.created_at,
+                Rental.cancelled_at,
             )
         ).all()
         if in_period(r.created_at)
     ]
-    kept_bookings = [b for b in bookings if b.cancelled_at is None]
+    kept_rentals = [b for b in rentals if b.cancelled_at is None]
 
     proposals = votes_current = votes_changed = None
     votes = []
@@ -167,9 +167,9 @@ def collect(
         votes_current = sum(v.superseded_at is None for v in votes)
         votes_changed = len(votes) - votes_current
 
-    actions = [*entries, *corrections, *kept_bookings, *votes]
+    actions = [*entries, *corrections, *kept_rentals, *votes]
     moments = [
-        *(r.created_at for r in [*entries, *corrections, *kept_bookings]),
+        *(r.created_at for r in [*entries, *corrections, *kept_rentals]),
         *(v.cast_at for v in votes),
     ]
     days = {m.astimezone(tz).date() for m in moments}
@@ -195,16 +195,16 @@ def collect(
         if c.archived_at is None or count.entries or count.corrections or count.undone:
             categories.append(count)
 
-    bookables = []
+    rentables = []
     for b in connection.execute(
-        select(Bookable.id, Bookable.name, Bookable.type, Bookable.archived_at).order_by(
-            Bookable.position, Bookable.id
+        select(Rentable.id, Rentable.name, Rentable.type, Rentable.archived_at).order_by(
+            Rentable.position, Rentable.id
         )
     ):
-        kept = sum(r.bookable_id == b.id for r in kept_bookings)
-        cancelled = sum(r.bookable_id == b.id and r.cancelled_at is not None for r in bookings)
+        kept = sum(r.rentable_id == b.id for r in kept_rentals)
+        cancelled = sum(r.rentable_id == b.id and r.cancelled_at is not None for r in rentals)
         if b.archived_at is None or kept or cancelled:
-            bookables.append(BookableCount(b.name, b.type, kept, cancelled))
+            rentables.append(RentableCount(b.name, b.type, kept, cancelled))
 
     accounts = connection.execute(select(User.id).where(User.deactivated_at.is_(None))).all()
     return Report(
@@ -216,7 +216,7 @@ def collect(
         active_members=len({a.user_id for a in actions}),
         member_accounts=len(accounts),
         categories=categories,
-        bookables=bookables,
+        rentables=rentables,
         channels={ch: sum(a.channel == ch for a in actions) for ch in CHANNELS},
         proposals=proposals,
         votes_current=votes_current,
@@ -250,12 +250,12 @@ def to_markdown(r: Report) -> str:
         "# COMMONS usage report",
         "",
         f"Use of this COMMONS box, {period}, as of {r.generated_on.isoformat()}. "
-        "Aggregate counts only. Undone entries and cancelled bookings are not counted as use.",
+        "Aggregate counts only. Undone entries and cancelled rentals are not counted as use.",
         "",
         *_table(
             ("Overall", "Count"),
             [
-                ("Active members (logged, booked or voted)", r.active_members),
+                ("Active members (logged, rented or voted)", r.active_members),
                 ("Member accounts", r.member_accounts),
                 ("First recorded use", r.first_use.isoformat() if r.first_use else "none yet"),
                 ("Days since first recorded use", r.days_in_use),
@@ -267,8 +267,8 @@ def to_markdown(r: Report) -> str:
             [(c.name, c.unit, c.entries, c.corrections, c.undone) for c in r.categories],
         ),
         *_table(
-            ("Bookable", "Type", "Bookings", "Cancelled (not counted)"),
-            [(b.name, b.kind, b.bookings, b.cancelled) for b in r.bookables],
+            ("Rentable", "Type", "Rentals", "Cancelled (not counted)"),
+            [(b.name, b.kind, b.rentals, b.cancelled) for b in r.rentables],
         ),
         *_table(
             ("Governance", "Count"),
@@ -309,10 +309,10 @@ def to_csv(r: Report) -> str:
             ("resource", name, "corrections", c.corrections),
             ("resource", name, "undone", c.undone),
         ]
-    for b in r.bookables:
+    for b in r.rentables:
         name = _csv_safe(b.name)
-        rows += [("bookable", name, "bookings", b.bookings)]
-        rows += [("bookable", name, "cancelled", b.cancelled)]
+        rows += [("rentable", name, "rentals", b.rentals)]
+        rows += [("rentable", name, "cancelled", b.cancelled)]
     # Empty, not 0, when governance isn't on this box.
     for metric, value in (
         ("proposals", r.proposals),

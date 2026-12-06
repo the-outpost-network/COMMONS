@@ -210,8 +210,8 @@ RESOURCES_DELETE_EFFECTS = (
 # --- Calendar (app/calendar/calendar_page.py) ----------------------------------------
 CAL_NAV = "Calendar"
 CAL_TITLE = "Calendar"
-CAL_INTRO = "Who has which space, vehicle or tool when. Everyone sees every booking."
-CAL_BOOK = "Book something"
+CAL_INTRO = "Who has which space, vehicle or tool when. Everyone sees every rental."
+CAL_RENT = "Rent something"
 CAL_MONTH = "Month"
 CAL_WEEK = "Week"
 CAL_TODAY = "Today"
@@ -221,32 +221,32 @@ CAL_ALL = "Everything"
 CAL_TYPES = {"space": "Spaces", "vehicle": "Vehicles", "tool": "Tools"}
 CAL_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 CAL_MORE = "+{n} more"
-CAL_NOTHING = "Nothing booked."
-CAL_MONTH_EMPTY = "Nothing is booked in {month}."
+CAL_NOTHING = "Nothing rented."
+CAL_MONTH_EMPTY = "Nothing is rented in {month}."
 CAL_FILTER = "Show"
 CAL_VIEW = "View"
-CAL_EARLIER_EMPTY = "Nothing was booked on the {n} earlier days of this week."
-CAL_SUBMIT = "Book it"
+CAL_EARLIER_EMPTY = "Nothing was rented on the {n} earlier days of this week."
+CAL_SUBMIT = "Rent it"
 CAL_NOW = "Out right now"
 CAL_WITH_SINCE = "{name} is with {who} since {since}"
 CAL_LATE = "was due {when}"
 CAL_OPEN_END = "open end"
-CAL_YOU = "you"  # your own booking, in place of the booker's name
-CAL_LATE_SHORT = "late"  # the tag on a booking in the month and week grids
-# The time on a booking in the grids, other than a start and end on the same day.
+CAL_YOU = "you"  # your own rental, in place of the renter's name
+CAL_LATE_SHORT = "late"  # the tag on a rental in the month and week grids
+# The time on a rental in the grids, other than a start and end on the same day.
 CAL_FROM = "from {time}"
 CAL_UNTIL = "until {time}"
 CAL_ALL_DAY = "all day"
 CAL_PHONE_LINK = "Phone calendar"
-CAL_NEW_TITLE = "Book something"
-CAL_PICK_THING = "Pick what you want to book."
-CAL_CONFLICT = "{name} is already booked then, by {who}: {when}."
+CAL_NEW_TITLE = "Rent something"
+CAL_PICK_THING = "Pick what you want to rent."
+CAL_CONFLICT = "{name} is already rented then, by {who}: {when}."
 CAL_CONFLICT_SEE = "See {day} in the calendar"
-CAL_NOTHING_TO_BOOK = "Nothing can be booked yet."
-CAL_NOTHING_TO_BOOK_ADMIN = (
-    "Add the spaces, vehicles and tools members book, e.g. the theatre or the car."
+CAL_NOTHING_TO_RENT = "Nothing can be rented yet."
+CAL_NOTHING_TO_RENT_ADMIN = (
+    "Add the spaces, vehicles and tools members rent, e.g. the theatre or the car."
 )
-CAL_ADD_THING = "Add a thing to book"
+CAL_ADD_THING = "Add a thing to rent"
 CAL_BAD_TIME = "The {what} isn't a valid time."
 CAL_FIELDS = {
     "thing": ("What", ""),
@@ -254,7 +254,7 @@ CAL_FIELDS = {
     "end": (
         "Until",
         "Optional, and only a hint. Without an end, it stays reserved for {hours} hours "
-        "from the start; after that others can book it too.",
+        "from the start; after that others can rent it too.",
     ),
     "note": ("Note", "Optional, e.g. cutting firewood. Everyone sees it."),
     "destination": (
@@ -263,8 +263,8 @@ CAL_FIELDS = {
     ),
     "reason": ("Reason", "Told to the member and written to the decision log."),
 }
-CAL_BOOKING_TITLE = "Booking: {name}"
-CAL_BOOKED_BY = "Booked by"
+CAL_RENTAL_TITLE = "Rental: {name}"
+CAL_RENTED_BY = "Rented by"
 CAL_WHEN = "When"
 CAL_STATUS_RETURNED = "Given back {when}."
 CAL_STATUS_CANCELLED = "Cancelled {when}."
@@ -273,12 +273,12 @@ CAL_CHANGE = "Change"
 CAL_CHANGE_ADMIN = "Change (as admin, written to the decision log)"
 CAL_SAVE = "Save"
 CAL_RETURN = "Give it back"
-CAL_CANCEL = "Cancel booking"
+CAL_CANCEL = "Cancel rental"
 CAL_ADMIN_CANCEL = "Cancel as admin"
 CAL_START_FIXED = "It has started, so the start stays."
 CAL_BACK = "Back to the calendar"
 CAL_DONE = {
-    "booked": "Booked. It's in the Commons room too.",
+    "rented": "Rented. It's in the Commons room too.",
     "changed": "Saved.",
     "returned": "Given back. Thanks!",
     "cancelled": "Cancelled.",
@@ -287,10 +287,10 @@ CAL_DONE = {
 # --- Phone calendar (app/calendar/phone_calendar.py) ---------------------------------
 PHONE_TITLE = "Phone calendar"
 PHONE_INTRO = (
-    "Your bookings in your phone's calendar. Subscribe to your link once; "
-    "new and changed bookings show up there by themselves, usually within an hour."
+    "Your rentals in your phone's calendar. Subscribe to your link once; "
+    "new and changed rentals show up there by themselves, usually within an hour."
 )
-PHONE_ONLY_MINE = "For now it shows only your own bookings."
+PHONE_ONLY_MINE = "For now it shows only your own rentals."
 PHONE_NETWORK = (
     "It works while your phone is at the Outpost or connected to its VPN, like the rest of Commons."
 )
@@ -303,7 +303,7 @@ PHONE_HOW = (
     ("Mac", "Calendar → File → New Calendar Subscription, then paste the link."),
     (
         "Android",
-        "Install the free app ICSx⁵ and add the link there; your bookings then appear "
+        "Install the free app ICSx⁵ and add the link there; your rentals then appear "
         "in your normal calendar.",
     ),
     (
@@ -324,50 +324,50 @@ PHONE_DONE = {
     "created": "Your new link is ready.",
     "revoked": "Your link no longer works.",
 }
-ICS_CALENDAR_NAME = "Commons: my bookings"
+ICS_CALENDAR_NAME = "Commons: my rentals"
 ICS_GOING_TO = " → {destination}"
 ICS_OPEN = " (open end)"
-ICS_BOOKED_IN = "Booked in Commons."
+ICS_RENTED_IN = "Rented in Commons."
 
-# --- Admin: bookable things (app/rentals/admin_bookable.py) ----------------------------
-BOOKABLE_TITLE = "Things to book"
-BOOKABLE_NEW_TITLE = "Add a thing"
-BOOKABLE_EDIT_TITLE = "Edit thing"
-BOOKABLE_DELETE_TITLE = "Delete thing"
-BOOKABLE_BACK = "Back to things to book"
-BOOKABLE_INTRO = (
-    "Spaces, vehicles and tools members book. Bookings of a vehicle can say where "
+# --- Admin: rentable things (app/rentals/admin_rentable.py) ----------------------------
+RENTABLE_TITLE = "Things to rent"
+RENTABLE_NEW_TITLE = "Add a thing"
+RENTABLE_EDIT_TITLE = "Edit thing"
+RENTABLE_DELETE_TITLE = "Delete thing"
+RENTABLE_BACK = "Back to things to rent"
+RENTABLE_INTRO = (
+    "Spaces, vehicles and tools members rent. Rentals of a vehicle can say where "
     "the member is going, so others can ask for an errand or come along."
 )
-BOOKABLE_NOTE = (
-    "Things with bookings can't be deleted, so the calendar's history stays "
-    "readable: archive them instead. Archived things can't be booked."
+RENTABLE_NOTE = (
+    "Things with rentals can't be deleted, so the calendar's history stays "
+    "readable: archive them instead. Archived things can't be rented."
 )
-BOOKABLE_EMPTY = "Nothing to book yet. Add the first thing."
-BOOKABLE_DONE = {
+RENTABLE_EMPTY = "Nothing to rent yet. Add the first thing."
+RENTABLE_DONE = {
     "created": "Thing added.",
     "updated": "Thing saved.",
-    "archived": "Thing archived. Its bookings stay.",
+    "archived": "Thing archived. Its rentals stay.",
     "restored": "Thing restored.",
     "deleted": "Thing deleted.",
 }
-BOOKABLE_TYPES = {"space": "Space", "vehicle": "Vehicle", "tool": "Tool"}
-BOOKABLE_TYPE_HELP = {
+RENTABLE_TYPES = {"space": "Space", "vehicle": "Vehicle", "tool": "Tool"}
+RENTABLE_TYPE_HELP = {
     "space": "Space: a room or area, e.g. the theatre",
-    "vehicle": "Vehicle: bookings can say where to, e.g. the car",
+    "vehicle": "Vehicle: rentals can say where to, e.g. the car",
     "tool": "Tool: something to borrow, e.g. the saw",
 }
-BOOKABLE_FIELDS = {
+RENTABLE_FIELDS = {
     "name": ("Name", "As members see it, e.g. Car"),
     "type": ("Type", ""),
     "location": ("Where it is", "Optional, e.g. the barn"),
-    "description": ("Description", "Optional. What to know before booking it."),
+    "description": ("Description", "Optional. What to know before renting it."),
 }
-BOOKABLE_DELETE_QUESTION = "Delete {name} for good?"
-BOOKABLE_DELETE_EFFECTS = (
+RENTABLE_DELETE_QUESTION = "Delete {name} for good?"
+RENTABLE_DELETE_EFFECTS = (
     "It disappears from the settings, the chat and the calendar.",
-    "Only possible while nobody has booked it.",
-    "To keep it out of sight but keep its bookings, archive it instead.",
+    "Only possible while nobody has rented it.",
+    "To keep it out of sight but keep its rentals, archive it instead.",
 )
 
 # --- Logging from chat (app/resources/chat_ledger.py) --------------------------------
@@ -525,7 +525,7 @@ would.
 - What you know is in this chat, the current state and the notes. If something isn't \
 there, say you don't know it. Never guess.
 - If you aren't sure what the member wants, ask.
-- Members can ask you to book things, write down what they used or brought, record \
+- Members can ask you to rent things, write down what they used or brought, record \
 their vote and start a new vote. You can't do any of it in this answer, so never say it \
 is done. For anything else, say that you can't do it; the COMMONS website may.
 - Stay neutral about votes: the members decide.
@@ -537,7 +537,7 @@ ASSISTANT_NO_GUIDE = "(nothing written down yet)"
 ASSISTANT_STATE = "[From COMMONS: the current state]\n\n{state}\n\nNow: {now}"
 ASSISTANT_CHECK_PROMPT = """/no_think
 You check a message from an assistant to a member. Does the message tell the member that \
-their vote, booking, return, cancellation, proposal or note has been recorded or will be \
+their vote, rental, return, cancellation, proposal or note has been recorded or will be \
 recorded now? Answer with yes or no."""
 ASSISTANT_CHECK_MESSAGE = "The message:\n{answer}"
 ASSISTANT_STATE_READ = "Thanks, I have the current state."
@@ -551,10 +551,10 @@ STATE_MEMBER = "The member you are chatting with:"
 STATE_VOTES = "Open votes:"
 STATE_RECENT_VOTES = "Votes that ended lately:"
 STATE_LEVELS = "Resources:"
-STATE_THINGS = "Things to book, and their bookings in the next two weeks:"
-STATE_FREE = "- Free now and not booked: {names}"
-STATE_BOOKINGS = "The member's own bookings:"
-STATE_NO_BOOKINGS = "none"
+STATE_THINGS = "Things to rent, and their rentals in the next two weeks:"
+STATE_FREE = "- Free now and not rented: {names}"
+STATE_RENTALS = "The member's own rentals:"
+STATE_NO_RENTALS = "none"
 STATE_CONTRIBUTIONS = "What the member did for the community:"
 STATE_WEATHER = "Weather:"
 ASSISTANT_NOTHING_CHANGED = (
@@ -567,7 +567,7 @@ ASSISTANT_HELP = (
     "Hi, I'm COMMONS. I run on the community's own computer. Just write to me as you would "
     "to a person, no commands needed.\n"
     "I can tell you what's left of our resources, who has the car, what is being voted on "
-    "and how things work here. I can book things for you, write down what you used or "
+    "and how things work here. I can rent things for you, write down what you used or "
     "brought, fix a mistake, take your vote and start a new one. If I'm not sure what you "
     "mean, I'll ask."
 )
@@ -648,49 +648,49 @@ BOT_TOPIC_NO_RIGHTS = (
 )
 BOT_UNAVAILABLE = "Sorry, COMMONS isn't answering right now. Please try again in a few minutes."
 
-# --- Bookings (app/rentals/rentals.py, app/notifications/feed.py) --------------------------------
+# --- Rentals (app/rentals/rentals.py, app/notifications/feed.py) --------------------------------
 # Refusals; shown to the member as they are.
-BOOKING_DEACTIVATED = "your membership is deactivated"
-BOOKING_NOT_ALLOWED = "your role does not include renting"
-BOOKING_UNKNOWN_CHANNEL = "unknown channel"
-BOOKING_ARCHIVED = "{name} can't be booked any more"
-BOOKING_NO_TIMEZONE = "time without a timezone"
-BOOKING_END_BEFORE_START = "the end has to be after the start"
-BOOKING_IN_THE_PAST = "that start is already over"
-BOOKING_END_IN_THE_PAST = "that end is already over"
-BOOKING_DESTINATION_VEHICLES = "only a vehicle booking says where you are going"
-BOOKING_START_FIXED = "that booking has already started, so its start stays"
-BOOKING_TOO_FAR = "bookings can be made at most two years ahead"
-BOOKING_TEXT_TOO_LONG = "the {what} can be at most {max} characters"
-BOOKING_ONE_LINE = "the {what} must be one line of text"
-BOOKING_CONFLICT = "{name} is already booked then"
-BOOKING_WITH = "{name} is with {who} since {since}"
-BOOKING_ONLY_YOURS = "only the member who booked it can do that"
-BOOKING_ADMINS_ONLY = "only an admin can cancel someone else's booking"
-BOOKING_NEEDS_REASON = "please give a reason"
-BOOKING_CANCELLED = "that booking was cancelled"
-BOOKING_RETURNED = "that was already given back"
-BOOKING_NOT_STARTED = "that booking hasn't started yet; cancel it instead"
-BOOKING_STARTED = "that booking has already started; give it back instead"
-BOOKING_LAST_BEFORE_FIRST = "the last day can't be before the first"
+RENTAL_DEACTIVATED = "your membership is deactivated"
+RENTAL_NOT_ALLOWED = "your role does not include renting"
+RENTAL_UNKNOWN_CHANNEL = "unknown channel"
+RENTAL_ARCHIVED = "{name} can't be rented any more"
+RENTAL_NO_TIMEZONE = "time without a timezone"
+RENTAL_END_BEFORE_START = "the end has to be after the start"
+RENTAL_IN_THE_PAST = "that start is already over"
+RENTAL_END_IN_THE_PAST = "that end is already over"
+RENTAL_DESTINATION_VEHICLES = "only a vehicle rental says where you are going"
+RENTAL_START_FIXED = "that rental has already started, so its start stays"
+RENTAL_TOO_FAR = "rentals can be made at most two years ahead"
+RENTAL_TEXT_TOO_LONG = "the {what} can be at most {max} characters"
+RENTAL_ONE_LINE = "the {what} must be one line of text"
+RENTAL_CONFLICT = "{name} is already rented then"
+RENTAL_WITH = "{name} is with {who} since {since}"
+RENTAL_ONLY_YOURS = "only the member who rented it can do that"
+RENTAL_ADMINS_ONLY = "only an admin can cancel someone else's rental"
+RENTAL_NEEDS_REASON = "please give a reason"
+RENTAL_CANCELLED = "that rental was cancelled"
+RENTAL_RETURNED = "that was already given back"
+RENTAL_NOT_STARTED = "that rental hasn't started yet; cancel it instead"
+RENTAL_STARTED = "that rental has already started; give it back instead"
+RENTAL_LAST_BEFORE_FIRST = "the last day can't be before the first"
 # Feed lines for the COMMONS room. {what} is the title for a public purpose,
 # else the purpose's name, else nothing; private titles are never shown.
-FEED_BOOKED = "{who} booked {name}: {when}{details}"
+FEED_RENTED = "{who} rented {name}: {when}{details}"
 FEED_GOING_TO = ", going to {destination}"
 FEED_NOTE = " ({note})"
 FEED_STILL_WITH = "; {who} still has it"
-FEED_BOOKING_CHANGED = "{who} changed the booking of {name}: now {when}{details}"
-FEED_BOOKING_CHANGED_ADMIN = "{admin} changed {who}'s booking of {name}: now {when}{details}"
+FEED_RENTAL_CHANGED = "{who} changed the rental of {name}: now {when}{details}"
+FEED_RENTAL_CHANGED_ADMIN = "{admin} changed {who}'s rental of {name}: now {when}{details}"
 FEED_RETURNED = "{who} gave back {name}"
 FEED_RETURNED_LATE = "{who} gave back {name} (was due {when})"
-FEED_BOOKING_CANCELLED = "{who} cancelled the booking of {name}: {when}"
-FEED_BOOKING_CANCELLED_ADMIN = "{admin} cancelled {who}'s booking of {name}: {when} ({reason})"
+FEED_RENTAL_CANCELLED = "{who} cancelled the rental of {name}: {when}"
+FEED_RENTAL_CANCELLED_ADMIN = "{admin} cancelled {who}'s rental of {name}: {when} ({reason})"
 # A private message to the member (app/rentals/reminders.py), never in the community room.
 REMINDER_OVERDUE = (
     "You said you'd give back the {name} by {due}. Do you still need it?{next} "
     "Tell me when it's back, or how long you still need it."
 )
-REMINDER_NEXT = " {who} has booked it from {when}."
+REMINDER_NEXT = " {who} has rented it from {when}."
 
 # Failed nightly backup: a private message to each admin.
 BACKUP_FAILED = (
@@ -706,59 +706,59 @@ BACKUP_FAILED_REASONS = {
     "other": "something unexpected went wrong",
 }
 
-# --- Bookings from chat (app/rentals/chat_booking.py) ---------------------------------
-CHAT_BOOK_TYPES = {"space": "space", "vehicle": "vehicle", "tool": "tool"}
-CHAT_BOOK_WHERE = ", in {location}"
-CHAT_BOOK_WHERE_IS = " It's kept in {location}."
-CHAT_BOOK_NOTE = " ({note})"
-CHAT_BOOK_DEST = ", going to {destination}"
-CHAT_BOOK_ANYTHING = "anything"
-CHAT_BOOK_NOTHING_CONFIGURED = "There is nothing to book yet. An admin can add things on the web."
-CHAT_BOOK_LIST = "You can book:\n{lines}"
-CHAT_BOOK_WHICH = "Which one do you mean: {names}?"
-CHAT_BOOK_WHAT = "What would you like to {verb}? You can book: {names}."
-CHAT_BOOK_WHEN = "When do you need the {name}, and until when?"
-CHAT_BOOK_BAD_DATE = (
+# --- Rentals from chat (app/rentals/chat_rental.py) ---------------------------------
+CHAT_RENT_TYPES = {"space": "space", "vehicle": "vehicle", "tool": "tool"}
+CHAT_RENT_WHERE = ", in {location}"
+CHAT_RENT_WHERE_IS = " It's kept in {location}."
+CHAT_RENT_NOTE = " ({note})"
+CHAT_RENT_DEST = ", going to {destination}"
+CHAT_RENT_ANYTHING = "anything"
+CHAT_RENT_NOTHING_CONFIGURED = "There is nothing to rent yet. An admin can add things on the web."
+CHAT_RENT_LIST = "You can rent:\n{lines}"
+CHAT_RENT_WHICH = "Which one do you mean: {names}?"
+CHAT_RENT_WHAT = "What would you like to {verb}? You can rent: {names}."
+CHAT_RENT_WHEN = "When do you need the {name}, and until when?"
+CHAT_RENT_BAD_DATE = (
     "That day doesn't exist. Please write dates as day.month.year, for example 01.12.26."
 )
-CHAT_BOOK_BAD_TIME = "That time doesn't exist. Please write times like 9:00 or 17:30."
-CHAT_BOOK_ONLY_YOU = (
-    "I can only book, change or give back things for you. "
+CHAT_RENT_BAD_TIME = "That time doesn't exist. Please write times like 9:00 or 17:30."
+CHAT_RENT_ONLY_YOU = (
+    "I can only rent, change or give back things for you. "
     "Ask the other person to write to me themselves."
 )
-CHAT_BOOK_DONE = "Booked for you: {name}, {when}{details}."
-CHAT_BOOK_UNDO_HINT = "If you don't need it after all, just tell me."
-CHAT_BOOK_RETURN_HINT = "Tell me when it's back."
-CHAT_BOOK_REFUSED = "I didn't change anything: {reason}."
-CHAT_BOOK_CONFIRM = "Shall I book {name}, {when}{details} for you? (yes/no)"
-CHAT_BOOK_BUSY = "{name} is booked by {who} then ({when})"
-CHAT_BOOK_OFFER = "{busy}. It's free {when}. Shall I book that instead? (yes/no)"
-CHAT_BOOK_NO_SLOT = "{busy}, and I found no free time in the next two years."
-CHAT_BOOK_YOURS_ALREADY = "You already have the {name} then ({when}). How long do you need it?"
-CHAT_BOOK_FREE_NOW = "{name} is free right now.{where}"
-CHAT_BOOK_WITH_NOW = "{name} is with {who} ({when})."
-CHAT_BOOK_NEXT = "Next booking: {who}, {when}."
-CHAT_BOOK_FREE_THEN = "{name} is free {when}. Shall I book it for you? (yes/no)"
-CHAT_BOOK_MINE = "Your bookings:\n{lines}"
-CHAT_BOOK_MINE_NONE = "You have no bookings right now."
-CHAT_BOOK_NOT_YOURS = "Booking #{ref} isn't one of yours."
-CHAT_BOOK_SEVERAL = "You have more than one:\n{lines}\nWhich one do you mean?"
-CHAT_BOOK_NOT_WITH_YOU = "You don't have {name} right now."
-CHAT_BOOK_RETURNED = "Thanks, {name} is back and free for others. You had it for {took}."
-CHAT_BOOK_CONFIRM_RETURN = "Shall I mark {name} as given back? (yes/no)"
-CHAT_BOOK_NO_UPCOMING = "You have no upcoming booking of {name}."
-CHAT_BOOK_ALREADY_STARTED = (
-    "That booking has already started, so it can't be cancelled. Tell me when the {name} is back."
+CHAT_RENT_DONE = "Rented for you: {name}, {when}{details}."
+CHAT_RENT_UNDO_HINT = "If you don't need it after all, just tell me."
+CHAT_RENT_RETURN_HINT = "Tell me when it's back."
+CHAT_RENT_REFUSED = "I didn't change anything: {reason}."
+CHAT_RENT_CONFIRM = "Shall I rent {name}, {when}{details} for you? (yes/no)"
+CHAT_RENT_BUSY = "{name} is rented by {who} then ({when})"
+CHAT_RENT_OFFER = "{busy}. It's free {when}. Shall I rent that instead? (yes/no)"
+CHAT_RENT_NO_SLOT = "{busy}, and I found no free time in the next two years."
+CHAT_RENT_YOURS_ALREADY = "You already have the {name} then ({when}). How long do you need it?"
+CHAT_RENT_FREE_NOW = "{name} is free right now.{where}"
+CHAT_RENT_WITH_NOW = "{name} is with {who} ({when})."
+CHAT_RENT_NEXT = "Next rental: {who}, {when}."
+CHAT_RENT_FREE_THEN = "{name} is free {when}. Shall I rent it for you? (yes/no)"
+CHAT_RENT_MINE = "Your rentals:\n{lines}"
+CHAT_RENT_MINE_NONE = "You have no rentals right now."
+CHAT_RENT_NOT_YOURS = "Rental #{ref} isn't one of yours."
+CHAT_RENT_SEVERAL = "You have more than one:\n{lines}\nWhich one do you mean?"
+CHAT_RENT_NOT_WITH_YOU = "You don't have {name} right now."
+CHAT_RENT_RETURNED = "Thanks, {name} is back and free for others. You had it for {took}."
+CHAT_RENT_CONFIRM_RETURN = "Shall I mark {name} as given back? (yes/no)"
+CHAT_RENT_NO_UPCOMING = "You have no upcoming rental of {name}."
+CHAT_RENT_ALREADY_STARTED = (
+    "That rental has already started, so it can't be cancelled. Tell me when the {name} is back."
 )
-CHAT_BOOK_CANCELLED = "Cancelled: {name}, {when}."
-CHAT_BOOK_CONFIRM_CANCEL = "Shall I cancel your booking of {name}, {when}? (yes/no)"
-CHAT_BOOK_NO_BOOKING = "You have no booking of {name} right now."
-CHAT_BOOK_CHANGE_WHEN = "Until when do you need the {name}?"
-CHAT_BOOK_CHANGE_BUSY = "I didn't change anything: {busy}."
-CHAT_BOOK_CHANGED = "Changed: {name}, now {when}."
-CHAT_BOOK_CONFIRM_CHANGE = "Shall I change your booking of {name} to {when}? (yes/no)"
-CHAT_BOOK_DECLINED = "OK, I left it as it was."
-CHAT_BOOK_UNDO_NOTHING = "That booking is already cancelled or given back."
+CHAT_RENT_CANCELLED = "Cancelled: {name}, {when}."
+CHAT_RENT_CONFIRM_CANCEL = "Shall I cancel your rental of {name}, {when}? (yes/no)"
+CHAT_RENT_NO_RENTAL = "You have no rental of {name} right now."
+CHAT_RENT_CHANGE_WHEN = "Until when do you need the {name}?"
+CHAT_RENT_CHANGE_BUSY = "I didn't change anything: {busy}."
+CHAT_RENT_CHANGED = "Changed: {name}, now {when}."
+CHAT_RENT_CONFIRM_CHANGE = "Shall I change your rental of {name} to {when}? (yes/no)"
+CHAT_RENT_DECLINED = "OK, I left it as it was."
+CHAT_RENT_UNDO_NOTHING = "That rental is already cancelled or given back."
 
 # --- Weather (app/base/weather.py) -----------------------------------------------
 WEATHER_NOW = "Weather at {place} now: {temperature} °C, {sky}, wind {wind} m/s (gusts {gust})."
@@ -888,7 +888,7 @@ LOG_KEY_ID = "Key"
 LOG_KIND_LABEL = "Kind"
 LOG_TECH = "Fingerprint and signing key, to check the log yourself"
 # The visible line per kind (app/base/audit.py summarize). {who} is the member the entry
-# is about and {thing} a bookable thing, both by the names the rest of the site uses;
+# is about and {thing} a rentable thing, both by the names the rest of the site uses;
 # other {names} are payload fields. The exact payload stays under Details.
 # Unknown kinds show the kind itself.
 LOG_KIND = {
@@ -897,8 +897,11 @@ LOG_KIND = {
     "role.revoked": "Took the {role} role from {who}",
     "member.deactivated": "Deactivated {who}",
     "config.changed": "Changed the setting {key}",
-    "booking.changed_by_admin": "Changed {who}'s booking of {thing}",
-    "booking.cancelled_by_admin": "Cancelled {who}'s booking of {thing}: {reason}",
+    "rental.changed_by_admin": "Changed {who}'s rental of {thing}",
+    "rental.cancelled_by_admin": "Cancelled {who}'s rental of {thing}: {reason}",
+    # The same, as lines signed before rentals had their name call them.
+    "booking.changed_by_admin": "Changed {who}'s rental of {thing}",
+    "booking.cancelled_by_admin": "Cancelled {who}'s rental of {thing}: {reason}",
     "proposal.opened": "Opened the vote \u201c{question}\u201d (#{proposal_id})",
     "vote.cast": "Voted on \u201c{question}\u201d (secret ballot)",
     "vote.changed": "Changed their vote on \u201c{question}\u201d (secret ballot)",
@@ -946,7 +949,7 @@ WELCOME_LINES = (
     "\u2022 Log what you used or brought: \u201cused 2 m\u00b3 firewood\u201d, "
     "\u201cwater tank reading 800 l\u201d",
     "\u2022 Ask about levels: \u201chow much water is left?\u201d",
-    "\u2022 Book things: \u201cI need the car tomorrow 9:00 to 13:00\u201d",
+    "\u2022 Rent things: \u201cI need the car tomorrow 9:00 to 13:00\u201d",
     "\u2022 See open votes: \u201cwhich votes are open?\u201d",
 )
 WELCOME_VOTES = (
@@ -1250,7 +1253,7 @@ PROPOSAL_BALLOTS_TEXT = "Secret: the log records who voted, never what they chos
 PROPOSAL_PUBLISH = "Publish"
 
 
-# config.changed for a resource or a bookable thing, by what happened to it.
+# config.changed for a resource or a rentable thing, by what happened to it.
 LOG_CONFIG = {
     "resource_categories": {
         "added": "Added the resource {name}",
@@ -1259,14 +1262,16 @@ LOG_CONFIG = {
         "restored": "Restored the resource {name}",
         "changed": "Changed the resource {name}: {fields}",
     },
-    "bookable": {
-        "added": "Added {name} to the things to book",
-        "deleted": "Deleted {name} from the things to book",
-        "archived": "Archived {name}: it can't be booked any more",
-        "restored": "Restored {name} for booking",
+    "rentable": {
+        "added": "Added {name} to the things to rent",
+        "deleted": "Deleted {name} from the things to rent",
+        "archived": "Archived {name}: it can't be rented any more",
+        "restored": "Restored {name}: it can be rented again",
         "changed": "Changed {name}: {fields}",
     },
 }
+# Lines signed before rentals had their name say "bookable.<slug>".
+LOG_CONFIG["bookable"] = LOG_CONFIG["rentable"]
 LOG_FIELD_NAMES = {"position": "order", "shortage_threshold": "warning level"}
 
 
@@ -1278,7 +1283,7 @@ ME_INTRO = (
     "Only you see this page."
 )
 ME_BADGES = "Badges"
-ME_BADGES_HINT = "Badges count taking part (logging, keeping bookings), never how much anyone uses."
+ME_BADGES_HINT = "Badges count taking part (logging, keeping rentals), never how much anyone uses."
 ME_BADGE_EARNED = "Earned {when}"
 ME_BADGE_PROGRESS = "{value} of {target}"
 ME_BADGE_NOT_COUNTED = "Not counted yet: comes with voting in COMMONS."
@@ -1292,13 +1297,13 @@ ME_UNDONE = "undone"
 ME_NO_ENTRIES = (
     'Nothing logged yet. Tell the COMMONS bot something like "water tank reading 800 l".'
 )
-ME_BOOKINGS = "Your bookings"
-ME_BOOKINGS_TOTAL = "{count} bookings, {kept} kept as agreed"
-ME_NO_BOOKINGS = "No bookings yet."
-ME_BOOKING_CANCELLED = "cancelled"
-ME_BOOKING_RETURNED = "given back {when}"
+ME_RENTALS = "Your rentals"
+ME_RENTALS_TOTAL = "{count} rentals, {kept} kept as agreed"
+ME_NO_RENTALS = "No rentals yet."
+ME_RENTAL_CANCELLED = "cancelled"
+ME_RENTAL_RETURNED = "given back {when}"
 ME_EXPORT = "Download my data"
-ME_EXPORT_HINT = "Everything COMMONS holds about you, as a JSON file: entries, bookings, badges."
+ME_EXPORT_HINT = "Everything COMMONS holds about you, as a JSON file: entries, rentals, badges."
 ME_COL_WHEN = "When"
 ME_COL_WHAT = "What"
 ME_COL_THING = "Thing"
@@ -1308,8 +1313,8 @@ ME_ENTRY_TYPES = {"reading": "reading", "use": "used", "add": "added"}
 CHAT_ME = "{contributions}Badges: {badges}.\nEverything, and your data to download: {url}"
 CHAT_ME_ENTRIES = "You logged {count} entries ({parts})"
 CHAT_ME_ENTRIES_NONE = "You haven't logged anything yet"
-CHAT_ME_BOOKINGS = "{kept} of your {count} bookings were kept as agreed"
-CHAT_ME_BOOKINGS_NONE = "no bookings yet"
+CHAT_ME_RENTALS = "{kept} of your {count} rentals were kept as agreed"
+CHAT_ME_RENTALS_NONE = "no rentals yet"
 CHAT_ME_BADGE_EARNED = "{name} ✓"
 CHAT_ME_BADGE_PROGRESS = "{name} {value}/{target}"
 CHAT_ME_BADGE_NOT_COUNTED = "{name} (not counted yet)"

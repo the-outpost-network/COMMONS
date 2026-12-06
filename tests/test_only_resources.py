@@ -57,12 +57,12 @@ def test_the_board_and_the_log_are_all_the_menu_has(admin):
         assert href not in page
     settings = admin.get("/admin/resources").text
     assert 'href="/admin/members"' in settings
-    assert 'href="/admin/bookable"' not in settings
+    assert 'href="/admin/rentable"' not in settings
 
 
 @pytest.mark.parametrize(
     "path",
-    ["/calendar", "/proposals", "/proposals/new", "/me", "/me/export.json", "/admin/bookable"],
+    ["/calendar", "/proposals", "/proposals/new", "/me", "/me/export.json", "/admin/rentable"],
 )
 def test_the_pages_of_features_that_are_off_are_not_there(admin, path):
     assert admin.get(path, follow_redirects=False).status_code == 404
@@ -80,7 +80,7 @@ def test_nothing_goes_out_to_the_chat(admin, method, path):
     assert admin.request(method, path, headers=AUTH).status_code == 404
 
 
-def test_the_chat_logs_but_offers_no_bookings_or_votes(admin, db, fake_llm):
+def test_the_chat_logs_but_offers_no_rentals_or_votes(admin, db, fake_llm):
     fake_llm.picks(
         "log_entry",
         resource="Water",
@@ -96,7 +96,7 @@ def test_the_chat_logs_but_offers_no_bookings_or_votes(admin, db, fake_llm):
     assert [e.amount for e in db.query(ResourceEntry)] == [900]
     tools = fake_llm.calls[0][0]["content"]
     assert "- log_entry:" in tools
-    for tool in ("book", "vote_on_open_proposal", "create_new_proposal"):
+    for tool in ("rent", "vote_on_open_proposal", "create_new_proposal"):
         assert f"- {tool}:" not in tools
 
 

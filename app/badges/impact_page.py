@@ -27,7 +27,7 @@ router = APIRouter(prefix="/me")
 
 @router.get("")
 def me_page(request: Request, db: DB, current: SignedIn) -> Response:
-    """Member: my contributions, bookings and badges."""
+    """Member: my contributions, rentals and badges."""
     tz = community.timezone(db)
     data = impact.summary(db, current.member)
     db.commit()

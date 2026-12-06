@@ -12,7 +12,7 @@ from app.base import members
 from app.base.models import ConfigKV, DecisionLog, utcnow
 from app.i18n import en
 from app.notifications.models import ChatNotification
-from app.rentals import bookables
+from app.rentals import rentables
 from app.voting.chat import PROPOSE, VOTE
 from app.voting.chat_proposal import agrees
 from app.voting.models import Proposal
@@ -28,7 +28,7 @@ def ben(db, log_signer):
     db.add(ConfigKV(key="voting", value_json=VOTING))
     member = members.add_member(db, BEN, "Ben", (), signer=log_signer)
     members.add_member(db, f"@anna:{SERVER}", "Anna", (), signer=log_signer)
-    bookables.create(db, bookables.ThingSpec(name="Theatre", type="space"))
+    rentables.create(db, rentables.ThingSpec(name="Theatre", type="space"))
     db.commit()
     return member
 
@@ -159,10 +159,10 @@ def test_a_member_deactivated_meanwhile_opens_nothing(client, db, fake_llm, ben)
 
 def test_asking_for_the_same_thing_twice_means_another_look(client, db, fake_llm, ben):
     """Found live: COMMONS asked five times when the member needs the theatre."""
-    fake_llm.picks("book", bookable="Theatre")
-    when = en.CHAT_BOOK_WHEN.format(name="Theatre")
+    fake_llm.picks("rent", rentable="Theatre")
+    when = en.CHAT_RENT_WHEN.format(name="Theatre")
     assert say(client, "if we should buy another theatre") == when
-    fake_llm.picks("book", bookable="Theatre")
+    fake_llm.picks("rent", rentable="Theatre")
     picks(fake_llm)
     assert QUESTION in say(client, "no, a vote on buying another theatre", [("assistant", when)])
     assert fake_llm.calls[-1] != fake_llm.calls[-2]
@@ -191,9 +191,9 @@ def test_a_vote_on_something_else_is_no_ballot(client, db, fake_llm, log_signer,
 
 def test_a_thing_nobody_mentioned_is_not_asked_about(client, db, fake_llm, ben):
     """Found with the real model: "half a cubic metre" of firewood became a wood splitter."""
-    bookables.create(db, bookables.ThingSpec(name="Wood splitter", type="tool"))
+    rentables.create(db, rentables.ThingSpec(name="Wood splitter", type="tool"))
     db.commit()
-    fake_llm.picks("book", bookable="Wood splitter")
+    fake_llm.picks("rent", rentable="Wood splitter")
     fake_llm.says("Of firewood?")
     assert say(client, "half a cubic metre") == "Of firewood?"
 

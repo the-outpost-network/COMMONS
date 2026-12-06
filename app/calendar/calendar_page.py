@@ -2,9 +2,9 @@
 
 Everything goes through `app.rentals.rentals` as the signed-in member, with the same
 checks as chat: the overlap refusal names who has the thing, members change,
-give back and cancel only their own bookings, and an admin's change or cancel
-of someone else's booking is signed into the decision log. Every POST needs the
-CSRF token and redirects afterwards, so reloading never books twice.
+give back and cancel only their own rentals, and an admin's change or cancel
+of someone else's rental is signed into the decision log. Every POST needs the
+CSRF token and redirects afterwards, so reloading never rents twice.
 
 The one public route is the ICS file, `/calendar/ics/<token>.ics`: calendar
 apps can't sign in, so the secret token is the permission (app.calendar.phone_calendar).
@@ -28,9 +28,9 @@ from app.base.ratelimit import RateLimiter, client_ip
 from app.base.textfmt import web_time, when_range
 from app.calendar import calendar_view, phone_calendar
 from app.i18n import en
-from app.rentals import bookables
+from app.rentals import rentables
 from app.rentals import rentals as cal
-from app.rentals.models import Booking
+from app.rentals.models import Rental
 from app.rentals.permissions import CHANGE_OTHERS_RENTALS, MANAGE_RENTABLES
 
 router = APIRouter(prefix="/calendar")
@@ -70,9 +70,9 @@ def _parse(raw: str, tz: ZoneInfo, what: str) -> datetime | None:
     try:
         local = datetime.fromisoformat(raw)
     except ValueError:
-        raise cal.BookingError(en.CAL_BAD_TIME.format(what=what)) from None
+        raise cal.RentalError(en.CAL_BAD_TIME.format(what=what)) from None
     if local.tzinfo is not None:
-        raise cal.BookingError(en.CAL_BAD_TIME.format(what=what))
+        raise cal.RentalError(en.CAL_BAD_TIME.format(what=what))
     return local.replace(tzinfo=tz)
 
 
@@ -85,11 +85,11 @@ async def _submitted(request: Request) -> dict[str, str]:
     return out
 
 
-def _booking(db: DB, booking_id: int) -> Booking:
-    booking = cal.get(db, booking_id)
-    if booking is None:
+def _rental(db: DB, rental_id: int) -> Rental:
+    rental = cal.get(db, rental_id)
+    if rental is None:
         raise HTTPException(status_code=404)
-    return booking
+    return rental
 
 
 def _is_admin(current: CurrentSession) -> bool:
@@ -110,13 +110,13 @@ def calendar_page(
     type: str | None = None,
     thing: str | None = None,
 ) -> Response:
-    """Members: month or week view of all bookings, filterable by type or thing."""
+    """Members: month or week view of all rentals, filterable by type or thing."""
     tz = community.timezone(db)
     now = utcnow()
     kind = view if view in calendar_view.VIEWS else "month"
     anchor = calendar_view.parse_day(day, now.astimezone(tz).date())
     flt = calendar_view.make_filter(db, type, thing)
-    things = bookables.list_active(db)
+    things = rentables.list_active(db)
     return _render(
         request,
         current,
@@ -133,11 +133,11 @@ def calendar_page(
     )
 
 
-# --- booking ---------------------------------------------------------------------
+# --- rental ---------------------------------------------------------------------
 
 
 def _clash(db, current: CurrentSession, e: cal.Conflict) -> tuple[str, dict | None]:
-    """The refusal for a clash, naming the booking in the way (every member can see
+    """The refusal for a clash, naming the rental in the way (every member can see
     it anyway), and a link to its day in the calendar, filtered to the thing."""
     if not e.blocking:
         return _sentence(str(e)), None
@@ -148,17 +148,17 @@ def _clash(db, current: CurrentSession, e: cal.Conflict) -> tuple[str, dict | No
         text = _sentence(str(e))
     else:
         when = when_range(b.starts_at, b.ends_at, tz)
-        text = en.CAL_CONFLICT.format(name=b.bookable.name, who=who, when=when)
+        text = en.CAL_CONFLICT.format(name=b.rentable.name, who=who, when=when)
     day = b.starts_at.astimezone(tz).date()
     link = {
-        "href": f"/calendar?view=week&day={day.isoformat()}&thing={quote(b.bookable.slug)}",
+        "href": f"/calendar?view=week&day={day.isoformat()}&thing={quote(b.rentable.slug)}",
         "text": en.CAL_CONFLICT_SEE.format(day=f"{day.day} {day.strftime('%b')}"),
     }
     return text, link
 
 
 def _new_form(request, db, current, form, error=None, status=200, clash=None) -> Response:
-    things = bookables.list_active(db)
+    things = rentables.list_active(db)
     return _render(
         request,
         current,
@@ -172,15 +172,15 @@ def _new_form(request, db, current, form, error=None, status=200, clash=None) ->
         things=things,
         admins=[] if things else admin_names(db),
         may_add_things=current.member.may(MANAGE_RENTABLES),
-        open_hours=bookables.settings(db).open_booking_hours,
+        open_hours=rentables.settings(db).open_rental_hours,
     )
 
 
 @router.get("/new")
-def new_booking(
+def new_rental(
     request: Request, db: DB, current: SignedIn, thing: str | None = None, day: str | None = None
 ) -> Response:
-    """Members: the booking form, optionally with a thing and a day filled in."""
+    """Members: the rental form, optionally with a thing and a day filled in."""
     tz = community.timezone(db)
     start = ""
     if day:
@@ -191,19 +191,19 @@ def new_booking(
     return _new_form(request, db, current, form)
 
 
-@router.post("/bookings")
-async def create_booking(request: Request, db: DB, current: CsrfChecked) -> Response:
-    """Members: book a thing as themselves (same rules as chat)."""
+@router.post("/rentals")
+async def create_rental(request: Request, db: DB, current: CsrfChecked) -> Response:
+    """Members: rent a thing as themselves (same rules as chat)."""
     form = await _submitted(request)
     tz = community.timezone(db)
-    thing = bookables.by_slug(db, form["thing"]) if form["thing"] else None
+    thing = rentables.by_slug(db, form["thing"]) if form["thing"] else None
     if thing is None or not thing.is_active:
         return _new_form(request, db, current, form, en.CAL_PICK_THING, 400)
     now = utcnow()
     try:
         starts_at = _parse(form["start"], tz, "start") or now
         ends_at = _parse(form["end"], tz, "end")
-        booking = cal.book(
+        rental = cal.rent(
             db,
             current.member,
             thing,
@@ -218,29 +218,29 @@ async def create_booking(request: Request, db: DB, current: CsrfChecked) -> Resp
         text, link = _clash(db, current, e)
         db.rollback()
         return _new_form(request, db, current, form, text, 409, clash=link)
-    except cal.BookingError as e:
+    except cal.RentalError as e:
         db.rollback()
         return _new_form(request, db, current, form, _sentence(str(e)), 400)
     db.commit()
-    return RedirectResponse(f"/calendar/bookings/{booking.id}?done=booked", status_code=303)
+    return RedirectResponse(f"/calendar/rentals/{rental.id}?done=rented", status_code=303)
 
 
 def _error_field(error: str) -> str | None:
     """Which form field a shown error is about, so the page marks that field; None
-    for errors about the booking as a whole (e.g. a clash with another booking)."""
+    for errors about the rental as a whole (e.g. a clash with another rental)."""
     for name in ("start", "end", "note", "destination", "reason"):
-        # CAL_BAD_TIME, BOOKING_TEXT_TOO_LONG, BOOKING_ONE_LINE: "The note can be ..."
+        # CAL_BAD_TIME, RENTAL_TEXT_TOO_LONG, RENTAL_ONE_LINE: "The note can be ..."
         if error.startswith(f"The {name} "):
             return name
     fields = {
         en.CAL_PICK_THING: "thing",
-        en.BOOKING_IN_THE_PAST: "start",
-        en.BOOKING_TOO_FAR: "start",
-        en.BOOKING_START_FIXED: "start",
-        en.BOOKING_END_BEFORE_START: "end",
-        en.BOOKING_END_IN_THE_PAST: "end",
-        en.BOOKING_DESTINATION_VEHICLES: "destination",
-        en.BOOKING_NEEDS_REASON: "reason",
+        en.RENTAL_IN_THE_PAST: "start",
+        en.RENTAL_TOO_FAR: "start",
+        en.RENTAL_START_FIXED: "start",
+        en.RENTAL_END_BEFORE_START: "end",
+        en.RENTAL_END_IN_THE_PAST: "end",
+        en.RENTAL_DESTINATION_VEHICLES: "destination",
+        en.RENTAL_NEEDS_REASON: "reason",
     }
     return next((f for msg, f in fields.items() if _sentence(msg) == error), None)
 
@@ -249,133 +249,131 @@ def _sentence(message: str) -> str:
     return message[:1].upper() + message[1:] + ("" if message.endswith(".") else ".")
 
 
-def _booking_page(
-    request, db, current, booking, *, form=None, error=None, done=None, status=200, clash=None
+def _rental_page(
+    request, db, current, rental, *, form=None, error=None, done=None, status=200, clash=None
 ) -> Response:
     tz = community.timezone(db)
     now = utcnow()
-    own = booking.user_id == current.member.id
+    own = rental.user_id == current.member.id
     is_admin = _is_admin(current)
-    open_ = booking.cancelled_at is None and booking.returned_at is None
-    started = booking.starts_at <= now
+    open_ = rental.cancelled_at is None and rental.returned_at is None
+    started = rental.starts_at <= now
     if form is None:
         form = {
-            "start": _local(booking.starts_at, tz),
-            "end": _local(booking.ends_at, tz),
-            "note": booking.note or "",
-            "destination": booking.destination or "",
+            "start": _local(rental.starts_at, tz),
+            "end": _local(rental.ends_at, tz),
+            "note": rental.note or "",
+            "destination": rental.destination or "",
             "reason": "",
         }
     return _render(
         request,
         current,
-        "calendar_booking.html",
+        "calendar_rental.html",
         status,
-        title=en.CAL_BOOKING_TITLE.format(name=booking.bookable.name),
-        b=booking,
+        title=en.CAL_RENTAL_TITLE.format(name=rental.rentable.name),
+        b=rental,
         form=form,
         error=error,
         clash=clash,
         bad=_error_field(error) if error else None,
         done=en.CAL_DONE.get(done or ""),
-        when=when_range(booking.starts_at, booking.ends_at, tz),
+        when=when_range(rental.starts_at, rental.ends_at, tz),
         can_change=open_ and (own or is_admin),
         can_return=open_ and own and started,
         can_cancel=open_ and own and not started,
         can_admin_cancel=open_ and is_admin and not own,
         started=started,
-        holding=calendar_view.is_holding(booking, now),
-        late=calendar_view.is_late(booking, now),
+        holding=calendar_view.is_holding(rental, now),
+        late=calendar_view.is_late(rental, now),
         tz=tz,
-        open_hours=bookables.settings(db).open_booking_hours,
+        open_hours=rentables.settings(db).open_rental_hours,
     )
 
 
-@router.get("/bookings/{booking_id}")
-def booking_page(
-    request: Request, db: DB, current: SignedIn, booking_id: int, done: str | None = None
+@router.get("/rentals/{rental_id}")
+def rental_page(
+    request: Request, db: DB, current: SignedIn, rental_id: int, done: str | None = None
 ) -> Response:
-    """Members: one booking; its member (and admins) can change it here."""
-    return _booking_page(request, db, current, _booking(db, booking_id), done=done)
+    """Members: one rental; its member (and admins) can change it here."""
+    return _rental_page(request, db, current, _rental(db, rental_id), done=done)
 
 
-def _done(booking: Booking, what: str) -> Response:
-    return RedirectResponse(f"/calendar/bookings/{booking.id}?done={what}", status_code=303)
+def _done(rental: Rental, what: str) -> Response:
+    return RedirectResponse(f"/calendar/rentals/{rental.id}?done={what}", status_code=303)
 
 
-@router.post("/bookings/{booking_id}")
-async def change_booking(
-    request: Request, db: DB, current: CsrfChecked, booking_id: int
-) -> Response:
-    """Members: change their own booking; admins anyone's (logged)."""
-    booking = _booking(db, booking_id)
+@router.post("/rentals/{rental_id}")
+async def change_rental(request: Request, db: DB, current: CsrfChecked, rental_id: int) -> Response:
+    """Members: change their own rental; admins anyone's (logged)."""
+    rental = _rental(db, rental_id)
     form = await _submitted(request)
     tz = community.timezone(db)
     now = utcnow()
     changes: dict = {"note": form["note"] or None}
-    if booking.bookable.type == "vehicle":
+    if rental.rentable.type == "vehicle":
         changes["destination"] = form["destination"] or None
     try:
-        if booking.starts_at > now:
-            changes["starts_at"] = _parse(form["start"], tz, "start") or booking.starts_at
+        if rental.starts_at > now:
+            changes["starts_at"] = _parse(form["start"], tz, "start") or rental.starts_at
         changes["ends_at"] = _parse(form["end"], tz, "end")
         cal.change(
-            db, current.member, booking, signer=request.app.state.log_signer, now=now, **changes
+            db, current.member, rental, signer=request.app.state.log_signer, now=now, **changes
         )
     except cal.NotAllowed as e:
         db.rollback()
         raise HTTPException(status_code=403, detail=_sentence(str(e))) from None
-    except cal.BookingError as e:
+    except cal.RentalError as e:
         text, link = _clash(db, current, e) if isinstance(e, cal.Conflict) else (None, None)
         db.rollback()
         status = 409 if isinstance(e, cal.Conflict) else 400
-        return _booking_page(
-            request, db, current, _booking(db, booking_id), form=form,
+        return _rental_page(
+            request, db, current, _rental(db, rental_id), form=form,
             error=text or _sentence(str(e)), status=status, clash=link,
         )  # fmt: skip
     db.commit()
-    return _done(booking, "changed")
+    return _done(rental, "changed")
 
 
-@router.post("/bookings/{booking_id}/return")
-def return_booking(request: Request, db: DB, current: CsrfChecked, booking_id: int):
-    """Members: give back their own started booking."""
-    booking = _booking(db, booking_id)
+@router.post("/rentals/{rental_id}/return")
+def return_rental(request: Request, db: DB, current: CsrfChecked, rental_id: int):
+    """Members: give back their own started rental."""
+    rental = _rental(db, rental_id)
     try:
-        cal.return_item(db, current.member, booking)
+        cal.return_item(db, current.member, rental)
     except cal.NotAllowed as e:
         db.rollback()
         raise HTTPException(status_code=403, detail=_sentence(str(e))) from None
-    except cal.BookingError as e:
+    except cal.RentalError as e:
         db.rollback()
-        return _booking_page(request, db, current, booking, error=_sentence(str(e)), status=400)
+        return _rental_page(request, db, current, rental, error=_sentence(str(e)), status=400)
     db.commit()
-    return _done(booking, "returned")
+    return _done(rental, "returned")
 
 
-@router.post("/bookings/{booking_id}/cancel")
-async def cancel_booking(request: Request, db: DB, current: CsrfChecked, booking_id: int):
-    """Members: cancel their own booking before it starts. Admins: anyone's, with a
+@router.post("/rentals/{rental_id}/cancel")
+async def cancel_rental(request: Request, db: DB, current: CsrfChecked, rental_id: int):
+    """Members: cancel their own rental before it starts. Admins: anyone's, with a
     reason (logged)."""
-    booking = _booking(db, booking_id)
+    rental = _rental(db, rental_id)
     form = await _submitted(request)
     try:
-        if booking.user_id == current.member.id:
-            cal.cancel(db, current.member, booking)
+        if rental.user_id == current.member.id:
+            cal.cancel(db, current.member, rental)
         else:
             cal.admin_cancel(
-                db, current.member, booking, form["reason"], request.app.state.log_signer
+                db, current.member, rental, form["reason"], request.app.state.log_signer
             )
     except cal.NotAllowed as e:
         db.rollback()
         raise HTTPException(status_code=403, detail=_sentence(str(e))) from None
-    except cal.BookingError as e:
+    except cal.RentalError as e:
         db.rollback()
-        return _booking_page(
-            request, db, current, booking, form=None, error=_sentence(str(e)), status=400
+        return _rental_page(
+            request, db, current, rental, form=None, error=_sentence(str(e)), status=400
         )
     db.commit()
-    return _done(booking, "cancelled")
+    return _done(rental, "cancelled")
 
 
 # --- phone calendar --------------------------------------------------------------
@@ -434,7 +432,7 @@ def revoke_phone_link(request: Request, db: DB, current: CsrfChecked):
 
 @router.get("/ics/{token}.ics")
 def ics_feed(request: Request, db: DB, token: str) -> Response:
-    """Public: a member's bookings for their phone calendar; the secret token is the
+    """Public: a member's rentals for their phone calendar; the secret token is the
     permission (revocable, stored only as a hash, kept out of the access log)."""
     limiter: RateLimiter = request.app.state.ics_limiter
     if not limiter.allow(client_ip(request)):
@@ -452,3 +450,14 @@ def ics_feed(request: Request, db: DB, token: str) -> Response:
             "Content-Disposition": 'inline; filename="commons.ics"',
         },
     )
+
+
+# Pages had these addresses before rentals had their name; saved links still work.
+old_addresses = APIRouter()
+
+
+@old_addresses.get("/calendar/bookings{rest:path}")
+def moved(request: Request, rest: str) -> Response:
+    """Public: an old address, sent on to the page it moved to."""
+    query = f"?{request.url.query}" if request.url.query else ""
+    return RedirectResponse(f"/calendar/rentals{rest}{query}", status_code=301)

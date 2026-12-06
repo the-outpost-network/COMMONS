@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from pydantic import AfterValidator, Field
+from pydantic import AfterValidator, BeforeValidator, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -18,9 +18,16 @@ from app.base import decision_log
 from app.base.community import Description, FileSection, Name, Slug, Strict, unique_slugs
 from app.base.models import utcnow
 
+# Files written before rentals had their name count "bookings_honoured".
+OLD_COUNTERS = {"bookings_honoured": "rentals_honoured"}
+
+
+def _current_counter(v: Any) -> Any:
+    return OLD_COUNTERS.get(v, v) if isinstance(v, str) else v
+
 
 class BadgeRuleSpec(Strict):
-    count: BadgeCounter
+    count: Annotated[BadgeCounter, BeforeValidator(_current_counter)]
     min: Annotated[int, Field(ge=1)]
 
 

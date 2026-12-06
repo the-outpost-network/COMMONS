@@ -13,7 +13,7 @@ from tests.conftest import SERVER, VOTING, sign_in
 
 from app.base import community, members, permissions
 from app.base.models import ConfigKV, Role, RolePermission, User, utcnow
-from app.rentals import bookables
+from app.rentals import rentables
 from app.rentals import rentals as calendar
 from app.rentals.rentals import NotAllowed as RentalNotAllowed
 from app.resources import categories, ledger
@@ -55,7 +55,7 @@ def water(db):
 
 @pytest.fixture
 def saw(db):
-    return bookables.create(db, bookables.ThingSpec(name="Saw", type="tool"))
+    return rentables.create(db, rentables.ThingSpec(name="Saw", type="tool"))
 
 
 def reload(db, m: User) -> User:
@@ -145,7 +145,7 @@ def test_a_visitor_logs_and_rents_but_does_not_vote_or_propose(
     assert vera.role_names == {"visitor"}
     ledger.add_entry(db, vera, water, "reading", 100, channel="web")
     start = utcnow() + timedelta(days=1)
-    calendar.book(db, vera, saw, start, start + timedelta(hours=1), channel="web")
+    calendar.rent(db, vera, saw, start, start + timedelta(hours=1), channel="web")
     with pytest.raises(VoteNotAllowed, match="may not start a vote"):
         open_vote(db, vera, log_signer)
     p = open_vote(db, ada, log_signer)
@@ -175,7 +175,7 @@ def test_a_role_ends_by_itself(db, vera, water, saw):
         ledger.add_entry(db, vera, water, "reading", 100, channel="web")
     start = utcnow() + timedelta(days=1)
     with pytest.raises(RentalNotAllowed):
-        calendar.book(db, vera, saw, start, start + timedelta(hours=1), channel="web")
+        calendar.rent(db, vera, saw, start, start + timedelta(hours=1), channel="web")
 
 
 def test_a_stay_is_extended_by_giving_the_role_again(db, ada, vera, log_signer):

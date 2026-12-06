@@ -26,6 +26,9 @@ PUBLIC = {
     ("GET", "/join/{code}"),
     # Phone calendars can't sign in; the secret token in the address is the permission.
     ("GET", "/calendar/ics/{token}.ics"),
+    # Addresses from before rentals had their name only redirect to the guarded pages.
+    ("GET", "/admin/bookable{rest:path}"),
+    ("GET", "/calendar/bookings{rest:path}"),
 }
 
 
@@ -123,12 +126,16 @@ SETTINGS_RIGHTS = {
     "/admin/members": MANAGE_MEMBERS,
     "/admin/invites": MANAGE_MEMBERS,
     "/admin/resources": MANAGE_RESOURCES,
-    "/admin/bookable": MANAGE_RENTABLES,
+    "/admin/rentable": MANAGE_RENTABLES,
 }
 
 
 def test_settings_pages_need_their_right(app):
-    admin_routes = [r for r in routes(app) if r.path.startswith("/admin")]
+    admin_routes = [
+        r
+        for r in routes(app)
+        if r.path.startswith("/admin") and not {(m, r.path) for m in r.methods} <= PUBLIC
+    ]
     assert admin_routes
     for route in admin_routes:
         (prefix,) = [p for p in SETTINGS_RIGHTS if route.path.startswith(p)]
