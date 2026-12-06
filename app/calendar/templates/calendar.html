@@ -8,7 +8,7 @@
 {% macro item(i, full=false) -%}
   {% set b = i.booking %}
   {# Your own bookings say "you" where the booker's name goes. #}
-  {% set mine = b.member_id == current.member.id %}
+  {% set mine = b.user_id == current.member.id %}
   {% set booker = en.CAL_YOU if mine else who(b.member) %}
   {# A real end only: given back, or an end that isn't overdue. An open booking's
      hold window (blocks_until) is not a return time, so it never shows as one. #}

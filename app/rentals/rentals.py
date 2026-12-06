@@ -37,11 +37,12 @@ from app.base import decision_log
 from app.base.community import timezone
 from app.base.events import Event, publish
 from app.base.members import member_name
-from app.base.models import Member, utcnow
+from app.base.models import User, utcnow
 from app.base.textfmt import when_range
 from app.i18n import en
 from app.rentals import bookables
 from app.rentals.models import BOOKING_CHANNELS, OVERLAP_CONSTRAINT, Bookable, Booking
+from app.rentals.permissions import CHANGE_OTHERS_RENTALS, RENT
 
 MAX_AHEAD = timedelta(days=2 * 366)
 # "Now" in a chat message is a little in the past by the time it is booked.
@@ -83,9 +84,11 @@ class Availability:
 # --- checks --------------------------------------------------------------------
 
 
-def _check_member(member: Member) -> None:
+def _check_member(member: User) -> None:
     if not member.is_active:
         raise NotAllowed(en.BOOKING_DEACTIVATED)
+    if not member.may(RENT):
+        raise NotAllowed(en.BOOKING_NOT_ALLOWED)
 
 
 def _check_channel(channel: str) -> None:
@@ -150,13 +153,14 @@ def _still_open(booking: Booking) -> None:
         raise BookingError(en.BOOKING_RETURNED)
 
 
-def _is_admin(member: Member) -> bool:
-    return "admin" in member.role_names
+def _is_admin(member: User) -> bool:
+    """May change, return or cancel anyone's rental (admins, unless the community changed that)."""
+    return member.may(CHANGE_OTHERS_RENTALS)
 
 
-def _own(booking: Booking, member: Member) -> None:
+def _own(booking: Booking, member: User) -> None:
     _check_member(member)
-    if booking.member_id != member.id:
+    if booking.user_id != member.id:
         raise NotAllowed(en.BOOKING_ONLY_YOURS)
 
 
@@ -243,7 +247,7 @@ def _event(kind: str, booking: Booking, **extra) -> Event:
         {
             "booking_id": booking.id,
             "bookable_id": booking.bookable_id,
-            "member_id": booking.member_id,
+            "member_id": booking.user_id,
             "starts_at": _iso(booking.starts_at),
             "ends_at": _iso(booking.ends_at),
             "channel": booking.channel,
@@ -293,7 +297,7 @@ def _still_with(db: Session, booking: Booking, now: datetime) -> list[int]:
 
 def book(
     db: Session,
-    member: Member,
+    member: User,
     thing: Bookable,
     starts_at: datetime,
     ends_at: datetime | None = None,
@@ -311,7 +315,7 @@ def book(
     _check_times(starts_at, ends_at, now)
     booking = Booking(
         bookable=thing,
-        member_id=member.id,
+        user_id=member.id,
         starts_at=starts_at,
         ends_at=ends_at,
         blocks_until=_blocks_until(db, starts_at, ends_at),
@@ -345,7 +349,7 @@ def _details(booking: Booking) -> dict[str, str | None]:
 
 def change(
     db: Session,
-    actor: Member,
+    actor: User,
     booking: Booking,
     *,
     starts_at: datetime | object = _UNSET,
@@ -362,7 +366,7 @@ def change(
     """
     now = now or utcnow()
     _check_member(actor)
-    by_admin = booking.member_id != actor.id
+    by_admin = booking.user_id != actor.id
     if by_admin and not _is_admin(actor):
         raise NotAllowed(en.BOOKING_ONLY_YOURS)
     if by_admin and signer is None:
@@ -407,7 +411,7 @@ def change(
             {
                 "booking_id": booking.id,
                 "bookable": thing.slug,
-                "member_id": booking.member_id,
+                "member_id": booking.user_id,
                 "old": old,
                 "new": new,
             },
@@ -428,7 +432,7 @@ def change(
 
 
 def return_item(
-    db: Session, member: Member, booking: Booking, *, now: datetime | None = None
+    db: Session, member: User, booking: Booking, *, now: datetime | None = None
 ) -> Booking:
     """Give back `member`'s own started booking.
 
@@ -461,7 +465,7 @@ def return_item(
     return booking
 
 
-def cancel(db: Session, member: Member, booking: Booking, *, now: datetime | None = None) -> None:
+def cancel(db: Session, member: User, booking: Booking, *, now: datetime | None = None) -> None:
     """Cancel `member`'s own booking before it starts (after that: give it back)."""
     now = now or utcnow()
     _own(booking, member)
@@ -476,7 +480,7 @@ def cancel(db: Session, member: Member, booking: Booking, *, now: datetime | Non
 
 def admin_cancel(
     db: Session,
-    admin: Member,
+    admin: User,
     booking: Booking,
     reason: str,
     signer: decision_log.Signer,
@@ -503,7 +507,7 @@ def admin_cancel(
         {
             "booking_id": booking.id,
             "bookable": booking.bookable.slug,
-            "member_id": booking.member_id,
+            "member_id": booking.user_id,
             "starts_at": _iso(booking.starts_at),
             "ends_at": _iso(booking.ends_at),
             "reason": reason,

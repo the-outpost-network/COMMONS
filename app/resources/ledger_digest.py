@@ -22,6 +22,10 @@ from app.base.anchors import DailySeal, day_bounds
 from app.resources.models import ResourceEntry
 
 DIGEST = "ledger.digest"
+# Digest field -> entry column, where the column was renamed after digests were
+# signed: the name in the digest stays, so earlier days still verify.
+COLUMNS = {"member_id": "user_id"}
+
 # What a digest covers, per entry. Changing it changes every later digest: add a
 # new field only together with a `version` bump in the payload.
 DIGEST_FIELDS = (
@@ -47,7 +51,7 @@ def _ts(value: datetime | None) -> str | None:
 
 def entry_record(e: ResourceEntry) -> dict[str, Any]:
     """One entry as the digest hashes it: exactly `DIGEST_FIELDS`."""
-    record = {name: getattr(e, name) for name in DIGEST_FIELDS}
+    record = {name: getattr(e, COLUMNS.get(name, name)) for name in DIGEST_FIELDS}
     for name in ("occurred_at", "created_at", "edited_at"):
         record[name] = _ts(record[name])
     return record

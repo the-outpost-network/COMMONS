@@ -117,7 +117,7 @@ def test_rule_logs_as_the_sender_without_the_model(client, db, nora, resources, 
     finally:
         stop()
     (e,) = entries(db)
-    assert (e.entry_type, e.amount, e.member_id, e.channel) == ("use", 2, nora.id, "matrix")
+    assert (e.entry_type, e.amount, e.user_id, e.channel) == ("use", 2, nora.id, "matrix")
     assert text.startswith("Logged: Firewood used 2 m³, by Nora, ")
     assert "Firewood is now at -2 m³." in text  # counted from 0: no reading yet
     assert en.LOG_FROM_ZERO.format(name="firewood") in text
@@ -326,7 +326,7 @@ def test_the_sender_is_always_the_member(client, db, nora, resources, fake_llm):
     model_says(fake_llm, resource="water", entry_type="reading", amount=900)
     say(client, "water says 900 on the gauge", sender=NORA)
     (e,) = entries(db)
-    assert e.member_id == nora.id != adelia.id
+    assert e.user_id == nora.id != adelia.id
 
 
 def test_future_time_is_refused(client, db, nora, resources, fake_llm, monkeypatch):

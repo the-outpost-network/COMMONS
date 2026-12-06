@@ -5,7 +5,7 @@
     <div><h2 class="page-title">{{ en.VOTES_TITLE }}</h2>
       <span class="fs-16">{{ en.VOTES_SUMMARY.format(open=open_ | length, eligible=eligible) }}</span></div>
     <span class="actions">
-      <a class="btn dark" href="/proposals/new">{{ en.VOTES_PROPOSE }}</a>
+      {% if current.member.may("propose") %}<a class="btn dark" href="/proposals/new">{{ en.VOTES_PROPOSE }}</a>{% endif %}
       <a class="btn line" href="#how-voting">{{ en.VOTES_HOW }}</a>
     </span>
   </section>
@@ -17,7 +17,7 @@
       <section class="stack-4" id="open-votes" aria-label="{{ en.VOTES_OPEN }}">
         {% for v in open_ %}{{ vote_card(v, current, "list") }}
         {% else %}
-          <section class="card"><span class="empty">{{ en.VOTES_NONE_OPEN }} <a class="btn" href="/proposals/new">{{ en.VOTES_PROPOSE }}</a></span></section>
+          <section class="card"><span class="empty">{{ en.VOTES_NONE_OPEN }}{% if current.member.may("propose") %} <a class="btn" href="/proposals/new">{{ en.VOTES_PROPOSE }}</a>{% endif %}</span></section>
         {% endfor %}
       </section>
 

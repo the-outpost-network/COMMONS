@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.base import features
 from app.base.events import PENDING, Event
-from app.base.models import DecisionLog, Member, utcnow
+from app.base.models import DecisionLog, User, utcnow
 from app.i18n import en
 from app.notifications.models import EventFeed
 
@@ -31,7 +31,7 @@ SUMMARY_MAX = 500
 NAME = "notifications"
 
 
-def who(member: Member | None) -> str:
+def who(member: User | None) -> str:
     if member is None:
         return en.FEED_SOMEONE
     return member.display_name or member.matrix_user_id.removeprefix("@").split(":", 1)[0]
@@ -39,7 +39,7 @@ def who(member: Member | None) -> str:
 
 def _backup_failed_item(db: Session, e: Event) -> dict[str, Any] | None:
     """A failed nightly backup (app/notifications/backup_alert.py): a message to one admin."""
-    m = db.get(Member, e.data["member_id"])
+    m = db.get(User, e.data["member_id"])
     if m is None:
         return None
     reason = en.BACKUP_FAILED_REASONS.get(e.data["reason"], en.BACKUP_FAILED_REASONS["other"])
@@ -101,9 +101,9 @@ def scope(db: Session) -> str:
 
 
 def _add_row(session: Session, kind: str, made: dict[str, Any]) -> dict[str, Any]:
-    member_id = made.pop("member_id")
+    user_id = made.pop("member_id")
     summary = made.pop("summary")[:SUMMARY_MAX]
-    row = EventFeed(kind=kind, member_id=member_id, summary=summary, data=made, created_at=utcnow())
+    row = EventFeed(kind=kind, user_id=user_id, summary=summary, data=made, created_at=utcnow())
     session.add(row)
     session.flush()
     return item(row)

@@ -40,7 +40,7 @@ from sqlalchemy.orm import Session, object_session
 from app.base import community, members
 from app.base.chat_outcome import Outcome
 from app.base.chat_text import is_question, without_greeting
-from app.base.models import Member
+from app.base.models import User
 from app.base.textfmt import when_range
 from app.i18n import en
 from app.rentals import bookables
@@ -602,13 +602,13 @@ def _resolve(db: Session, req: BookingRequest, text: str) -> Found:
     return find_things(db, text)
 
 
-def open_bookings(db: Session, member: Member, now: datetime) -> list[Booking]:
+def open_bookings(db: Session, member: User, now: datetime) -> list[Booking]:
     """The sender's bookings that aren't over: upcoming, running, or a thing still with them."""
     q = (
         select(Booking)
         .join(Bookable)
         .where(
-            Booking.member_id == member.id,
+            Booking.user_id == member.id,
             Booking.cancelled_at.is_(None),
             Booking.returned_at.is_(None),
             or_(Booking.ends_at.is_(None), Booking.ends_at > now, Bookable.type != "space"),
@@ -618,11 +618,11 @@ def open_bookings(db: Session, member: Member, now: datetime) -> list[Booking]:
     return list(db.scalars(q))
 
 
-def own_lines(db: Session, member: Member, now: datetime, tz: ZoneInfo) -> list[str]:
+def own_lines(db: Session, member: User, now: datetime, tz: ZoneInfo) -> list[str]:
     return [_line(b, tz) for b in open_bookings(db, member, now)]
 
 
-def _mine(db: Session, member: Member, now: datetime, tz: ZoneInfo) -> str:
+def _mine(db: Session, member: User, now: datetime, tz: ZoneInfo) -> str:
     lines = own_lines(db, member, now, tz)
     return en.CHAT_BOOK_MINE.format(lines="\n".join(lines)) if lines else en.CHAT_BOOK_MINE_NONE
 
@@ -670,7 +670,7 @@ def _busy_line(db: Session, thing: Bookable, blocking: list[Booking], tz: ZoneIn
 
 def _offer(
     db: Session,
-    member: Member,
+    member: User,
     thing: Bookable,
     starts_at: datetime,
     ends_at: datetime | None,
@@ -680,7 +680,7 @@ def _offer(
     now: datetime,
 ) -> Outcome:
     tz = community.timezone(db)
-    if blocking and blocking[0].member_id == member.id:
+    if blocking and blocking[0].user_id == member.id:
         return Outcome(
             en.CHAT_BOOK_YOURS_ALREADY.format(
                 name=thing.name, when=_when(blocking[0], tz), lower=thing.name.lower()
@@ -699,7 +699,7 @@ def _offer(
 
 def _book_now(
     db: Session,
-    member: Member,
+    member: User,
     thing: Bookable,
     starts_at: datetime,
     ends_at: datetime | None,
@@ -779,7 +779,7 @@ def _note(text: str, thing: Bookable, found: Found, said_in: str) -> tuple[str |
 
 def _book(
     db: Session,
-    member: Member,
+    member: User,
     req: BookingRequest,
     text: str,
     now: datetime,
@@ -880,7 +880,7 @@ def _grounded(value: str | None, text: str, cue: str) -> str | None:
 
 def _availability(
     db: Session,
-    member: Member,
+    member: User,
     req: BookingRequest,
     text: str,
     now: datetime,
@@ -894,7 +894,7 @@ def _availability(
 
 def _availability_of(
     db: Session,
-    member: Member,
+    member: User,
     thing: Bookable,
     found: Found,
     text: str,
@@ -945,7 +945,7 @@ def _availability_of(
 
 def _pick(
     db: Session,
-    member: Member,
+    member: User,
     req: BookingRequest,
     text: str,
     candidates: list[Booking],
@@ -957,7 +957,7 @@ def _pick(
     tz = community.timezone(db)
     if req.booking_ref is not None:
         b = cal.get(db, req.booking_ref)
-        if b is None or b.member_id != member.id:
+        if b is None or b.user_id != member.id:
             return en.CHAT_BOOK_NOT_YOURS.format(ref=req.booking_ref)
         return b
     found = _resolve(db, req, text)
@@ -977,7 +977,7 @@ def _pick(
     return candidates[0]
 
 
-def _return(db: Session, member: Member, req: BookingRequest, text: str, now: datetime) -> Outcome:
+def _return(db: Session, member: User, req: BookingRequest, text: str, now: datetime) -> Outcome:
     started = [b for b in open_bookings(db, member, now) if b.starts_at <= now]
     picked = _pick(
         db, member, req, text, started, verb="give back", none_msg=en.CHAT_BOOK_NOT_WITH_YOU
@@ -992,7 +992,7 @@ def _return(db: Session, member: Member, req: BookingRequest, text: str, now: da
     return give_back(db, member, picked, now)
 
 
-def give_back(db: Session, member: Member, booking: Booking, now: datetime) -> Outcome:
+def give_back(db: Session, member: User, booking: Booking, now: datetime) -> Outcome:
     try:
         cal.return_item(db, member, booking, now=now)
     except cal.BookingError as e:
@@ -1017,7 +1017,7 @@ def _took(d: timedelta) -> str:
     return f"{hours // 24} days"
 
 
-def _cancel(db: Session, member: Member, req: BookingRequest, text: str, now: datetime) -> Outcome:
+def _cancel(db: Session, member: User, req: BookingRequest, text: str, now: datetime) -> Outcome:
     upcoming = [b for b in open_bookings(db, member, now) if b.starts_at > now]
     picked = _pick(
         db, member, req, text, upcoming, verb="cancel", none_msg=en.CHAT_BOOK_NO_UPCOMING
@@ -1033,9 +1033,9 @@ def _cancel(db: Session, member: Member, req: BookingRequest, text: str, now: da
     return cancel_booking(db, member, picked, now)
 
 
-def cancel_booking(db: Session, member: Member, booking: Booking, now: datetime) -> Outcome:
+def cancel_booking(db: Session, member: User, booking: Booking, now: datetime) -> Outcome:
     tz = community.timezone(db)
-    if booking.starts_at <= now and booking.member_id == member.id:
+    if booking.starts_at <= now and booking.user_id == member.id:
         return Outcome(en.CHAT_BOOK_ALREADY_STARTED.format(name=booking.bookable.name.lower()))
     try:
         cal.cancel(db, member, booking, now=now)
@@ -1049,7 +1049,7 @@ def cancel_booking(db: Session, member: Member, booking: Booking, now: datetime)
     )
 
 
-def _change(db: Session, member: Member, req: BookingRequest, text: str, now: datetime) -> Outcome:
+def _change(db: Session, member: User, req: BookingRequest, text: str, now: datetime) -> Outcome:
     tz = community.timezone(db)
     picked = _pick(
         db,
@@ -1091,7 +1091,7 @@ def _until_only(text: str) -> str:
 
 
 def change_end(
-    db: Session, member: Member, booking: Booking, ends_at: datetime, now: datetime
+    db: Session, member: User, booking: Booking, ends_at: datetime, now: datetime
 ) -> Outcome:
     tz = community.timezone(db)
     try:
@@ -1112,7 +1112,7 @@ def change_end(
 
 def handle(
     db: Session,
-    member: Member,
+    member: User,
     req: BookingRequest,
     text: str,
     now: datetime,
@@ -1145,7 +1145,7 @@ def handle(
     return _book(db, member, req, text, now, earlier)
 
 
-def confirm(db: Session, member: Member, pending: Pending, now: datetime) -> Outcome:
+def confirm(db: Session, member: User, pending: Pending, now: datetime) -> Outcome:
     """The member said yes: do what was offered, with every check again."""
     if pending.kind == "book":
         thing = bookables.get(db, pending.thing_id) if pending.thing_id else None
@@ -1160,7 +1160,7 @@ def confirm(db: Session, member: Member, pending: Pending, now: datetime) -> Out
             db, member, thing, starts_at, pending.ends_at, pending.note, pending.destination, now
         )
     booking = cal.get(db, pending.booking_id) if pending.booking_id else None
-    if booking is None or booking.member_id != member.id:
+    if booking is None or booking.user_id != member.id:
         return Outcome(en.ASSISTANT_NOT_UNDERSTOOD)
     if pending.kind == "return":
         return give_back(db, member, booking, now)

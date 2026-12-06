@@ -34,7 +34,7 @@ from sqlalchemy import Connection, Engine, select, text
 
 from app.base.config import load_settings, read_secret
 from app.base.db import make_engine
-from app.base.models import Member
+from app.base.models import User
 from app.rentals.models import Bookable, Booking
 from app.resources.models import ResourceCategory, ResourceEntry
 
@@ -45,7 +45,7 @@ EXIT_REFUSED = 2
 # printing a 0 that reads like "nobody voted".
 HAS_TABLE = text("SELECT to_regclass(:name) IS NOT NULL")
 PROPOSALS = text("SELECT created_at FROM proposal")
-VOTES = text("SELECT member_id, channel, cast_at, superseded_at FROM vote")
+VOTES = text("SELECT user_id, channel, cast_at, superseded_at FROM vote")
 # community.DEMO_KEY, written by scripts/seed_demo.py. Spelled out so the report
 # also runs, through stdin, in an app image that predates the demo marker.
 IS_DEMO = text("SELECT EXISTS (SELECT 1 FROM config_kv WHERE key = 'demo_data')")
@@ -122,7 +122,7 @@ def collect(
         select(
             ResourceEntry.id,
             ResourceEntry.category_id,
-            ResourceEntry.member_id,
+            ResourceEntry.user_id,
             ResourceEntry.channel,
             ResourceEntry.entry_type,
             ResourceEntry.created_at,
@@ -148,7 +148,7 @@ def collect(
         for r in connection.execute(
             select(
                 Booking.bookable_id,
-                Booking.member_id,
+                Booking.user_id,
                 Booking.channel,
                 Booking.created_at,
                 Booking.cancelled_at,
@@ -206,14 +206,14 @@ def collect(
         if b.archived_at is None or kept or cancelled:
             bookables.append(BookableCount(b.name, b.type, kept, cancelled))
 
-    accounts = connection.execute(select(Member.id).where(Member.deactivated_at.is_(None))).all()
+    accounts = connection.execute(select(User.id).where(User.deactivated_at.is_(None))).all()
     return Report(
         generated_on=today,
         since=since,
         first_use=first_use,
         days_in_use=(today - first_use).days + 1 if first_use else 0,
         days_with_activity=len(days),
-        active_members=len({a.member_id for a in actions}),
+        active_members=len({a.user_id for a in actions}),
         member_accounts=len(accounts),
         categories=categories,
         bookables=bookables,

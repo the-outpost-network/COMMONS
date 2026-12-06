@@ -3,5 +3,5 @@
   <div class="sect-h"><h2 id="h-open-vote">{{ en.VOTES_OPEN_VOTE }}</h2>
     {% if section.data %}<a class="small" href="/proposals">{{ en.VOTES_SEE_ALL }}</a>{% endif %}</div>
   {% if section.data %}{{ vote_card(section.data, current, "board") }}
-  {% else %}<section class="card tight"><span class="empty">{{ en.VOTES_NONE_OPEN }} <a class="btn sm" href="/proposals/new">{{ en.VOTES_PROPOSE }}</a></span></section>{% endif %}
+  {% else %}<section class="card tight"><span class="empty">{{ en.VOTES_NONE_OPEN }}{% if current.member.may("propose") %} <a class="btn sm" href="/proposals/new">{{ en.VOTES_PROPOSE }}</a>{% endif %}</span></section>{% endif %}
 </section>

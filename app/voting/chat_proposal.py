@@ -23,7 +23,7 @@ from app.base import decision_log
 from app.base.chat_outcome import Outcome
 from app.base.chat_text import numbers_in
 from app.base.community import Voting
-from app.base.models import Member
+from app.base.models import User
 from app.i18n import en
 from app.voting import governance, vote_chat
 
@@ -103,7 +103,7 @@ def _amount(value: Any, said: str) -> Decimal | None:
 
 
 def draft(
-    db: Session, member: Member, data: dict[str, Any], said: str, now: datetime, tz: ZoneInfo
+    db: Session, member: User, data: dict[str, Any], said: str, now: datetime, tz: ZoneInfo
 ) -> Outcome:
     """Show the vote as it would open. `said`: the member's own messages in this chat."""
     voting = rules(db)
@@ -154,7 +154,7 @@ def draft(
 
 def open_vote(
     db: Session,
-    member: Member,
+    member: User,
     d: Draft,
     *,
     signer: decision_log.Signer,

@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy.exc import DBAPIError
 
 from app.base.db import make_engine, make_sessionmaker
-from app.base.models import Member
+from app.base.models import User
 from app.rentals.models import Bookable, Booking
 from app.resources.models import ResourceCategory, ResourceEntry
 
@@ -37,7 +37,7 @@ def report_module():
 def entry(category, member, kind="reading", *, at=DAY_1, channel="matrix", **fields):
     return ResourceEntry(
         category_id=category.id,
-        member_id=member.id,
+        user_id=member.id,
         channel=channel,
         entry_type=kind,
         amount=fields.pop("amount", 10.0),
@@ -50,7 +50,7 @@ def entry(category, member, kind="reading", *, at=DAY_1, channel="matrix", **fie
 def booking(thing, member, *, at=DAY_1, channel="web", **fields):
     return Booking(
         bookable_id=thing.id,
-        member_id=member.id,
+        user_id=member.id,
         starts_at=at + timedelta(days=30),
         blocks_until=at + timedelta(days=30, hours=2),
         channel=channel,
@@ -63,10 +63,10 @@ def booking(thing, member, *, at=DAY_1, channel="web", **fields):
 def box(clean_db):
     """Sam logs and books; Una's only entry is undone; Cy's only booking cancelled."""
     with make_sessionmaker(clean_db)() as db, db.begin():
-        sam = Member(matrix_user_id="@sam:example.test", display_name="Secret Sam")
-        una = Member(matrix_user_id="@una:example.test", display_name="Una")
-        cy = Member(matrix_user_id="@cy:example.test", display_name="Cy")
-        idle = Member(matrix_user_id="@idle:example.test", display_name="Idle")
+        sam = User(matrix_user_id="@sam:example.test", display_name="Secret Sam")
+        una = User(matrix_user_id="@una:example.test", display_name="Una")
+        cy = User(matrix_user_id="@cy:example.test", display_name="Cy")
+        idle = User(matrix_user_id="@idle:example.test", display_name="Idle")
         water = ResourceCategory(slug="water", name="Water", unit="l", kind="stock")
         wood = ResourceCategory(slug="wood", name="Firewood", unit="m3", kind="stock")
         old = ResourceCategory(
@@ -129,7 +129,7 @@ def test_a_later_correction_brings_an_undone_entry_back(report_module, box):
         db.add(
             ResourceEntry(
                 category_id=undo.category_id,
-                member_id=undo.member_id,
+                user_id=undo.user_id,
                 channel="matrix",
                 entry_type="correction",
                 amount=5.0,
@@ -156,7 +156,7 @@ def test_since_leaves_out_setup_days(report_module, box):
 def test_days_are_local_days(report_module, clean_db):
     # 23:30 UTC on the 10th is already the 11th in Stockholm.
     with make_sessionmaker(clean_db)() as db, db.begin():
-        sam = Member(matrix_user_id="@sam:example.test")
+        sam = User(matrix_user_id="@sam:example.test")
         water = ResourceCategory(slug="water", name="Water", unit="l", kind="stock")
         db.add_all([sam, water])
         db.flush()
@@ -193,17 +193,17 @@ def test_counts_proposals_and_votes_once_they_exist(report_module, box):
     with box.begin() as connection:
         connection.exec_driver_sql("CREATE TABLE proposal (id int, created_at timestamptz)")
         connection.exec_driver_sql(
-            "CREATE TABLE vote (member_id int, channel text, cast_at timestamptz, "
+            "CREATE TABLE vote (user_id int, channel text, cast_at timestamptz, "
             "superseded_at timestamptz)"
         )
         connection.exec_driver_sql("INSERT INTO proposal VALUES (1, '2026-11-15T09:00Z')")
         connection.exec_driver_sql(
             "INSERT INTO vote SELECT id, 'matrix', '2026-11-15T09:00Z', '2026-11-15T10:00Z' "
-            "FROM member WHERE matrix_user_id = '@una:example.test'"
+            "FROM \"user\" WHERE matrix_user_id = '@una:example.test'"
         )
         connection.exec_driver_sql(
             "INSERT INTO vote SELECT id, 'matrix', '2026-11-15T10:00Z', NULL "
-            "FROM member WHERE matrix_user_id = '@una:example.test'"
+            "FROM \"user\" WHERE matrix_user_id = '@una:example.test'"
         )
     r = report(report_module, box)
     assert (r.proposals, r.votes_current, r.votes_changed) == (1, 1, 1)
@@ -255,4 +255,4 @@ def test_the_transaction_cannot_write(report_module, box):
         pytest.raises(DBAPIError, match="read-only transaction"),
         report_module.read_only(box) as connection,
     ):
-        connection.exec_driver_sql("UPDATE member SET display_name = 'x'")
+        connection.exec_driver_sql("UPDATE \"user\" SET display_name = 'x'")

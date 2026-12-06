@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.base.chat_outcome import Outcome
 from app.base.chat_text import is_question, numbers_in, without_greeting
-from app.base.models import Member
+from app.base.models import User
 from app.base.textfmt import number
 from app.i18n import en
 from app.resources import categories, ledger, units
@@ -246,7 +246,7 @@ def _names(cats: list[ResourceCategory]) -> str:
 # --- acting -----------------------------------------------------------------------
 
 
-def log(db: Session, member: Member, req: LogRequest, *, now: datetime, tz: ZoneInfo) -> Outcome:
+def log(db: Session, member: User, req: LogRequest, *, now: datetime, tz: ZoneInfo) -> Outcome:
     """Log `req` as `member` and say what happened (or ask what's missing)."""
     if req.about_someone_else:
         return Outcome(en.LOG_ONLY_YOURS)

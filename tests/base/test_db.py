@@ -1,16 +1,55 @@
 """Database settings and table invariants."""
 
 from datetime import datetime
+from pathlib import Path
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError, StatementError
 
 from app.base import community, members
 from app.base.db import make_engine, make_sessionmaker, upgrade_database
-from app.base.models import AuthEvent, Base, Member, MemberRole, Session
+from app.base.models import Community, ConfigKV, Role, User, UserRole
 
-GOVERNANCE_TABLES = {"proposal_message", "chat_notification", "proposal", "proposal_option", "vote"}
+# The identity tables as they were before Alembic and before `member` became `user`.
+LEGACY_IDENTITY = """
+CREATE TABLE member (
+    id serial PRIMARY KEY, matrix_user_id varchar(255) NOT NULL UNIQUE,
+    display_name varchar(100), created_at timestamptz NOT NULL, deactivated_at timestamptz);
+CREATE TABLE member_role (
+    member_id integer NOT NULL REFERENCES member (id), role varchar(20) NOT NULL,
+    granted_at timestamptz NOT NULL, granted_by integer REFERENCES member (id),
+    PRIMARY KEY (member_id, role),
+    CONSTRAINT ck_member_role_role CHECK (role IN ('member', 'board', 'admin')));
+CREATE TABLE session (
+    id_hash varchar(64) PRIMARY KEY, member_id integer NOT NULL REFERENCES member (id),
+    created_at timestamptz NOT NULL, last_seen_at timestamptz NOT NULL,
+    expires_at timestamptz NOT NULL, revoked_at timestamptz);
+CREATE INDEX ix_session_member_id ON session (member_id);
+CREATE TABLE auth_event (
+    id serial PRIMARY KEY, ts timestamptz NOT NULL, member_id integer REFERENCES member (id),
+    kind varchar(40) NOT NULL, channel varchar(10) NOT NULL,
+    CONSTRAINT ck_auth_event_channel CHECK (channel IN ('web', 'matrix')));
+CREATE INDEX ix_auth_event_ts ON auth_event (ts);
+"""
+
+
+def _alembic(engine, step, revision: str) -> None:
+    config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
+    with engine.connect() as connection:
+        config.attributes["connection"] = connection
+        step(config, revision)
+        connection.commit()
+
+
+def _upgrade_to(engine, revision: str) -> None:
+    _alembic(engine, command.upgrade, revision)
+
+
+def _downgrade_to(engine, revision: str) -> None:
+    _alembic(engine, command.downgrade, revision)
 
 
 @pytest.fixture
@@ -28,7 +67,7 @@ def test_timestamps_are_timestamptz(file_db):
     rows = file_db.execute(
         text(
             "SELECT column_name, data_type FROM information_schema.columns "
-            "WHERE table_name = 'member' AND column_name IN ('created_at', 'deactivated_at')"
+            "WHERE table_name = 'user' AND column_name IN ('created_at', 'deactivated_at')"
         )
     ).all()
     assert {r.data_type for r in rows} == {"timestamp with time zone"}
@@ -37,40 +76,50 @@ def test_timestamps_are_timestamptz(file_db):
 def test_no_password_columns(file_db):
     cols = set(
         file_db.execute(
-            text("SELECT column_name FROM information_schema.columns WHERE table_name = 'member'")
+            text("SELECT column_name FROM information_schema.columns WHERE table_name = 'user'")
         ).scalars()
     )
     assert cols == {"id", "matrix_user_id", "display_name", "created_at", "deactivated_at"}
 
 
 def test_matrix_user_id_unique(file_db):
-    file_db.add_all([Member(matrix_user_id="@a:x.test"), Member(matrix_user_id="@a:x.test")])
+    file_db.add_all([User(matrix_user_id="@a:x.test"), User(matrix_user_id="@a:x.test")])
     with pytest.raises(IntegrityError):
         file_db.commit()
 
 
-def test_role_check_constraint(file_db):
-    m = Member(matrix_user_id="@a:x.test")
+def test_a_role_must_exist(file_db):
+    m = User(matrix_user_id="@a:x.test")
     file_db.add(m)
     file_db.flush()
-    file_db.add(MemberRole(member_id=m.id, role="superuser"))
+    file_db.add(UserRole(user_id=m.id, role_id=999))
     with pytest.raises(IntegrityError):
         file_db.commit()
 
 
 def test_foreign_keys_enforced(file_db):
-    file_db.add(MemberRole(member_id=999, role="member"))
+    member = file_db.query(Role).filter_by(slug="member").one()
+    file_db.add(UserRole(user_id=999, role_id=member.id))
     with pytest.raises(IntegrityError):
         file_db.commit()
 
 
+def test_the_built_in_roles_start_with_what_they_could_do_before(file_db):
+    rights = {r.slug: {p.permission for p in r.permissions} for r in file_db.query(Role)}
+    assert rights["member"] == {"log", "rent", "propose", "vote"}
+    assert rights["board"] == rights["member"] | {"cancel_votes"}
+    assert rights["visitor"] == {"log", "rent"}
+    assert rights["admin"] > rights["board"]
+    assert {"manage_members", "manage_settings"} <= rights["admin"]
+
+
 def test_naive_datetime_rejected(file_db):
-    file_db.add(Member(matrix_user_id="@a:x.test", created_at=datetime(2026, 1, 1)))  # noqa: DTZ001
+    file_db.add(User(matrix_user_id="@a:x.test", created_at=datetime(2026, 1, 1)))  # noqa: DTZ001
     with pytest.raises(StatementError):
         file_db.commit()
 
 
-def test_add_member_always_gets_member_role(file_db, log_signer):
+def test_add_member_gets_member_role_first(file_db, log_signer):
     m = members.add_member(file_db, "@a:x.test", roles=("admin",), signer=log_signer)
     assert m.role_names == {"member", "admin"}
 
@@ -96,13 +145,13 @@ def test_initial_migration_is_idempotent(clean_db):
             text(
                 "SELECT tablename FROM pg_tables "
                 "WHERE schemaname = 'public' AND tablename IN "
-                "('member', 'member_role', 'session', 'auth_event', 'config_kv', "
+                "('user', 'user_role', 'session', 'auth_event', 'config_kv', "
                 "'signing_key', 'decision_log')"
             )
         ).scalars()
     assert set(tables) == {
-        "member",
-        "member_role",
+        "user",
+        "user_role",
         "session",
         "auth_event",
         "config_kv",
@@ -115,14 +164,7 @@ def test_initial_migration_adopts_existing_identity_tables(pg_engine):
     with pg_engine.begin() as connection:
         connection.exec_driver_sql("DROP SCHEMA public CASCADE")
         connection.exec_driver_sql("CREATE SCHEMA public")
-        identity_tables = (
-            Member.__table__,
-            MemberRole.__table__,
-            Session.__table__,
-            AuthEvent.__table__,
-        )
-        for table in identity_tables:
-            table.create(connection)
+        connection.exec_driver_sql(LEGACY_IDENTITY)
         connection.exec_driver_sql(
             "INSERT INTO member (id, matrix_user_id, created_at) "
             "VALUES (7, '@existing:example.test', CURRENT_TIMESTAMP)"
@@ -132,7 +174,7 @@ def test_initial_migration_adopts_existing_identity_tables(pg_engine):
 
     with pg_engine.connect() as connection:
         assert (
-            connection.execute(text("SELECT matrix_user_id FROM member WHERE id = 7")).scalar_one()
+            connection.execute(text('SELECT matrix_user_id FROM "user" WHERE id = 7')).scalar_one()
             == "@existing:example.test"
         )
         assert set(
@@ -146,7 +188,7 @@ def test_initial_migration_rejects_partial_identity_schema(pg_engine):
     with pg_engine.begin() as connection:
         connection.exec_driver_sql("DROP SCHEMA public CASCADE")
         connection.exec_driver_sql("CREATE SCHEMA public")
-        Member.__table__.create(connection)
+        connection.exec_driver_sql(LEGACY_IDENTITY.split(";")[0])
 
     with pytest.raises(RuntimeError, match="partial pre-migration identity schema"):
         upgrade_database(pg_engine)
@@ -186,31 +228,18 @@ def test_migrations_adopt_a_database_built_before_alembic(pg_engine):
     from importlib import import_module
 
     resources = import_module("migrations.versions.0002_resources")
-    legacy = [
-        t
-        for t in Base.metadata.sorted_tables
-        if t.name
-        not in {
-            "config_kv",
-            "signing_key",
-            "decision_log",
-            "event_feed",
-            "bookable",
-            "booking",
-            "calendar_token",
-            "badge_rule",
-            "member_badge",
-            "forecast_run",
-        }
-        | GOVERNANCE_TABLES
-    ]
+    # The tables main had then are the ones the first two migrations make; take away
+    # what Alembic itself and the decision log added, and it looks like that box.
     with pg_engine.begin() as connection:
         connection.exec_driver_sql("DROP SCHEMA public CASCADE")
         connection.exec_driver_sql("CREATE SCHEMA public")
-        for table in legacy:
-            table.create(connection)
-        # main before Alembic had no undo marker (added by 0003).
-        connection.exec_driver_sql("ALTER TABLE resource_entry DROP COLUMN void")
+    _upgrade_to(pg_engine, "0002_resources")
+    with pg_engine.begin() as connection:
+        for table in ("alembic_version", "_commons_migration_0001_state", "config_kv"):
+            connection.exec_driver_sql(f"DROP TABLE IF EXISTS {table}")
+        connection.exec_driver_sql("DROP TABLE decision_log, signing_key")
+        connection.exec_driver_sql("DROP FUNCTION commons_reject_decision_log_mutation() CASCADE")
+        connection.exec_driver_sql("DROP FUNCTION resource_entry_guard() CASCADE")
         connection.execute(text(resources.GUARD_FUNCTION))
         connection.execute(text(resources.GUARD_TRIGGER))
         connection.exec_driver_sql(
@@ -237,10 +266,9 @@ def test_migrations_adopt_a_database_built_before_alembic(pg_engine):
 
     with pg_engine.connect() as connection:
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            "0017_merge_forecast_and_welcome"
+            "0018_base_tables"
         )
-        values = dict(connection.execute(text("SELECT key, value_json FROM config_kv")).all())
-        assert values["community.name"] == "The Outpost"
+        assert connection.execute(text("SELECT name FROM community")).scalar_one() == "The Outpost"
         assert connection.execute(text("SELECT amount FROM resource_entry")).scalar_one() == 2400
     with make_sessionmaker(pg_engine)() as db:
         assert community.is_seeded(db)
@@ -260,3 +288,64 @@ def test_resource_migration_rejects_partial_schema(pg_engine):
         )
     with pytest.raises(RuntimeError, match="partial resource schema"):
         upgrade_database(pg_engine)
+
+
+def test_the_base_tables_migration_keeps_people_roles_place_and_record(clean_db, log_signer):
+    """Down to the member tables and up again: same people, roles, place; the record verifies."""
+    from app.base import decision_log
+    from app.rentals import bookables
+
+    with make_sessionmaker(clean_db)() as db:
+        ada = members.add_member(db, "@ada:x.test", "Ada", ("admin",), signer=log_signer)
+        nora = members.add_member(db, "@nora:x.test", "Nora", signer=log_signer)
+        members.grant_role(db, nora, "board", ada.id, signer=log_signer, channel="web")
+        db.add(Community(name="The Outpost"))
+        community.main_property(db).timezone = "Europe/Stockholm"
+        bookables.create(db, bookables.ThingSpec(name="Hall", type="space"))
+        db.commit()
+        head = decision_log.verify_db(db)
+    assert head.ok
+
+    _downgrade_to(clean_db, "0017_merge_forecast_and_welcome")
+    with clean_db.connect() as connection:
+        roles = connection.execute(
+            text(
+                "SELECT m.matrix_user_id, r.role FROM member_role r "
+                "JOIN member m ON m.id = r.member_id ORDER BY 1, 2"
+            )
+        ).all()
+        config = dict(connection.execute(text("SELECT key, value_json FROM config_kv")).all())
+    assert roles == [
+        ("@ada:x.test", "admin"),
+        ("@ada:x.test", "member"),
+        ("@nora:x.test", "board"),
+        ("@nora:x.test", "member"),
+    ]
+    assert config["community.name"] == "The Outpost"
+    assert config["community.timezone"] == "Europe/Stockholm"
+
+    _upgrade_to(clean_db, "head")
+    with make_sessionmaker(clean_db)() as db:
+        assert {m.matrix_user_id: m.role_names for m in members.list_members(db)} == {
+            "@ada:x.test": {"member", "admin"},
+            "@nora:x.test": {"member", "board"},
+        }
+        assert db.scalar(text("SELECT name FROM community")) == "The Outpost"
+        assert str(community.timezone(db)) == "Europe/Stockholm"
+        assert db.scalars(text("SELECT slug FROM space")).all() == ["hall"]
+        assert db.get(ConfigKV, "community.name") is None
+        after = decision_log.verify_db(db)
+    assert (after.ok, after.head_seq, after.head_hash) == (True, head.head_seq, head.head_hash)
+
+
+def test_the_guards_name_the_user_table_after_the_migration(clean_db):
+    with clean_db.connect() as connection:
+        bodies = connection.execute(
+            text(
+                "SELECT prosrc FROM pg_proc WHERE proname IN "
+                "('resource_entry_guard', 'booking_guard', 'vote_guard')"
+            )
+        ).scalars()
+        joined = "\n".join(bodies)
+    assert "member_id" not in joined
+    assert 'FROM "user" WHERE' in joined

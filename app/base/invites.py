@@ -33,7 +33,7 @@ from sqlalchemy.orm import Session
 
 from app.base import decision_log
 from app.base.matrix_admin import MatrixAdmin
-from app.base.models import Invite, Member, utcnow
+from app.base.models import Invite, Role, User, utcnow
 
 # No 0/O, 1/I/L: easy to read aloud and to type on a phone. 20 characters from
 # 31 symbols is about 99 bits, far beyond guessing.
@@ -43,6 +43,8 @@ NOTE_MAX = 100
 
 # The /join link hands the code to MAS' sign-up page in this cookie (app/base/join.py).
 COOKIE = "commons_invite"
+# The same code for COMMONS itself: the sign-in after sign-up gives the invite's role.
+JOINED_COOKIE = "commons_joined"
 COOKIE_SECONDS = 3600
 
 
@@ -83,16 +85,18 @@ def clean_note(raw: str) -> str | None:
 async def create(
     db: Session,
     mas: MatrixAdmin,
-    creator: Member,
+    creator: User,
     hours: int,
     note: str | None,
     *,
+    role: Role,
+    role_expires_at: datetime | None = None,
     signer: decision_log.Signer,
 ) -> tuple[Invite, str]:
     """Create the MAS token, the invite row and its ``member.invited`` entry.
 
-    Returns the invite and the code. The caller commits. If MAS refuses,
-    nothing is stored.
+    The new user will get `role`, until `role_expires_at` if set. Returns the invite
+    and the code. The caller commits. If MAS refuses, nothing is stored.
     """
     code = new_code()
     expires_at = utcnow() + timedelta(hours=hours)
@@ -101,6 +105,8 @@ async def create(
         code_hash=hash_code(code),
         mas_token_id=token_id,
         note=note,
+        role_id=role.id,
+        role_expires_at=role_expires_at,
         created_by=creator.id,
         expires_at=expires_at,
     )
@@ -113,6 +119,12 @@ async def create(
         {
             "invite_id": invite.id,
             "expires_at": decision_log.format_ts(expires_at),
+            "role": role.slug,
+            **(
+                {}
+                if role_expires_at is None
+                else {"role_expires_at": decision_log.format_ts(role_expires_at)}
+            ),
             "channel": "web",
         },
         creator.id,

@@ -130,7 +130,7 @@ def test_undo_inside_the_window_keeps_the_entry_in_the_history(
     assert reply.startswith(f"Undone: #{wrong.id} Water used (by Nora, ")
     assert "300 l, no longer counts. It stays in the history. Water is now at 1,000 l." in reply
     *_, fix = rows(db)
-    assert (fix.entry_type, fix.void, fix.corrects_id, fix.member_id, fix.channel) == (
+    assert (fix.entry_type, fix.void, fix.corrects_id, fix.user_id, fix.channel) == (
         "correction", True, wrong.id, nora.id, "matrix"
     )  # fmt: skip
     assert db.get(ResourceEntry, wrong.id).amount == 300  # the original is untouched
@@ -257,7 +257,7 @@ def test_an_admin_corrects_by_number_inside_and_outside_the_window(
     # Never an in-place edit of someone else's entry, even inside the window.
     assert reply.startswith(f"Corrected: #{e.id} Water used (by Nora, ")
     *_, fix = rows(db)
-    assert (fix.member_id, fix.corrects_id, fix.amount) == (ada.id, e.id, 250)
+    assert (fix.user_id, fix.corrects_id, fix.amount) == (ada.id, e.id, 250)
     assert db.get(ResourceEntry, e.id).edited_at is None
     assert say(client, f"undo #{e.id}", sender=ADA).startswith(f"Undone: #{e.id}")
 
@@ -361,7 +361,7 @@ def test_only_a_correction_can_be_void(db, nora, resources):
     water, _ = resources
     now = utcnow()
     db.add(
-        ResourceEntry(category_id=water.id, member_id=nora.id, channel="web", entry_type="use",
+        ResourceEntry(category_id=water.id, user_id=nora.id, channel="web", entry_type="use",
                       amount=1, occurred_at=now, created_at=now, void=True)
     )  # fmt: skip
     with pytest.raises(IntegrityError, match="ck_resource_entry_void"):

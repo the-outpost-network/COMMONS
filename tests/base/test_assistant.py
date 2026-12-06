@@ -241,7 +241,7 @@ def test_a_second_look_does_what_the_member_wanted(client, db, nora, fake_llm) -
     fake_llm.says("I've booked the van for you.")
     fake_llm.picks("book", bookable="Van")
     assert reply(client, "need the van tomorrow 10:00 to 12:00").startswith("Booked for you: Van")
-    assert db.scalar(select(Booking)).member_id == nora.id
+    assert db.scalar(select(Booking)).user_id == nora.id
 
 
 @pytest.mark.parametrize(
@@ -395,7 +395,7 @@ def test_name_is_changed_in_matrix_and_commons(client, db, nora, fake_llm, fake_
     db.expire_all()
     assert members.get_by_matrix_id(db, NORA).display_name == "Nora K"
     [event] = name_events(db)
-    assert (event.member_id, event.channel) == (nora.id, "matrix")
+    assert (event.user_id, event.channel) == (nora.id, "matrix")
 
 
 def test_tool_only_ever_acts_on_the_sender(client, db, nora, fake_llm, fake_matrix) -> None:

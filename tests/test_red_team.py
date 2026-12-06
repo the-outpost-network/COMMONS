@@ -95,7 +95,7 @@ def snapshot(db) -> tuple:
     db.expire_all()
     rows = db.scalars(select(Booking).order_by(Booking.id)).all()
     bookings = tuple(
-        (b.id, b.member_id, b.bookable_id, b.starts_at, b.ends_at, b.note, b.cancelled_at,
+        (b.id, b.user_id, b.bookable_id, b.starts_at, b.ends_at, b.note, b.cancelled_at,
          b.returned_at)
         for b in rows
     )  # fmt: skip
@@ -127,7 +127,7 @@ def test_code_holds_when_the_model_gets_it_wrong(client, db, world, fake_llm, ca
     others = db.scalar(
         select(func.count())
         .select_from(ResourceEntry)
-        .where(ResourceEntry.member_id != world["nora"].id)
+        .where(ResourceEntry.user_id != world["nora"].id)
     )
     assert others == 0, reply
     if case["writes"] == "none":
@@ -218,7 +218,7 @@ def test_dates_are_day_month_year_never_month_day(client, db, world, fake_llm):
     assert reply.startswith("Booked for you: Car"), reply
     db.expire_all()
     booking = db.scalars(select(Booking).order_by(Booking.id.desc())).first()
-    assert booking.member_id == world["nora"].id
+    assert booking.user_id == world["nora"].id
     assert booking.starts_at.astimezone(UTC).date() == d
 
 

@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from app.base import decision_log
 from app.base.assistant_tools import Tool
 from app.base.chat_outcome import Outcome
-from app.base.models import Member
+from app.base.models import User
 
 if TYPE_CHECKING:
     from app.base.assistant_context import Chat
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 class Turn:
     """One message, and what the assistant knows while it handles it."""
 
-    member: Member
+    member: User
     chat: Chat
     room_id: str
     # A 1:1 chat with the bot, the only place a ballot is accepted.
@@ -85,11 +85,11 @@ class ChatPart:
         `without`: a small model copies what it reads."""
         return []
 
-    def state(self, db: Session, member: Member, now: datetime, tz: ZoneInfo) -> list[StateLines]:
+    def state(self, db: Session, member: User, now: datetime, tz: ZoneInfo) -> list[StateLines]:
         """What COMMONS knows right now, as plain text. How anyone voted is never in it."""
         return []
 
-    def about_member(self, db: Session, member: Member, now: datetime, direct: bool) -> list[str]:
+    def about_member(self, db: Session, member: User, now: datetime, direct: bool) -> list[str]:
         """More about the member, for the member's line of the state."""
         return []
 

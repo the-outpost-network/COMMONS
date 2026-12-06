@@ -12,7 +12,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.base.models import Base, Member, UTCDateTime, utcnow
+from app.base.models import Base, User, UTCDateTime, utcnow
 
 # What a bookable thing is; decides what a booking of it asks for (a vehicle: where to).
 THING_TYPES = ("space", "vehicle", "tool")
@@ -86,7 +86,7 @@ class Booking(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     bookable_id: Mapped[int] = mapped_column(ForeignKey("bookable.id"), index=True)
-    member_id: Mapped[int] = mapped_column(ForeignKey("member.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id"), index=True)
     starts_at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
     ends_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     blocks_until: Mapped[datetime] = mapped_column(UTCDateTime)
@@ -97,14 +97,14 @@ class Booking(Base):
     channel: Mapped[str] = mapped_column(String(10))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
-    updated_by: Mapped[int | None] = mapped_column(ForeignKey("member.id"))
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
     returned_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     cancelled_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
-    cancelled_by: Mapped[int | None] = mapped_column(ForeignKey("member.id"))
+    cancelled_by: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
     cancel_reason: Mapped[str | None] = mapped_column(String(200))
 
     bookable: Mapped[Bookable] = relationship(lazy="joined")
-    member: Mapped[Member] = relationship(lazy="joined", foreign_keys=[member_id])
+    member: Mapped[User] = relationship(lazy="joined", foreign_keys=[user_id])
 
     @property
     def is_active(self) -> bool:

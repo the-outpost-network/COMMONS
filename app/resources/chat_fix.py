@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from app.base.chat_outcome import Outcome
-from app.base.models import Member
+from app.base.models import User
 from app.base.textfmt import number
 from app.i18n import en
 from app.resources import categories, chat_ledger, ledger, units
@@ -157,7 +157,7 @@ def grounded(req: FixRequest, text: str) -> FixRequest:
 # --- acting ---------------------------------------------------------------------
 
 
-def _who(member: Member) -> str:
+def _who(member: User) -> str:
     return member.display_name or member.matrix_user_id.removeprefix("@").split(":", 1)[0]
 
 
@@ -165,7 +165,7 @@ def _value(amount: float | None, unit: str) -> str:
     return en.FIX_VALUE_UNDONE if amount is None else f"{number(amount)} {unit}"
 
 
-def _find(db: Session, member: Member, req: FixRequest, now: datetime) -> ResourceEntry | str:
+def _find(db: Session, member: User, req: FixRequest, now: datetime) -> ResourceEntry | str:
     """The entry the member means, or a reply asking for more."""
     if req.entry_ref is not None:
         entry = ledger.get(db, req.entry_ref)
@@ -187,7 +187,7 @@ def _find(db: Session, member: Member, req: FixRequest, now: datetime) -> Resour
     return entry
 
 
-def fix(db: Session, member: Member, req: FixRequest, *, now: datetime, tz: ZoneInfo) -> Outcome:
+def fix(db: Session, member: User, req: FixRequest, *, now: datetime, tz: ZoneInfo) -> Outcome:
     """Undo or correct an entry as `member` and say what changed (or ask)."""
     if req.amount is None and not req.undo:
         return Outcome(en.FIX_NEED_AMOUNT)

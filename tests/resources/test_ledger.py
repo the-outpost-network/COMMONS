@@ -221,7 +221,7 @@ def test_refused_for_deactivated_members_archived_resources_unknown_channels(
 
 def test_entry_is_attributed(db, water, nora):
     e = log(db, nora, water, "reading", 800, channel="web")
-    assert (e.member_id, e.channel, e.category_id) == (nora.id, "web", water.id)
+    assert (e.user_id, e.channel, e.category_id) == (nora.id, "web", water.id)
 
 
 # -- edits and corrections ------------------------------------------------------
@@ -247,7 +247,7 @@ def test_admin_cannot_edit_but_can_correct(db, water, nora, bob, ada):
     with pytest.raises(ledger.NotAllowed, match="or an admin"):
         ledger.correct_entry(db, bob, e, 700, channel="web", now=NOW)
     fix = ledger.correct_entry(db, ada, e, 700, channel="web", now=NOW + timedelta(hours=1))
-    assert (fix.entry_type, fix.corrects_id, fix.member_id) == ("correction", e.id, ada.id)
+    assert (fix.entry_type, fix.corrects_id, fix.user_id) == ("correction", e.id, ada.id)
     assert e.amount == 800  # the original stays as it was
     assert ledger.level(db, water, NOW + timedelta(hours=1)).value == 700
 
@@ -308,7 +308,7 @@ def test_fix_entry_author_other_member_admin(db, water, nora, bob, ada, who, min
         assert done.row is e
         assert e.amount == 200
     else:
-        assert (done.row.corrects_id, done.row.member_id, e.amount) == (e.id, member.id, 300)
+        assert (done.row.corrects_id, done.row.user_id, e.amount) == (e.id, member.id, 300)
     undo = ledger.fix_entry(db, member, e, None, channel="matrix", now=now)
     assert (undo.mode, undo.before, undo.after, undo.row.void) == ("undone", 200, None, True)
     assert ledger.effective_amount(db, e) is None
@@ -397,7 +397,7 @@ def test_database_refuses_update_after_the_window(db, water, nora):
 def test_database_refuses_changing_who_or_what(db, water, nora, bob):
     e = _real_entry(db, nora, water, 0)
     with pytest.raises(DBAPIError, match="only amount, note and time"):
-        db.execute(update(ResourceEntry).where(ResourceEntry.id == e.id).values(member_id=bob.id))
+        db.execute(update(ResourceEntry).where(ResourceEntry.id == e.id).values(user_id=bob.id))
     db.rollback()
 
 
@@ -405,7 +405,7 @@ def test_correction_needs_a_target_in_the_database(db, water, nora):
     db.add(
         ResourceEntry(
             category_id=water.id,
-            member_id=nora.id,
+            user_id=nora.id,
             channel="web",
             entry_type="correction",
             amount=1,
@@ -550,7 +550,7 @@ def test_board_logs_and_shows_the_level(member_client, db, water, nora, heard):
     assert r.status_code == 303
     (e,) = db.query(ResourceEntry).all()
     assert r.headers["location"] == f"/?logged={e.id}#res-water"
-    assert (e.amount, e.channel, e.member_id, e.note) == (800.5, "web", nora.id, "gauge")
+    assert (e.amount, e.channel, e.user_id, e.note) == (800.5, "web", nora.id, "gauge")
     assert [h.kind for h in heard if h.kind.startswith("ledger.entry_")] == ["ledger.entry_added"]
     page = member_client.get(r.headers["location"]).text
     assert "Logged: Water reading 800.5 l" in page

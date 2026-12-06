@@ -13,7 +13,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.base.models import Base, Member, UTCDateTime, utcnow
+from app.base.models import Base, User, UTCDateTime, utcnow
 
 
 class CalendarToken(Base):
@@ -27,16 +27,16 @@ class CalendarToken(Base):
     __table_args__ = (
         Index(
             "uq_calendar_token_active",
-            "member_id",
+            "user_id",
             unique=True,
             postgresql_where=text("revoked_at IS NULL"),
         ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    member_id: Mapped[int] = mapped_column(ForeignKey("member.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id"), index=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
-    member: Mapped[Member] = relationship(lazy="joined")
+    member: Mapped[User] = relationship(lazy="joined")

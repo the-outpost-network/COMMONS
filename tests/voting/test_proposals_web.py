@@ -14,7 +14,7 @@ from sqlalchemy.exc import DBAPIError
 from tests.conftest import SERVER, VOTING, sign_in
 
 from app.base import members, textfmt
-from app.base.models import ConfigKV, DecisionLog, Member, utcnow
+from app.base.models import ConfigKV, DecisionLog, User, utcnow
 from app.voting import governance, proposals
 from app.voting.models import Proposal, Vote
 
@@ -112,7 +112,7 @@ def test_any_member_proposes_and_others_vote_with_one_tap(db, people):
     assert anna.vote(pid, "abstain").status_code == 303
     db.expire_all()
     current = db.scalars(select(Vote).where(Vote.superseded_at.is_(None))).all()
-    assert {(v.member_id, v.option_id, v.channel) for v in current} == {
+    assert {(v.user_id, v.option_id, v.channel) for v in current} == {
         (ben.member.id, no, "web"),
         (anna.member.id, None, "web"),
     }
@@ -454,7 +454,7 @@ def test_anonymous_proposer_is_not_shown_anywhere(db, people):
         assert "Anna" not in page
         assert "action=chat" not in page
     entry = db.scalar(select(DecisionLog).where(DecisionLog.kind == "proposal.opened"))
-    assert entry.actor_member_id is None
+    assert entry.actor_user_id is None
     assert entry.payload_json["anonymous"] is True
     assert "anna" not in str(entry.payload_json).lower()
     assert "Anna" not in ben.get("/log").text
@@ -477,7 +477,7 @@ def test_no_message_link_to_a_deactivated_proposer(db, people):
 
 
 def test_chat_link_encodes_the_user_id():
-    member = Member(matrix_user_id=f"@a/b+c:{SERVER}")
+    member = User(matrix_user_id=f"@a/b+c:{SERVER}")
     assert proposals.chat_link(member) == f"matrix:u/a%2Fb%2Bc:{SERVER}?action=chat"
 
 

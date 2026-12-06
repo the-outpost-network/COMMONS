@@ -103,7 +103,7 @@ def test_a_log_writes_a_feed_line_with_the_levels_in_the_same_commit(db, nora, r
     e = add(db, nora, wood, "add", 1)
     (_, row) = rows(db)
     assert row.kind == "ledger.entry_added"
-    assert row.member_id == nora.id
+    assert row.user_id == nora.id
     assert row.summary == f"Nora: Firewood added 1 m³ (#{e.id})"
     assert row.data["entry_id"] == e.id
     assert row.data["line"] == row.summary
@@ -137,7 +137,7 @@ def test_edit_correction_and_undo_lines(db, nora, ada, resources):
     ledger.fix_entry(db, ada, e, 150, channel="matrix")
     db.commit()
     corrected = rows(db)[-1]
-    assert corrected.member_id == ada.id
+    assert corrected.user_id == ada.id
     assert corrected.summary == f"Ada corrected #{e.id} (Nora: Water used): 200 l → 150 l"
     assert corrected.data["line"].endswith("(corrected to 150 l)")
     assert corrected.data["entry_id"] == e.id
@@ -193,9 +193,9 @@ def test_an_admin_chooses_the_room_and_it_is_logged(client, db, ada, heard, fake
     assert fake_llm.calls == []  # rules only, never the model
     db.expire_all()
     row = db.get(ConfigKV, community_room.ROOM_KEY)
-    assert (row.value_json, row.updated_by) == (ROOM, ada.id)
+    assert row.value_json == ROOM
     entry = db.scalars(select(DecisionLog).order_by(DecisionLog.seq.desc())).first()
-    assert (entry.kind, entry.actor_member_id) == ("config.changed", ada.id)
+    assert (entry.kind, entry.actor_user_id) == ("config.changed", ada.id)
     assert entry.payload_json == {
         "key": community_room.ROOM_KEY, "old": None, "new": ROOM, "source": "matrix"
     }  # fmt: skip

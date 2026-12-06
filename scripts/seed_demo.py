@@ -56,7 +56,7 @@ from app.base import community, decision_log, members
 from app.base.config import load_settings, read_secret
 from app.base.db import make_engine, make_sessionmaker, upgrade_database
 from app.base.events import PENDING
-from app.base.models import Member
+from app.base.models import User
 from app.notifications.models import ChatNotification
 from app.rentals import bookables
 from app.rentals import community_file as rental_file
@@ -171,7 +171,7 @@ def parse_cast(raw: str) -> list[dict]:
 class _Demo:
     """The three days: who does what, when and through which channel."""
 
-    def __init__(self, db: Session, cast: list[Member], tz: ZoneInfo, as_of: date) -> None:
+    def __init__(self, db: Session, cast: list[User], tz: ZoneInfo, as_of: date) -> None:
         self.db = db
         self.cast = cast
         self.tz = tz
@@ -185,7 +185,7 @@ class _Demo:
         local = datetime.combine(self.as_of + timedelta(days=day), time(hour, minute), self.tz)
         return local.astimezone(UTC)
 
-    def next_member(self) -> Member:
+    def next_member(self) -> User:
         """Everyone takes a turn, so every member has done something."""
         member = self.cast[self.turn % len(self.cast)]
         self.turn += 1
@@ -400,7 +400,7 @@ def seed(
     as_of: date,
 ) -> Seeded:
     """Write the three demo days (caller commits). Only into an empty database."""
-    if db.scalar(select(func.count()).select_from(Member)) or community.is_seeded(db):
+    if db.scalar(select(func.count()).select_from(User)) or community.is_seeded(db):
         raise SeedRefused("the database is not empty")
     community.seed(db, demo_config(config), signer)
     community.mark_demo(db, signer)

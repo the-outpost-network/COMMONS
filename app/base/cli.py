@@ -31,7 +31,6 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from app.base import anchors, community, decision_log, members
-from app.base.models import ROLES
 
 
 class CliError(Exception):
@@ -55,16 +54,15 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument(
         "--role",
         action="append",
-        choices=ROLES,
         default=[],
-        help="extra role (repeatable); every member gets 'member'",
+        help="extra role, e.g. board or admin (repeatable); everyone gets 'member'",
     )
     g = sub.add_parser("grant-role", help="give an existing member a role")
     g.add_argument("user")
-    g.add_argument("role", choices=ROLES)
+    g.add_argument("role", help="e.g. board, admin or visitor")
     r = sub.add_parser("revoke-role", help="take a role away (never the last admin)")
     r.add_argument("user")
-    r.add_argument("role", choices=ROLES)
+    r.add_argument("role")
     d = sub.add_parser("deactivate", help="end a membership; history stays attributed")
     d.add_argument("user")
     e = sub.add_parser("reactivate", help="undo a deactivation")

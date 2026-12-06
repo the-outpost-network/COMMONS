@@ -15,7 +15,8 @@ from sqlalchemy.orm import Session
 
 from app.base import decision_log
 from app.base.events import Event, publish
-from app.base.models import ConfigKV, Member, utcnow
+from app.base.models import ConfigKV, User
+from app.base.permissions import MANAGE_SETTINGS
 from app.i18n import en
 
 # "COMMONS, use this room for updates", "@commons: make this the community room".
@@ -43,20 +44,19 @@ def current(db: Session) -> str | None:
 
 
 def set_room(
-    db: Session, signer: decision_log.Signer, member: Member, room_id: str, *, channel: str
+    db: Session, signer: decision_log.Signer, member: User, room_id: str, *, channel: str
 ) -> str:
     """Make `room_id` the community room as `member` (admins only); returns the reply."""
-    if not member.is_active or "admin" not in member.role_names:
+    if not member.may(MANAGE_SETTINGS):
         return en.ROOM_ADMINS_ONLY
     row = db.get(ConfigKV, ROOM_KEY)
     old = None if row is None else row.value_json
     if old == room_id:
         return en.ROOM_ALREADY
-    now = utcnow()
     if row is None:
-        db.add(ConfigKV(key=ROOM_KEY, value_json=room_id, updated_at=now, updated_by=member.id))
+        db.add(ConfigKV(key=ROOM_KEY, value_json=room_id))
     else:
-        row.value_json, row.updated_at, row.updated_by = room_id, now, member.id
+        row.value_json = room_id
     decision_log.append(
         db,
         signer,

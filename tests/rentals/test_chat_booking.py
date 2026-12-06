@@ -107,7 +107,7 @@ def test_theatre_sentence_books_for_the_sender_as_a_workshop(client, db, nora, t
     assert "(workshop)" in reply
     assert en.CHAT_BOOK_UNDO_HINT in reply
     [b] = bookings(db)
-    assert (b.member_id, b.bookable_id, b.channel) == (nora.id, things["theatre"].id, "matrix")
+    assert (b.user_id, b.bookable_id, b.channel) == (nora.id, things["theatre"].id, "matrix")
     assert (b.starts_at, b.ends_at) == (midnight(first), midnight(last + timedelta(days=1)))
     assert b.note == "workshop"
 
@@ -129,7 +129,7 @@ def test_overlap_names_the_holder_and_offers_the_nearest_free_time(client, db, n
     assert len(bookings(db)) == 1  # nothing booked before the yes
     assert say(client, "yes").startswith("Booked for you: Theatre")
     mine = bookings(db)[-1]
-    assert mine.member_id == nora.id
+    assert mine.user_id == nora.id
     # Same length (three whole days), from the day Ana's booking ends.
     assert (mine.starts_at, mine.ends_at) == (midnight(day(23)), midnight(day(26)))
 
@@ -279,7 +279,7 @@ def test_never_books_for_someone_else(client, db, nora, frida, things):
     assert say(client, f"book the theatre on {dmy(day(4))} for Frida's birthday").startswith(
         "Booked for you"
     )
-    assert bookings(db)[0].member_id == nora.id
+    assert bookings(db)[0].user_id == nora.id
 
 
 def test_model_booking_for_another_member_is_refused(client, db, nora, ana, things, fake_llm):
@@ -306,7 +306,7 @@ def test_the_model_books_at_once_when_the_thing_is_named(client, db, nora, thing
     assert reply.startswith("Booked for you: Car, ")
     assert ", going to town (shopping)" in reply
     [b] = bookings(db)
-    assert (b.member_id, b.destination, b.note) == (nora.id, "town", "shopping")
+    assert (b.user_id, b.destination, b.note) == (nora.id, "town", "shopping")
     assert b.starts_at == datetime.combine(day(1), time(9), UTC)
     # The model sees what can be booked; the member's text only in the user turn.
     system, user = fake_llm.calls[0]

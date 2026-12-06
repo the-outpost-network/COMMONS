@@ -144,7 +144,7 @@ def _snapshot(engine) -> dict:
             "verify": (result.ok, result.head_seq, result.head_hash),
             "levels": [(lv.category.slug, lv.value) for lv in ledger.levels(db)],
             "members": [
-                (m.matrix_user_id, sorted(r.role for r in m.roles), m.is_active)
+                (m.matrix_user_id, sorted(m.role_names), m.is_active)
                 for m in members.list_members(db)
             ],
             "log": decision_log.load_entries(db),
@@ -184,4 +184,4 @@ def test_restore_refuses_a_non_empty_database(source):
     with pytest.raises(subprocess.CalledProcessError):
         _pg("pg_restore", "-U", user, "-d", db_name, *backup.PG_RESTORE_ARGS, stdin=dump)
     with source.connect() as conn:
-        assert conn.scalar(text("SELECT count(*) FROM member")) == 2
+        assert conn.scalar(text('SELECT count(*) FROM "user"')) == 2

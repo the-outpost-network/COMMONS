@@ -21,7 +21,7 @@ NAV_BOARD = "Board"
 NAV_SETTINGS = "Settings"
 RESOURCES_TAB = "Resources"
 MEMBERS_TAB = "Members"
-ROLE_NAMES = {"admin": "Admin", "board": "Board member", "member": "Member"}
+ROLE_NAMES = {"admin": "Admin", "board": "Board member", "member": "Member", "visitor": "Visitor"}
 ACCOUNT_LABEL = "Account: {name}, {role}"
 FOOTER_LINE = (
     "{community} runs Commons on its own box. No cloud, no outside AI: the data stays here."
@@ -73,6 +73,10 @@ ADMIN_INVITES_INTRO = (
     "roles in the list above once they have joined."
 )
 ADMIN_INVITE_NOTE = "Note for admins (optional, e.g. who it is for)"
+ADMIN_INVITE_ROLE = "Role they get"
+ADMIN_INVITE_UNTIL = "Role ends after (optional)"
+ADMIN_INVITE_UNTIL_HINT = "For a visitor: the last day of their stay. Empty: the role doesn't end."
+ADMIN_ROLE_UNTIL = "until {date}"
 ADMIN_CREATE_INVITE = "Create invite"
 ADMIN_NEW_INVITE = (
     "Invite created. Send this link now: it is shown only once. It expires {expires}."
@@ -100,7 +104,8 @@ ADMIN_DEACTIVATE_HINT = (
     "Deactivating signs someone out and locks their chat account; Reactivate undoes it."
 )
 ADMIN_MEMBERS_NOTE = (
-    "Every account on the chat server is a member. Delete is for test accounts and mistakes."
+    "Every account on the chat server has a Commons account. Delete is for test accounts "
+    "and mistakes."
 )
 ADMIN_REACTIVATE = "Reactivate"
 ADMIN_DELETE = "Delete"
@@ -130,10 +135,10 @@ ADMIN_DONE = {
     "updated": "Member updated.",
 }
 ADMIN_LAST_ADMIN = (
-    "{user} is the last active admin. Make someone else admin first, "
-    "so Commons always has an admin."
+    "{user} is the last active person who can manage members. Make someone else admin "
+    "first, so Commons always has someone who can."
 )
-ADMIN_MEMBER_ROLE_FIXED = "Every member has the role member. To end a membership, deactivate it."
+ADMIN_MEMBER_ROLE_FIXED = "This is their only role. To end someone's access, deactivate them."
 ADMIN_UNKNOWN_ROLE = "Unknown role."
 
 # --- Admin: resource categories (app/resources/admin_resources.py) -------------------
@@ -646,6 +651,7 @@ BOT_UNAVAILABLE = "Sorry, COMMONS isn't answering right now. Please try again in
 # --- Bookings (app/rentals/rentals.py, app/notifications/feed.py) --------------------------------
 # Refusals; shown to the member as they are.
 BOOKING_DEACTIVATED = "your membership is deactivated"
+BOOKING_NOT_ALLOWED = "your role does not include renting"
 BOOKING_UNKNOWN_CHANNEL = "unknown channel"
 BOOKING_ARCHIVED = "{name} can't be booked any more"
 BOOKING_NO_TIMEZONE = "time without a timezone"

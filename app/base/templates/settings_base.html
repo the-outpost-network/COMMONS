@@ -6,7 +6,7 @@
   </section>
   <div class="layout">
     <nav class="side" aria-label="Settings sections">
-      {% for link in settings_links(request) %}
+      {% for link in settings_links(request, current.member) %}
         <a href="{{ link.href }}" class="{{ 'on' if section == link.key }}" {% if section == link.key %}aria-current="page"{% endif %}>{{ link.label }}</a>
       {% endfor %}
     </nav>

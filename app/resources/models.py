@@ -14,7 +14,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.base.models import Base, Member, UTCDateTime, utcnow
+from app.base.models import Base, User, UTCDateTime, utcnow
 
 KINDS = ("stock", "flow")
 
@@ -129,7 +129,7 @@ class ResourceEntry(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     category_id: Mapped[int] = mapped_column(ForeignKey("resource_category.id"), index=True)
-    member_id: Mapped[int] = mapped_column(ForeignKey("member.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id"), index=True)
     channel: Mapped[str] = mapped_column(String(10))
     entry_type: Mapped[str] = mapped_column(String(12))
     amount: Mapped[float] = mapped_column(Float)
@@ -144,5 +144,5 @@ class ResourceEntry(Base):
     void: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
     category: Mapped[ResourceCategory] = relationship(lazy="joined")
-    member: Mapped[Member] = relationship(lazy="joined")
+    member: Mapped[User] = relationship(lazy="joined")
     corrects: Mapped[ResourceEntry | None] = relationship(remote_side=[id], lazy="joined")

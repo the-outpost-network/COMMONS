@@ -12,6 +12,7 @@ community:
   name: The Outpost
   timezone: Europe/Stockholm
 
+# The built-in roles; you can rename them. Leave one out and it keeps its English name.
 roles:
   - slug: member
     name: Member
@@ -19,6 +20,8 @@ roles:
     name: Board
   - slug: admin
     name: Admin
+  - slug: visitor
+    name: Visitor
 
 # Resources the community keeps track of. Seeded once; after that admins manage
 # them under Community settings -> Resources.

@@ -1,4 +1,4 @@
-"""Admin pages for resource categories: /admin/resources*. Admin role only.
+"""Admin pages for resource categories: /admin/resources*. Only for those who may manage resources.
 
 Create, edit, archive/restore, reorder and delete (only without history). The
 rules live in `app.resources.categories`; this module turns forms into `CategorySpec`
@@ -12,16 +12,20 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 from pydantic import ValidationError
 
-from app.base import config_log
-from app.base.auth import DB, Admin, AdminCsrfChecked, CurrentSession
+from app.base import auth, config_log
+from app.base.auth import DB, CurrentSession
 from app.base.forms import spec_errors
 from app.i18n import en
 from app.resources import categories
 from app.resources.models import KINDS, ResourceCategory
+from app.resources.permissions import MANAGE_RESOURCES
+
+MayManage = Annotated[CurrentSession, Depends(auth.require(MANAGE_RESOURCES))]
+MayManageChecked = Annotated[CurrentSession, Depends(auth.require_with_csrf(MANAGE_RESOURCES))]
 
 router = APIRouter(prefix="/admin/resources")
 
@@ -177,13 +181,15 @@ def request_number(v: float) -> str:
 
 
 @router.get("")
-def list_resources(request: Request, db: DB, current: Admin, done: str | None = None) -> Response:
+def list_resources(
+    request: Request, db: DB, current: MayManage, done: str | None = None
+) -> Response:
     """Admin: list resource categories, active first."""
     return _list(request, db, current, done=done)
 
 
 @router.get("/new")
-def new_resource(request: Request, current: Admin) -> Response:
+def new_resource(request: Request, current: MayManage) -> Response:
     """Admin: empty form for a new resource category."""
     return _form(request, current, _form_values(None), {}, None)
 
@@ -208,7 +214,7 @@ async def _submitted(request: Request) -> dict[str, str]:
 
 
 @router.post("")
-async def create_resource(request: Request, db: DB, current: AdminCsrfChecked) -> Response:
+async def create_resource(request: Request, db: DB, current: MayManageChecked) -> Response:
     """Admin: create a resource category."""
     form = await _submitted(request)
     spec, errors = _form_spec(form)
@@ -225,7 +231,7 @@ async def create_resource(request: Request, db: DB, current: AdminCsrfChecked) -
 
 
 @router.get("/{category_id}/edit")
-def edit_resource(request: Request, db: DB, current: Admin, category_id: int) -> Response:
+def edit_resource(request: Request, db: DB, current: MayManage, category_id: int) -> Response:
     """Admin: form to change a resource category."""
     c = _category(db, category_id)
     return _form(request, current, _form_values(c), {}, c)
@@ -233,7 +239,7 @@ def edit_resource(request: Request, db: DB, current: Admin, category_id: int) ->
 
 @router.post("/{category_id}")
 async def update_resource(
-    request: Request, db: DB, current: AdminCsrfChecked, category_id: int
+    request: Request, db: DB, current: MayManageChecked, category_id: int
 ) -> Response:
     """Admin: save changes to a resource category (its id stays)."""
     c = _category(db, category_id)
@@ -254,7 +260,7 @@ async def update_resource(
 
 
 @router.post("/{category_id}/archive")
-def archive_resource(request: Request, db: DB, current: AdminCsrfChecked, category_id: int):
+def archive_resource(request: Request, db: DB, current: MayManageChecked, category_id: int):
     """Admin: hide a resource from chat and the board; its history stays."""
     c = _category(db, category_id)
     before = categories.values(c)
@@ -265,7 +271,7 @@ def archive_resource(request: Request, db: DB, current: AdminCsrfChecked, catego
 
 
 @router.post("/{category_id}/restore")
-def restore_resource(request: Request, db: DB, current: AdminCsrfChecked, category_id: int):
+def restore_resource(request: Request, db: DB, current: MayManageChecked, category_id: int):
     """Admin: bring an archived resource back."""
     c = _category(db, category_id)
     before = categories.values(c)
@@ -283,7 +289,7 @@ def restore_resource(request: Request, db: DB, current: AdminCsrfChecked, catego
 def move_resource(
     request: Request,
     db: DB,
-    current: AdminCsrfChecked,
+    current: MayManageChecked,
     category_id: int,
     direction: Annotated[str, Form(pattern="^(up|down)$")],
 ):
@@ -294,7 +300,7 @@ def move_resource(
 
 
 @router.get("/{category_id}/delete")
-def delete_confirm(request: Request, db: DB, current: Admin, category_id: int) -> Response:
+def delete_confirm(request: Request, db: DB, current: MayManage, category_id: int) -> Response:
     """Admin: ask before deleting a resource for good."""
     return _render(
         request,
@@ -306,7 +312,7 @@ def delete_confirm(request: Request, db: DB, current: Admin, category_id: int) -
 
 
 @router.post("/{category_id}/delete")
-def delete_resource(request: Request, db: DB, current: AdminCsrfChecked, category_id: int):
+def delete_resource(request: Request, db: DB, current: MayManageChecked, category_id: int):
     """Admin: delete a resource that has no history (otherwise archive it)."""
     c = _category(db, category_id)
     slug, before = c.slug, categories.values(c)

@@ -20,7 +20,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.base.models import Base, Member, UTCDateTime, utcnow
+from app.base.models import Base, User, UTCDateTime, utcnow
 
 PROPOSAL_STATUSES = ("open", "closed", "cancelled")
 VOTE_CHANNELS = ("web", "matrix")
@@ -96,7 +96,7 @@ class Proposal(Base):
     has_amount: Mapped[bool] = mapped_column(Boolean, default=False)
     amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     currency: Mapped[str | None] = mapped_column(String(3))
-    created_by: Mapped[int] = mapped_column(ForeignKey("member.id"))
+    created_by: Mapped[int] = mapped_column(ForeignKey("user.id"))
     # Members and the decision log aren't told who proposed it; `created_by` still is.
     anonymous: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
@@ -109,13 +109,13 @@ class Proposal(Base):
     status: Mapped[str] = mapped_column(String(10), default="open", index=True)
     # When and by whom it was closed or cancelled (NULL by = closed by the scheduler).
     ended_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
-    ended_by: Mapped[int | None] = mapped_column(ForeignKey("member.id"))
+    ended_by: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
     # On a closed proposal: decided, no_votes, no_quorum, tie or below_threshold.
     outcome: Mapped[str | None] = mapped_column(String(20))
     outcome_option_id: Mapped[int | None] = mapped_column(Integer)
     cancel_reason: Mapped[str | None] = mapped_column(String(500))
 
-    creator: Mapped[Member] = relationship(lazy="joined", foreign_keys=[created_by])
+    creator: Mapped[User] = relationship(lazy="joined", foreign_keys=[created_by])
     options: Mapped[list[ProposalOption]] = relationship(
         back_populates="proposal",
         lazy="selectin",
@@ -160,7 +160,7 @@ class ProposalMessage(Base):
     __table_args__ = (
         CheckConstraint("kind IN ('room', 'direct')", name="ck_proposal_message_kind"),
         CheckConstraint(
-            "(kind = 'direct') = (member_id IS NOT NULL)", name="ck_proposal_message_member"
+            "(kind = 'direct') = (user_id IS NOT NULL)", name="ck_proposal_message_member"
         ),
         UniqueConstraint("event_id", name="uq_proposal_message_event"),
         Index("ix_proposal_message_proposal", "proposal_id"),
@@ -169,7 +169,7 @@ class ProposalMessage(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     proposal_id: Mapped[int] = mapped_column(ForeignKey("proposal.id"))
     kind: Mapped[str] = mapped_column(String(10))
-    member_id: Mapped[int | None] = mapped_column(ForeignKey("member.id"))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
     room_id: Mapped[str] = mapped_column(String(255))
     event_id: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
@@ -202,7 +202,7 @@ class Vote(Base):
         Index(
             "uq_vote_current",
             "proposal_id",
-            "member_id",
+            "user_id",
             unique=True,
             postgresql_where=text("superseded_at IS NULL"),
         ),
@@ -211,12 +211,12 @@ class Vote(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     proposal_id: Mapped[int] = mapped_column(ForeignKey("proposal.id"))
     option_id: Mapped[int | None] = mapped_column(Integer)
-    member_id: Mapped[int] = mapped_column(ForeignKey("member.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id"), index=True)
     channel: Mapped[str] = mapped_column(String(10))
     cast_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     superseded_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
-    member: Mapped[Member] = relationship(lazy="joined")
+    member: Mapped[User] = relationship(lazy="joined")
     option: Mapped[ProposalOption | None] = relationship(
         primaryjoin="and_(Vote.option_id == ProposalOption.id, "
         "Vote.proposal_id == ProposalOption.proposal_id)",

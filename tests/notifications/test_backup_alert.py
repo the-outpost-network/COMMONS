@@ -45,7 +45,7 @@ def test_every_active_admin_gets_a_private_message(client, db, admins):
     assert sorted(row.data["to"] for row in rows) == [ADA, FRIDA]  # not Nora, not Old
     reason = en.BACKUP_FAILED_REASONS["config"]
     assert all(row.summary == en.BACKUP_FAILED.format(reason=reason) for row in rows)
-    assert all(row.member_id is None for row in rows)
+    assert all(row.user_id is None for row in rows)
 
 
 def test_only_known_reasons(client, db, admins):

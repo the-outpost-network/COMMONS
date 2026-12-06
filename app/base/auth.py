@@ -19,7 +19,7 @@ from app.base import invites, members
 from app.base.db import get_db
 from app.base.matrix_admin import MatrixAdminError
 from app.base.matrix_oauth import PKCE, MatrixAuthError
-from app.base.models import AuthEvent, Member, Session, utcnow
+from app.base.models import AuthEvent, Session, User, utcnow
 from app.base.ratelimit import client_ip
 from app.i18n import en
 
@@ -75,22 +75,22 @@ class PendingLogins:
 
 @dataclass
 class CurrentSession:
-    member: Member
+    member: User
     session: Session
     csrf_token: str
 
 
-def log_event(db: DBSession, kind: str, member_id: int | None = None) -> None:
-    db.add(AuthEvent(kind=kind, member_id=member_id, channel="web", ts=utcnow()))
+def log_event(db: DBSession, kind: str, user_id: int | None = None) -> None:
+    db.add(AuthEvent(kind=kind, user_id=user_id, channel="web", ts=utcnow()))
 
 
-def create_session(db: DBSession, member: Member, idle_days: int) -> str:
+def create_session(db: DBSession, member: User, idle_days: int) -> str:
     raw = secrets.token_urlsafe(32)
     now = utcnow()
     db.add(
         Session(
             id_hash=hash_token(raw),
-            member_id=member.id,
+            user_id=member.id,
             created_at=now,
             last_seen_at=now,
             expires_at=now + timedelta(days=idle_days),
@@ -136,14 +136,19 @@ SignedIn = Annotated[CurrentSession, Depends(require_member)]
 MaybeSignedIn = Annotated[CurrentSession | None, Depends(optional_session)]
 
 
-def require_role(*roles: str):
-    """Guard: signed in and holding at least one of ``roles``."""
+def check_may(current: CurrentSession, permission: str) -> CurrentSession:
+    if not current.member.may(permission):
+        raise HTTPException(status_code=403, detail=en.FORBIDDEN)
+    return current
+
+
+def require(permission: str):
+    """Guard: signed in, active, and allowed to do `permission` (app/base/permissions.py)."""
 
     def guard(current: SignedIn) -> CurrentSession:
-        if not current.member.role_names.intersection(roles):
-            raise HTTPException(status_code=403, detail=en.FORBIDDEN)
-        return current
+        return check_may(current, permission)
 
+    guard.permission = permission  # type: ignore[attr-defined]
     return guard
 
 
@@ -168,31 +173,18 @@ def require_csrf(
 
 CsrfChecked = Annotated[CurrentSession, Depends(require_csrf)]
 
-# Admin pages: the role guard runs first, so a non-admin gets 403 whatever they send.
-admin_guard = require_role("admin")
-Admin = Annotated[CurrentSession, Depends(admin_guard)]
 
+def require_with_csrf(permission: str):
+    """Guard for a change: the permission is checked first, so someone without it gets
+    403 whatever they send, then the CSRF token."""
 
-def require_admin_csrf(
-    current: Admin, csrf_token: CsrfField = None, x_csrf_token: CsrfHeader = None
-) -> CurrentSession:
-    return check_csrf(x_csrf_token or csrf_token, current)
+    def guard(
+        current: SignedIn, csrf_token: CsrfField = None, x_csrf_token: CsrfHeader = None
+    ) -> CurrentSession:
+        return check_csrf(x_csrf_token or csrf_token, check_may(current, permission))
 
-
-AdminCsrfChecked = Annotated[CurrentSession, Depends(require_admin_csrf)]
-
-# Board pages (open and cancel proposals): board members and admins.
-board_guard = require_role("board", "admin")
-Board = Annotated[CurrentSession, Depends(board_guard)]
-
-
-def require_board_csrf(
-    current: Board, csrf_token: CsrfField = None, x_csrf_token: CsrfHeader = None
-) -> CurrentSession:
-    return check_csrf(x_csrf_token or csrf_token, current)
-
-
-BoardCsrfChecked = Annotated[CurrentSession, Depends(require_board_csrf)]
+    guard.permission = permission  # type: ignore[attr-defined]
+    return guard
 
 
 def _set_cookie(
@@ -269,8 +261,8 @@ async def callback(
     if state and cookie_state and len(state) <= 100 and hmac.compare_digest(state, cookie_state):
         pending = request.app.state.pending_logins.pop(state)
 
-    def fail(text: str, status: int, member_id: int | None = None) -> Response:
-        log_event(db, "login_failed", member_id)
+    def fail(text: str, status: int, user_id: int | None = None) -> Response:
+        log_event(db, "login_failed", user_id)
         db.commit()
         response = message_page(request, text, status, en.SIGN_IN_FAILED_TITLE)
         response.delete_cookie(LOGIN_COOKIE, path="/auth")
@@ -289,9 +281,12 @@ async def callback(
         request.app.state.log.warning("sign-in failed: %s", e)
         return fail(en.SIGN_IN_FAILED, 502)
 
-    # Every account on this homeserver is a member; new accounts join here.
+    # Every account on this homeserver is a user; new accounts join here, with the
+    # role of the invite they just signed up with.
+    joined = request.cookies.get(invites.JOINED_COOKIE)
+    invite = invites.find_open(db, joined) if joined and len(joined) <= 100 else None
     member = members.ensure_member(
-        db, matrix_user_id, request.app.state.settings.matrix_server_name
+        db, matrix_user_id, request.app.state.settings.matrix_server_name, invite
     )
     if member is None or not member.is_active:
         return fail(en.NOT_A_MEMBER, 403, member.id if member else None)
@@ -317,6 +312,7 @@ async def callback(
         request, response, SESSION_COOKIE, raw, request.app.state.settings.session_idle_days * 86400
     )
     response.delete_cookie(LOGIN_COOKIE, path="/auth")
+    response.delete_cookie(invites.JOINED_COOKIE, path="/auth")
     invites.clear_cookie(request, response)
     return response
 
@@ -345,7 +341,7 @@ def logout_everywhere(
     """Signed-in members: end all of their sessions."""
     db.execute(
         update(Session)
-        .where(Session.member_id == current.member.id, Session.revoked_at.is_(None))
+        .where(Session.user_id == current.member.id, Session.revoked_at.is_(None))
         .values(revoked_at=utcnow())
     )
     log_event(db, "logout_everywhere", current.member.id)

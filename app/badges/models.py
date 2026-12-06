@@ -42,6 +42,6 @@ class MemberBadge(Base):
 
     __tablename__ = "member_badge"
 
-    member_id: Mapped[int] = mapped_column(ForeignKey("member.id"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id"), primary_key=True)
     badge_rule_id: Mapped[int] = mapped_column(ForeignKey("badge_rule.id"), primary_key=True)
     awarded_at: Mapped[datetime] = mapped_column(UTCDateTime)

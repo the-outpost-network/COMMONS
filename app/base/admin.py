@@ -1,12 +1,13 @@
-"""Admin pages: /admin/*. Every route requires the admin role.
+"""Admin pages: /admin/*. Every route requires the right to manage members.
 
 Members: create sign-up invites, grant and revoke roles, deactivate and
-reactivate. Every account on the homeserver is a member (it joins on its first
+reactivate. Every account on the homeserver is a user (it joins on its first
 sign-in or chat message), so there is no "add member" step: an admin creates an
-invite, the person signs up with it, an admin grants extra roles if needed.
+invite, which carries a role (until a date, for a visitor), the person signs up
+with it, an admin grants further roles if needed.
 
 The writes go through `app.base.members` and `app.base.invites`, which enforce the
-invariants (everyone keeps `member`, there is always an active admin) and
+invariants (everyone keeps a role, someone can always manage members) and
 append invites, role changes and deactivations to the decision log.
 Deactivating a member also locks their Matrix account in MAS.
 """
@@ -14,21 +15,26 @@ Deactivating a member also locks their Matrix account in MAS.
 from __future__ import annotations
 
 import time
+from datetime import date, datetime, timedelta
+from datetime import time as clock
 from typing import Annotated
 
-from fastapi import APIRouter, Form, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse, Response
 
-from app.base import invites, members
-from app.base.auth import DB, Admin, AdminCsrfChecked, CurrentSession
+from app.base import auth, community, invites, members
+from app.base.auth import DB, CurrentSession
 from app.base.matrix_admin import MatrixAdminError
 from app.base.members import member_name
-from app.base.models import ROLES, Member
+from app.base.models import User
+from app.base.permissions import MANAGE_MEMBERS
 from app.i18n import en
 
 router = APIRouter(prefix="/admin")
 
-Role = Annotated[str, Form(max_length=20)]
+Role = Annotated[str, Form(max_length=40)]
+MayManage = Annotated[CurrentSession, Depends(auth.require(MANAGE_MEMBERS))]
+MayManageChecked = Annotated[CurrentSession, Depends(auth.require_with_csrf(MANAGE_MEMBERS))]
 
 
 def _page(
@@ -40,7 +46,7 @@ def _page(
     error: str | None = None,
     status: int = 200,
     new_invite: dict | None = None,
-    who: Member | None = None,
+    who: User | None = None,
 ) -> Response:
     done_text = en.ADMIN_DONE.get(done or "")
     if done_text and "{name}" in done_text:
@@ -56,7 +62,7 @@ def _page(
             "en": en,
             "current": current,
             "members": members.list_members(db),
-            "roles": ROLES,
+            "roles": members.roles(db),
             "done": done_text,
             "error": error,
             "invites": invites.list_open(db),
@@ -68,7 +74,14 @@ def _page(
     )
 
 
-def _error_text(request: Request, e: members.MemberError, member: Member | None) -> str:
+def _end_of(day: date | None, tz) -> datetime | None:
+    """The moment `day` ends where the community is."""
+    if day is None:
+        return None
+    return datetime.combine(day + timedelta(days=1), clock(), tzinfo=tz)
+
+
+def _error_text(request: Request, e: members.MemberError, member: User | None) -> str:
     who = member.matrix_user_id if member else ""
     match e:
         case members.LastAdminError():
@@ -84,8 +97,8 @@ def _error_text(request: Request, e: members.MemberError, member: Member | None)
     return en.BAD_REQUEST
 
 
-def _member(db: DB, member_id: int) -> Member:
-    m = members.get(db, member_id)
+def _member(db: DB, user_id: int) -> User:
+    m = members.get(db, user_id)
     if m is None:
         raise HTTPException(status_code=404)
     return m
@@ -125,7 +138,7 @@ def _take_fresh_invite(request: Request, db: DB, current: CurrentSession) -> dic
 def members_page(
     request: Request,
     db: DB,
-    current: Admin,
+    current: MayManage,
     done: str | None = None,
     who: Annotated[int | None, Query(ge=1)] = None,
 ) -> Response:
@@ -152,13 +165,20 @@ def _signer(request: Request):
 async def create_invite(
     request: Request,
     db: DB,
-    current: AdminCsrfChecked,
+    current: MayManageChecked,
     note: Annotated[str, Form(max_length=200)] = "",
+    role: Role = "member",
+    until: Annotated[date | None, Form()] = None,
 ) -> Response:
-    """Admin: create a single-use sign-up invite and show its link once."""
+    """Admin: create a single-use sign-up invite and show its link once. The new user
+    gets `role`, until the end of `until` in the community's time zone if given."""
     mas = _mas(request)
     if mas is None:
         return _page(request, db, current, error=en.ADMIN_NO_MAS, status=503)
+    try:
+        found = members.role_by_slug(db, role)
+    except members.UnknownRole:
+        return _page(request, db, current, error=en.ADMIN_UNKNOWN_ROLE, status=400)
     try:
         invite, code = await invites.create(
             db,
@@ -166,6 +186,8 @@ async def create_invite(
             current.member,
             request.app.state.settings.invite_hours,
             invites.clean_note(note),
+            role=found,
+            role_expires_at=_end_of(until, community.timezone(db)),
             signer=_signer(request),
         )
     except invites.InviteError:
@@ -181,7 +203,7 @@ async def create_invite(
 
 @router.post("/invites/{invite_id}/revoke")
 async def revoke_invite(
-    request: Request, db: DB, current: AdminCsrfChecked, invite_id: int
+    request: Request, db: DB, current: MayManageChecked, invite_id: int
 ) -> Response:
     """Admin: withdraw an invite that has not been used yet."""
     invite = invites.get(db, invite_id)
@@ -200,7 +222,7 @@ async def revoke_invite(
     return RedirectResponse("/admin/members?done=invite_revoked", status_code=303)
 
 
-def _apply(request: Request, db: DB, current: CurrentSession, m: Member, action) -> Response:
+def _apply(request: Request, db: DB, current: CurrentSession, m: User, action) -> Response:
     try:
         action()
     except members.MemberError as e:
@@ -211,12 +233,12 @@ def _apply(request: Request, db: DB, current: CurrentSession, m: Member, action)
     return _updated()
 
 
-@router.post("/members/{member_id}/grant")
+@router.post("/members/{user_id}/grant")
 def grant_role(
-    request: Request, db: DB, current: AdminCsrfChecked, member_id: int, role: Role
+    request: Request, db: DB, current: MayManageChecked, user_id: int, role: Role
 ) -> Response:
     """Admin: give a member a role."""
-    m = _member(db, member_id)
+    m = _member(db, user_id)
     return _apply(
         request,
         db,
@@ -228,12 +250,13 @@ def grant_role(
     )
 
 
-@router.post("/members/{member_id}/revoke")
+@router.post("/members/{user_id}/revoke")
 def revoke_role(
-    request: Request, db: DB, current: AdminCsrfChecked, member_id: int, role: Role
+    request: Request, db: DB, current: MayManageChecked, user_id: int, role: Role
 ) -> Response:
-    """Admin: take a role away (never `member`, never from the last admin)."""
-    m = _member(db, member_id)
+    """Admin: take a role away (never someone's last role, never the last right to
+    manage members)."""
+    m = _member(db, user_id)
     return _apply(
         request,
         db,
@@ -246,7 +269,7 @@ def revoke_role(
 
 
 async def _set_active(
-    request: Request, db: DB, current: CurrentSession, m: Member, active: bool
+    request: Request, db: DB, current: CurrentSession, m: User, active: bool
 ) -> Response:
     """Change the membership in COMMONS and lock/unlock the Matrix account with it.
 
@@ -276,24 +299,20 @@ async def _set_active(
     return RedirectResponse(f"/admin/members?done={what}&who={m.id}", status_code=303)
 
 
-@router.post("/members/{member_id}/deactivate")
-async def deactivate(
-    request: Request, db: DB, current: AdminCsrfChecked, member_id: int
-) -> Response:
+@router.post("/members/{user_id}/deactivate")
+async def deactivate(request: Request, db: DB, current: MayManageChecked, user_id: int) -> Response:
     """Admin: end a membership, its sessions and its chat account (never the last admin)."""
-    return await _set_active(request, db, current, _member(db, member_id), active=False)
+    return await _set_active(request, db, current, _member(db, user_id), active=False)
 
 
-@router.post("/members/{member_id}/reactivate")
-async def reactivate(
-    request: Request, db: DB, current: AdminCsrfChecked, member_id: int
-) -> Response:
+@router.post("/members/{user_id}/reactivate")
+async def reactivate(request: Request, db: DB, current: MayManageChecked, user_id: int) -> Response:
     """Admin: undo a deactivation and unlock the chat account."""
-    return await _set_active(request, db, current, _member(db, member_id), active=True)
+    return await _set_active(request, db, current, _member(db, user_id), active=True)
 
 
-@router.get("/members/{member_id}/delete")
-def delete_confirm(request: Request, db: DB, current: Admin, member_id: int) -> Response:
+@router.get("/members/{user_id}/delete")
+def delete_confirm(request: Request, db: DB, current: MayManage, user_id: int) -> Response:
     """Admin: ask before deleting a member for good."""
     return request.app.state.templates.TemplateResponse(
         request,
@@ -301,16 +320,16 @@ def delete_confirm(request: Request, db: DB, current: Admin, member_id: int) -> 
         {
             "title": en.ADMIN_DELETE_TITLE,
             "current": current,
-            "m": _member(db, member_id),
+            "m": _member(db, user_id),
             "nav": "settings",
             "section": "members",
         },
     )
 
 
-@router.post("/members/{member_id}/delete")
+@router.post("/members/{user_id}/delete")
 async def delete_member(
-    request: Request, db: DB, current: AdminCsrfChecked, member_id: int
+    request: Request, db: DB, current: MayManageChecked, user_id: int
 ) -> Response:
     """Admin: delete a member without history and erase their Matrix account.
 
@@ -318,11 +337,11 @@ async def delete_member(
     deactivates and erases the account; then COMMONS commits. If MAS fails,
     nothing is deleted.
     """
-    m = _member(db, member_id)
+    m = _member(db, user_id)
     mas = _mas(request)
     if mas is None:
         return _page(request, db, current, error=en.ADMIN_NO_MAS, status=503)
-    user_id = m.matrix_user_id
+    matrix_user_id = m.matrix_user_id
     try:
         members.delete_member(db, m, current.member)
     except members.MemberError as e:
@@ -330,7 +349,7 @@ async def delete_member(
         status = 400 if isinstance(e, members.CannotDeleteSelf) else 409
         return _page(request, db, current, error=_error_text(request, e, m), status=status)
     try:
-        await mas.deactivate_and_erase(user_id)
+        await mas.deactivate_and_erase(matrix_user_id)
     except MatrixAdminError as e:
         db.rollback()
         request.app.state.log.warning("could not erase the Matrix account: %s", e)

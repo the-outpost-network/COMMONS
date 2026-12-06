@@ -12,6 +12,10 @@ from starlette.routing import Mount
 import app as app_module
 from app.base.auth import require_member
 from app.base.internal import require_service_token
+from app.base.permissions import MANAGE_MEMBERS
+from app.rentals.permissions import MANAGE_RENTABLES
+from app.resources.permissions import MANAGE_RESOURCES
+from app.voting.permissions import CANCEL_VOTES
 
 # (method, path) pairs anyone may call. Adding one needs a reason in its docstring.
 PUBLIC = {
@@ -65,14 +69,15 @@ def test_the_only_mount_is_the_static_folder(app):
     assert all(p.suffix in {".woff2", ".txt"} for p in (static / "vendor" / "fonts").iterdir())
 
 
-def _is_role_guard(call) -> bool:
-    return getattr(call, "__qualname__", "") == "require_role.<locals>.guard"
+def _permissions(route) -> set[str]:
+    """The rights a route's guards ask for (auth.require and auth.require_with_csrf)."""
+    return {c.permission for c in _calls(route.dependant) if hasattr(c, "permission")}
 
 
 def _guard(route) -> str | None:
     calls = _calls(route.dependant)
-    if any(_is_role_guard(c) for c in calls):
-        return "role"
+    if _permissions(route):
+        return "permission"
     if require_member in calls:
         return "member"
     if require_service_token in calls:
@@ -113,21 +118,27 @@ def test_public_routes_still_exist(app):
     assert present >= PUBLIC
 
 
-def test_admin_routes_need_the_admin_role(app):
-    from app.base.auth import admin_guard
+# Each settings page asks for the one right that covers it.
+SETTINGS_RIGHTS = {
+    "/admin/members": MANAGE_MEMBERS,
+    "/admin/invites": MANAGE_MEMBERS,
+    "/admin/resources": MANAGE_RESOURCES,
+    "/admin/bookable": MANAGE_RENTABLES,
+}
 
+
+def test_settings_pages_need_their_right(app):
     admin_routes = [r for r in routes(app) if r.path.startswith("/admin")]
     assert admin_routes
     for route in admin_routes:
-        assert admin_guard in _calls(route.dependant), route.path
+        (prefix,) = [p for p in SETTINGS_RIGHTS if route.path.startswith(p)]
+        assert _permissions(route) == {SETTINGS_RIGHTS[prefix]}, route.path
 
 
-def test_cancelling_a_vote_needs_the_board_or_admin_role(app):
-    """Any member proposes a vote (Votes PRD); only the board or an admin cancels."""
-    from app.base.auth import board_guard
-
+def test_cancelling_a_vote_needs_the_right_to_cancel(app):
+    """Any member proposes a vote (Votes PRD); only those with the right cancel one."""
     (cancel,) = [r for r in routes(app) if r.path == "/proposals/{proposal_id}/cancel"]
-    assert board_guard in _calls(cancel.dependant)
+    assert _permissions(cancel) == {CANCEL_VOTES}
     proposing = [
         r
         for r in routes(app)
@@ -135,7 +146,7 @@ def test_cancelling_a_vote_needs_the_board_or_admin_role(app):
     ]
     assert len(proposing) == 2
     for route in proposing:
-        assert board_guard not in _calls(route.dependant), route.path
+        assert CANCEL_VOTES not in _permissions(route), route.path
 
 
 def test_internal_routes_need_the_service_token(app):

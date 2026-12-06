@@ -1,4 +1,4 @@
-"""A failed nightly backup, told to every admin.
+"""A failed nightly backup, told to everyone who may change the settings (the admins).
 
 scripts/backup.py runs on the host. When a backup fails it runs
 
@@ -17,11 +17,11 @@ import sys
 import urllib.request
 from collections.abc import Sequence
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.base import members
 from app.base.events import Event, publish
-from app.base.models import Member, MemberRole
+from app.base.permissions import MANAGE_SETTINGS
 
 KIND = "backup.failed"
 # Same words as REASONS in scripts/backup.py (tests/test_backup.py checks they match).
@@ -30,15 +30,11 @@ APP_URL = "http://127.0.0.1:8000/internal/backup-failed"
 
 
 def notify_failed(db: Session, reason: str) -> int:
-    """Queue one private message per active admin (the caller commits); returns how many."""
+    """Queue one private message for each active user who may change the settings
+    (the caller commits); returns how many."""
     if reason not in REASONS:
         raise ValueError(f"unknown reason {reason!r}")
-    admins = db.scalars(
-        select(Member)
-        .join(MemberRole, MemberRole.member_id == Member.id)
-        .where(MemberRole.role == "admin", Member.deactivated_at.is_(None))
-        .order_by(Member.id)
-    ).all()
+    admins = members.who_may(db, MANAGE_SETTINGS)
     for m in admins:
         publish(db, Event(KIND, {"member_id": m.id, "reason": reason}))
     return len(admins)

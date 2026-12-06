@@ -12,9 +12,9 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from tests.conftest import SERVER
 
+from app.base import community, events, members
 from app.base import decision_log as dl
-from app.base import events, members
-from app.base.models import ConfigKV, DecisionLog, Member, utcnow
+from app.base.models import ConfigKV, DecisionLog, User
 from app.base.textfmt import DASH
 from app.notifications.models import EventFeed
 from app.rentals import bookables
@@ -132,7 +132,7 @@ def test_concurrent_overlapping_bookings_one_wins(app, things, ana, bob):
     def first():
         with app.state.sessionmaker() as s:
             cal.book(
-                s, s.get(Member, ana.id), s.get(Bookable, theatre_id), NOW + 24 * H,
+                s, s.get(User, ana.id), s.get(Bookable, theatre_id), NOW + 24 * H,
                 NOW + 48 * H, channel="web", now=NOW,
             )  # fmt: skip
             flushed.set()  # row written, not committed: the second insert must wait
@@ -145,13 +145,13 @@ def test_concurrent_overlapping_bookings_one_wins(app, things, ana, bob):
         with app.state.sessionmaker() as s:
             try:
                 cal.book(
-                    s, s.get(Member, bob.id), s.get(Bookable, theatre_id), NOW + 30 * H,
+                    s, s.get(User, bob.id), s.get(Bookable, theatre_id), NOW + 30 * H,
                     NOW + 40 * H, channel="matrix", now=NOW,
                 )  # fmt: skip
                 s.commit()
                 results["second"] = "booked"
             except cal.Conflict as e:
-                results["second"] = ("conflict", [b.member_id for b in e.blocking])
+                results["second"] = ("conflict", [b.user_id for b in e.blocking])
 
     threads = [threading.Thread(target=first), threading.Thread(target=second)]
     for t in threads:
@@ -213,11 +213,7 @@ def test_no_end_blocks_for_two_hours_then_others_can_book(db, things, ana, bob, 
 
 
 def test_open_booking_window_is_a_community_setting(db, things, ana, bob):
-    db.add(
-        ConfigKV(
-            key=bookables.SETTINGS_KEY, value_json={"open_booking_hours": 4}, updated_at=utcnow()
-        )
-    )
+    db.add(ConfigKV(key=bookables.SETTINGS_KEY, value_json={"open_booking_hours": 4}))
     db.commit()
     book(db, ana, things["saw"], 0)
     with pytest.raises(cal.Conflict):
@@ -382,7 +378,7 @@ def test_only_the_member_or_an_admin_changes_a_booking(db, things, ana, bob, ada
     entry = db.scalars(
         select(DecisionLog).where(DecisionLog.kind == "booking.changed_by_admin")
     ).one()
-    assert entry.actor_member_id == ada.id
+    assert entry.actor_user_id == ada.id
     assert entry.payload_json["member_id"] == ana.id
     assert entry.payload_json["old"]["ends_at"] == (NOW + 2 * H).isoformat()
     assert entry.payload_json["new"]["destination"] == "the station"
@@ -417,7 +413,7 @@ def test_admin_cancel_is_logged_with_reason(db, things, ana, ada, log_signer, he
     entry = db.scalars(
         select(DecisionLog).where(DecisionLog.kind == "booking.cancelled_by_admin")
     ).one()
-    assert entry.actor_member_id == ada.id
+    assert entry.actor_user_id == ada.id
     assert entry.payload_json["reason"] == "double booked by mistake"
     assert entry.payload_json["bookable"] == "theatre"
     assert heard[-1].data["by_admin"] is True
@@ -441,7 +437,7 @@ def test_bookings_are_never_deleted_and_who_booked_what_stays(db, things, ana, b
     for sql, match in [
         ("DELETE FROM booking", "never deleted"),
         ("TRUNCATE booking", "never deleted"),
-        ("UPDATE booking SET member_id = :bob", "can't change"),
+        ("UPDATE booking SET user_id = :bob", "can't change"),
         ("UPDATE booking SET bookable_id = :saw", "can't change"),
     ]:
         with pytest.raises(DBAPIError, match=match):
@@ -453,7 +449,7 @@ def test_bookings_are_never_deleted_and_who_booked_what_stays(db, things, ana, b
     )
     db.execute(text(later))  # an end can move later now, while the time is free
     db.commit()
-    db.execute(text("UPDATE booking SET cancelled_at = now(), cancelled_by = member_id"))
+    db.execute(text("UPDATE booking SET cancelled_at = now(), cancelled_by = user_id"))
     db.commit()
     for sql in ("UPDATE booking SET cancel_reason = 'rewritten'", later):
         with pytest.raises(DBAPIError, match="already cancelled"):
@@ -474,7 +470,7 @@ def test_a_given_back_booking_keeps_its_times(db, things, ana):
 
 def test_database_checks_the_blocking_end(db, things, ana):
     insert = text(
-        "INSERT INTO booking (bookable_id, member_id, starts_at, ends_at, blocks_until, channel, "
+        "INSERT INTO booking (bookable_id, user_id, starts_at, ends_at, blocks_until, channel, "
         "created_at) VALUES (:b, :m, :s, :e, :u, 'web', now())"
     )
     for ends, until in [(NOW + H, NOW + 2 * H), (None, NOW), (NOW - H, NOW - H)]:
@@ -514,7 +510,7 @@ def feed_lines(db) -> list[str]:
 
 
 def test_every_booking_and_change_gets_a_room_line(db, things, ana, bob, ada, log_signer):
-    db.add(ConfigKV(key="community.timezone", value_json="Europe/Stockholm", updated_at=utcnow()))
+    community.main_property(db).timezone = "Europe/Stockholm"
     db.commit()
     trip = book(db, ana, things["car"], 1, 3, destination="town for shopping", note="bags")
     db.commit()

@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from app.base import features
-from app.base.models import Member
+from app.base.models import User
 from app.base.textfmt import ago, number
 from app.i18n import en
 from app.resources import categories, chat_ledger, ledger
@@ -78,7 +78,7 @@ def parse_question_rule(text: str) -> Question | None:
     return None
 
 
-def _who(member: Member) -> str:
+def _who(member: User) -> str:
     return member.display_name or member.matrix_user_id.removeprefix("@").split(":", 1)[0]
 
 

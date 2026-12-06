@@ -4,7 +4,7 @@
 {% macro invalid(name) %}{% if bad == name %} aria-invalid="true" aria-describedby="e-{{ name }}"{% endif %}{% endmacro %}
 {% macro cls(name) %}inp{{ ' bad' if bad == name }}{% endmacro %}
 {% block content %}
-  {% set own = b.member_id == current.member.id %}
+  {% set own = b.user_id == current.member.id %}
   <section class="page-head">
     <div><a class="back" href="/calendar?view=week&day={{ b.starts_at.astimezone(tz).date().isoformat() }}">{{ en.CAL_BACK }}</a>
       <h1 class="page-title">{{ b.bookable.name }}</h1></div>
