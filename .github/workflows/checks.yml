@@ -42,6 +42,8 @@ jobs:
         run: make audit
       - name: Tests
         run: make test
+      - name: Tests with only Resources switched on
+        run: make test-resources-only
 
   images:
     runs-on: ubuntu-24.04
