@@ -1,6 +1,6 @@
-"""The Base never imports a feature, and features import each other only where the
-feature documentation lists the link ("How the parts work together"). The same for
-templates: each part keeps its own, and uses only the Base's and its own."""
+"""The Base never imports a feature, and features import each other only along the
+links in LINKS. The same for templates: each part keeps its own, and uses only the
+Base's and its own."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from app.base.features import INSTALLED
 APP = Path(__file__).resolve().parents[1] / "app"
 SHARED = {"i18n"}  # text for people, used by every part
 
-# What each feature may use besides the Base and Notifications, from the documentation.
+# What each feature may use besides the Base and Notifications.
 LINKS = {
     "forecast": {"resources", "bookings", "tasks"},
     "tasks": {"voting"},
