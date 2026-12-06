@@ -43,7 +43,7 @@ def problems(source: str) -> str:
 def test_example_is_valid():
     config = community.parse(example())
     assert config.community.name == "The Outpost"
-    assert {r.slug for r in config.roles} == {"member", "board", "admin"}
+    assert {r.slug for r in config.roles} == {"member", "board", "admin", "visitor"}
     assert [(t.name, t.type) for t in rental_file.all_things(config)] == [
         ("Theatre", "space"),
         ("Workshop", "space"),
@@ -82,7 +82,7 @@ def test_sections_other_than_categories_are_optional():
     )
     assert config.roles is None
     assert config.voting is None
-    assert set(config.config_values()) == {community.TIMEZONE_KEY}
+    assert config.config_values() == {}
     assert rental_file.all_things(config) == []
     assert config.guide == []
     assert config.bookings == bookables.BookingSettings()
@@ -119,14 +119,14 @@ def test_duplicate_slugs_and_names_rejected():
     )
 
 
-def test_roles_must_match_the_database():
+def test_roles_are_the_built_in_ones():
     source = example().replace("slug: board", "slug: council")
-    assert "roles: must be exactly member, board, admin" in problems(source)
+    assert "roles: only member, board, admin, visitor; you can rename them" in problems(source)
 
 
 def test_roles_can_be_renamed():
     config = community.parse(example().replace("name: Board", "name: Council"))
-    assert {r.name for r in config.roles} == {"Member", "Council", "Admin"}
+    assert {r.name for r in config.roles} == {"Member", "Council", "Admin", "Visitor"}
 
 
 def test_vote_types_are_checked():
@@ -177,7 +177,7 @@ def test_seed_writes_config_and_signed_log(clean_db, signer):
     with Session(clean_db) as db:
         assert [c.slug for c in categories.list_all(db)] == ["water", "firewood"]
         assert community.get(db, "voting")["threshold_pct"] == 50
-        assert community.get(db, community.TIMEZONE_KEY) == "Europe/Stockholm"
+        assert str(community.timezone(db)) == "Europe/Stockholm"
         assert community.get(db, "badges") is None  # badge rules have their own table
         rules = db.scalars(select(BadgeRule).order_by(BadgeRule.position)).all()
         assert [(r.slug, r.rule_json) for r in rules] == [

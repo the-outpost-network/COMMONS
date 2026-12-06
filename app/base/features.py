@@ -49,6 +49,8 @@ class NavLink:
     key: str
     # Where the link goes among the Base's and the other features' links.
     position: int
+    # Shown only to those with this right (app/base/permissions.py); None: everyone.
+    permission: str | None = None
 
 
 @dataclass(frozen=True)

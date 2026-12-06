@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.base.contributions import Section
-from app.base.models import Member
+from app.base.models import User
 from app.i18n import en
 from app.resources.models import ResourceCategory, ResourceEntry
 
@@ -25,13 +25,13 @@ RECENT = 10
 WINDOW_DAYS = 30
 
 
-def counted_entries(db: Session, member: Member) -> list[ResourceEntry]:
+def counted_entries(db: Session, member: User) -> list[ResourceEntry]:
     """The member's own hand-logged entries that still count (not undone), oldest first."""
     originals = list(
         db.scalars(
             select(ResourceEntry)
             .where(
-                ResourceEntry.member_id == member.id,
+                ResourceEntry.user_id == member.id,
                 ResourceEntry.entry_type != "correction",
                 ResourceEntry.channel != "sensor",
             )
@@ -52,11 +52,11 @@ def counted_entries(db: Session, member: Member) -> list[ResourceEntry]:
     return [e for e in originals if not undone.get(e.id, False)]
 
 
-def entry_moments(db: Session, member: Member, tz: ZoneInfo, now: datetime) -> list[datetime]:
+def entry_moments(db: Session, member: User, tz: ZoneInfo, now: datetime) -> list[datetime]:
     return [e.created_at for e in counted_entries(db, member)]
 
 
-def streak_moments(db: Session, member: Member, tz: ZoneInfo, now: datetime) -> list[datetime]:
+def streak_moments(db: Session, member: User, tz: ZoneInfo, now: datetime) -> list[datetime]:
     """When the longest run of days in a row first reached 1, 2, 3, … days."""
     first_of_day: dict[date, datetime] = {}
     for e in counted_entries(db, member):
@@ -90,7 +90,7 @@ class Entries:
     undone_ids: set[int]
 
 
-def entries(db: Session, member: Member, now: datetime) -> Entries:
+def entries(db: Session, member: User, now: datetime) -> Entries:
     counted = counted_entries(db, member)
     since = now - timedelta(days=WINDOW_DAYS)
     mine: dict[int, int] = defaultdict(int)
@@ -129,7 +129,7 @@ def entries(db: Session, member: Member, now: datetime) -> Entries:
     recent = list(
         db.scalars(
             select(ResourceEntry)
-            .where(ResourceEntry.member_id == member.id, ResourceEntry.entry_type != "correction")
+            .where(ResourceEntry.user_id == member.id, ResourceEntry.entry_type != "correction")
             .order_by(ResourceEntry.created_at.desc(), ResourceEntry.id.desc())
             .limit(RECENT)
         )
@@ -139,7 +139,7 @@ def entries(db: Session, member: Member, now: datetime) -> Entries:
     return Entries(len(counted), shares, recent, undone_ids)
 
 
-def section(db: Session, member: Member, now: datetime) -> Section:
+def section(db: Session, member: User, now: datetime) -> Section:
     data = entries(db, member, now)
     if data.count:
         parts = ", ".join(f"{sh.mine} {sh.category.name.lower()}" for sh in data.shares)
@@ -153,10 +153,10 @@ def _iso(t: datetime | None) -> str | None:
     return None if t is None else t.isoformat()
 
 
-def export(db: Session, member: Member) -> dict[str, list[dict[str, Any]]]:
+def export(db: Session, member: User) -> dict[str, list[dict[str, Any]]]:
     rows = db.scalars(
         select(ResourceEntry)
-        .where(ResourceEntry.member_id == member.id)
+        .where(ResourceEntry.user_id == member.id)
         .order_by(ResourceEntry.created_at, ResourceEntry.id)
     )
     return {

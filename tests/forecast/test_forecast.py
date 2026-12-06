@@ -169,7 +169,7 @@ def log_readings(db, member, c, levels, end=NOW):
         db.add(
             ResourceEntry(
                 category_id=c.id,
-                member_id=member.id,
+                user_id=member.id,
                 channel="web",
                 entry_type="reading",
                 amount=value,
@@ -217,7 +217,7 @@ def test_flags_again_after_the_forecast_cleared(db, nora, water):
     later = NOW + timedelta(days=1)
     db.add(
         ResourceEntry(
-            category_id=water.id, member_id=nora.id, channel="web",
+            category_id=water.id, user_id=nora.id, channel="web",
             entry_type="add", amount=50000, occurred_at=later,
         )
     )  # fmt: skip

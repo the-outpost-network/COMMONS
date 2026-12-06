@@ -19,13 +19,14 @@ from typing import Annotated, Any
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Form, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import case, select
 
-from app.base.auth import DB, BoardCsrfChecked, CsrfChecked, CurrentSession, SignedIn
+from app.base import auth
+from app.base.auth import DB, CsrfChecked, CurrentSession, SignedIn
 from app.base.features import PageSection
-from app.base.models import DecisionLog, Member
+from app.base.models import DecisionLog, User
 from app.i18n import en
 from app.voting import governance
 from app.voting.models import (
@@ -36,6 +37,10 @@ from app.voting.models import (
     Proposal,
     Vote,
 )
+from app.voting.permissions import CANCEL_VOTES, PROPOSE, VOTE
+
+MayCancelChecked = Annotated[CurrentSession, Depends(auth.require_with_csrf(CANCEL_VOTES))]
+MayPropose = Annotated[CurrentSession, Depends(auth.require(PROPOSE))]
 
 router = APIRouter(prefix="/proposals")
 
@@ -53,11 +58,11 @@ LOG_KINDS = ("proposal.opened", "proposal.closed", "proposal.cancelled")
 TYPE_TINTS = 3  # .type-0 .. .type-2 in app.css, by the type's place in the config
 
 
-def _name(member: Member) -> str:
+def _name(member: User) -> str:
     return member.display_name or member.matrix_user_id
 
 
-def chat_link(member: Member) -> str:
+def chat_link(member: User) -> str:
     """A matrix: URI that opens a private chat in the member's own Matrix app."""
     return f"matrix:u/{quote(member.matrix_user_id.removeprefix('@'), safe=':')}?action=chat"
 
@@ -162,7 +167,7 @@ def _log_entries(db: DB, ids: list[int]) -> dict[int, dict[str, tuple[int, dict[
     return out
 
 
-def build_views(db: DB, member: Member, proposals: list[Proposal]) -> list[VoteView]:
+def build_views(db: DB, member: User, proposals: list[Proposal]) -> list[VoteView]:
     ids = [p.id for p in proposals]
     if not ids:
         return []
@@ -174,7 +179,7 @@ def build_views(db: DB, member: Member, proposals: list[Proposal]) -> list[VoteV
         v.proposal_id: v.option_id
         for v in db.scalars(
             select(Vote).where(
-                Vote.member_id == member.id,
+                Vote.user_id == member.id,
                 Vote.superseded_at.is_(None),
                 Vote.proposal_id.in_(ids),
             )
@@ -268,7 +273,7 @@ def build_views(db: DB, member: Member, proposals: list[Proposal]) -> list[VoteV
                     if choice is not None
                     else None
                 ),
-                can_vote=p.status == "open" and member.is_active,
+                can_vote=p.status == "open" and member.may(VOTE),
                 note=note,
                 result=result,
                 result_text=result_text,
@@ -279,12 +284,12 @@ def build_views(db: DB, member: Member, proposals: list[Proposal]) -> list[VoteV
     return views
 
 
-def board_section(db: DB, member: Member) -> PageSection:
+def board_section(db: DB, member: User) -> PageSection:
     """The open vote that closes first, for its card on the board."""
     return PageSection("board_vote.html", soonest_open(db, member))
 
 
-def soonest_open(db: DB, member: Member) -> VoteView | None:
+def soonest_open(db: DB, member: User) -> VoteView | None:
     """The open vote that closes first."""
     p = db.scalar(
         select(Proposal)
@@ -413,8 +418,8 @@ def _form(
 
 
 @router.get("/new")
-def new_proposal(request: Request, db: DB, current: SignedIn) -> Response:
-    """Member: an empty proposal, Yes / No filled in."""
+def new_proposal(request: Request, db: DB, current: MayPropose) -> Response:
+    """Those who may propose: an empty proposal, Yes / No filled in."""
     rules = _rules(db)
     form = {
         "vote_type": rules.types[0].slug if rules else "",
@@ -583,11 +588,11 @@ def vote(
 def cancel(
     request: Request,
     db: DB,
-    current: BoardCsrfChecked,
+    current: MayCancelChecked,
     proposal_id: int,
     reason: Reason = "",
 ) -> Response:
-    """Board/admin: cancel an open proposal, with a reason."""
+    """Those who may cancel votes: cancel an open proposal, with a reason."""
     proposal = _proposal(db, proposal_id)
     try:
         governance.cancel_proposal(

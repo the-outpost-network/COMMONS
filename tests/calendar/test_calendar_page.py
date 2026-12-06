@@ -19,8 +19,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from tests.conftest import SERVER, sign_in
 
-from app.base import members
-from app.base.models import ConfigKV, DecisionLog, utcnow
+from app.base import community, members
+from app.base.models import DecisionLog, utcnow
 from app.calendar import calendar_view, phone_calendar
 from app.i18n import en
 from app.rentals import bookables
@@ -43,7 +43,7 @@ def things(db):
         ("Saw", "tool", "the shed"),
     ):
         bookables.create(db, bookables.ThingSpec(name=name, type=type_, location=where))
-    db.add(ConfigKV(key="community.timezone", value_json="Europe/Stockholm"))
+    community.main_property(db).timezone = "Europe/Stockholm"
     db.commit()
     return {t.slug: t for t in bookables.list_active(db)}
 
@@ -172,7 +172,7 @@ def test_open_booking_shows_who_has_it_until_now(db, things, ana):
     now = utcnow()
     took = now - 5 * H
     b = Booking(
-        bookable=things["saw"], member_id=ana.member.id, starts_at=took, ends_at=None,
+        bookable=things["saw"], user_id=ana.member.id, starts_at=took, ends_at=None,
         blocks_until=took + 2 * H, channel="matrix", created_at=took,
     )  # fmt: skip
     db.add(b)
@@ -234,7 +234,7 @@ def test_book_from_the_form(db, things, ana):
     assert r.status_code == 303
     booking_id = int(re.search(r"/calendar/bookings/(\d+)\?done=booked", r.headers["location"])[1])
     b = db.get(Booking, booking_id)
-    assert (b.member_id, b.channel, b.note, b.destination) == (
+    assert (b.user_id, b.channel, b.note, b.destination) == (
         ana.member.id, "web", "to the dump", "town",
     )  # fmt: skip
     assert b.starts_at == start

@@ -47,13 +47,16 @@ async def join(request: Request, db: DB, code: str) -> Response:
     no_store = {"Referrer-Policy": "no-referrer", "Cache-Control": "no-store"}
     domain = invites.cookie_domain(settings.public_url, settings.matrix_auth_public_url)
     if domain is None:
-        return templates.TemplateResponse(
+        page = templates.TemplateResponse(
             request,
             "join.html",
             {"title": en.JOIN_TITLE, "en": en, "code": code},
             headers=no_store,
         )
+        remember_invite(request, page, code)
+        return page
     response = RedirectResponse("/auth/login?signup=1", status_code=303, headers=no_store)
+    remember_invite(request, response, code)
     # Not HttpOnly: MAS' page script reads it. It holds only this single-use code,
     # which is in the link anyway, and lives for an hour at most.
     response.set_cookie(
@@ -67,3 +70,17 @@ async def join(request: Request, db: DB, code: str) -> Response:
         samesite="lax",
     )
     return response
+
+
+def remember_invite(request: Request, response: Response, code: str) -> None:
+    """Keep the code for the sign-in that follows the sign-up, so the new account
+    gets the invite's role (app/base/auth.py). Only COMMONS reads this one."""
+    response.set_cookie(
+        invites.JOINED_COOKIE,
+        code,
+        max_age=invites.COOKIE_SECONDS,
+        path="/auth",
+        secure=request.app.state.settings.cookie_secure,
+        httponly=True,
+        samesite="lax",
+    )

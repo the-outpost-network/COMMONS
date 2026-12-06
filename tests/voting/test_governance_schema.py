@@ -10,7 +10,7 @@ from sqlalchemy import delete, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from app.base.db import make_sessionmaker
-from app.base.models import Member, utcnow
+from app.base.models import User, utcnow
 from app.voting.models import Proposal, ProposalOption, Vote
 
 
@@ -22,7 +22,7 @@ def db(clean_db):
 
 @pytest.fixture
 def people(db):
-    nora, bob = Member(matrix_user_id="@nora:x.test"), Member(matrix_user_id="@bob:x.test")
+    nora, bob = User(matrix_user_id="@nora:x.test"), User(matrix_user_id="@bob:x.test")
     db.add_all([nora, bob])
     db.commit()
     return nora, bob
@@ -60,7 +60,7 @@ def cast(db, proposal, member, position=1, commit=True) -> Vote:
     v = Vote(
         proposal_id=proposal.id,
         option_id=proposal.options[position - 1].id,
-        member_id=member.id,
+        user_id=member.id,
         channel="matrix",
     )
     db.add(v)
@@ -91,7 +91,7 @@ def change_vote(db, old: Vote, position: int) -> Vote:
     new = Vote(
         proposal_id=proposal.id,
         option_id=proposal.options[position - 1].id,
-        member_id=old.member_id,
+        user_id=old.user_id,
         channel="web",
     )
     db.add(new)
@@ -118,7 +118,7 @@ def test_changed_vote_supersedes_the_old_row(db, people):
     cast(db, p, bob, 1)
     second = change_vote(db, first, 2)
     db.expire_all()
-    rows = db.query(Vote).filter_by(proposal_id=p.id, member_id=nora.id).order_by(Vote.id).all()
+    rows = db.query(Vote).filter_by(proposal_id=p.id, user_id=nora.id).order_by(Vote.id).all()
     assert [r.id for r in rows] == [first.id, second.id]
     assert rows[0].superseded_at is not None
     assert rows[1].superseded_at is None
@@ -161,7 +161,7 @@ def test_superseded_at_cannot_be_cleared(db, people):
 
 @pytest.mark.parametrize(
     "column",
-    ["option_id", "member_id", "channel", "cast_at"],
+    ["option_id", "user_id", "channel", "cast_at"],
 )
 def test_current_vote_cannot_be_rewritten(db, people, column):
     nora, bob = people
@@ -169,7 +169,7 @@ def test_current_vote_cannot_be_rewritten(db, people, column):
     v = cast(db, p, nora)
     values = {
         "option_id": p.options[1].id,
-        "member_id": bob.id,
+        "user_id": bob.id,
         "channel": "web",
         "cast_at": v.cast_at - timedelta(minutes=1),
     }
@@ -207,7 +207,7 @@ def test_votes_are_never_deleted(db, people):
 def test_abstaining_is_a_vote_without_an_option(db, people):
     nora, _ = people
     p = make_proposal(db, nora)
-    v = Vote(proposal_id=p.id, option_id=None, member_id=nora.id, channel="web")
+    v = Vote(proposal_id=p.id, option_id=None, user_id=nora.id, channel="web")
     db.add(v)
     db.commit()
     assert v.option_id is None
@@ -216,9 +216,9 @@ def test_abstaining_is_a_vote_without_an_option(db, people):
 def test_an_abstention_is_one_current_vote_too(db, people):
     nora, _ = people
     p = make_proposal(db, nora)
-    db.add(Vote(proposal_id=p.id, option_id=None, member_id=nora.id, channel="web"))
+    db.add(Vote(proposal_id=p.id, option_id=None, user_id=nora.id, channel="web"))
     db.commit()
-    db.add(Vote(proposal_id=p.id, option_id=None, member_id=nora.id, channel="web"))
+    db.add(Vote(proposal_id=p.id, option_id=None, user_id=nora.id, channel="web"))
     with pytest.raises(IntegrityError, match="uq_vote_current"):
         db.commit()
     db.rollback()
@@ -227,7 +227,7 @@ def test_an_abstention_is_one_current_vote_too(db, people):
 def test_an_abstention_cannot_be_rewritten_into_a_choice(db, people):
     nora, _ = people
     p = make_proposal(db, nora)
-    v = Vote(proposal_id=p.id, option_id=None, member_id=nora.id, channel="web")
+    v = Vote(proposal_id=p.id, option_id=None, user_id=nora.id, channel="web")
     db.add(v)
     db.commit()
     with pytest.raises(DBAPIError, match="never rewritten"):
@@ -245,7 +245,7 @@ def test_an_abstention_cannot_be_rewritten_into_a_choice(db, people):
 def test_option_from_another_proposal_is_rejected(db, people):
     nora, _ = people
     p1, p2 = make_proposal(db, nora), make_proposal(db, nora)
-    db.add(Vote(proposal_id=p1.id, option_id=p2.options[0].id, member_id=nora.id, channel="web"))
+    db.add(Vote(proposal_id=p1.id, option_id=p2.options[0].id, user_id=nora.id, channel="web"))
     with pytest.raises(IntegrityError, match="fk_vote_option_of_proposal"):
         db.commit()
 
@@ -318,7 +318,7 @@ def test_deactivated_member_cannot_vote(db, people):
 def test_vote_channel_is_checked(db, people):
     nora, _ = people
     p = make_proposal(db, nora)
-    db.add(Vote(proposal_id=p.id, option_id=p.options[0].id, member_id=nora.id, channel="sms"))
+    db.add(Vote(proposal_id=p.id, option_id=p.options[0].id, user_id=nora.id, channel="sms"))
     with pytest.raises(IntegrityError, match="ck_vote_channel"):
         db.commit()
 

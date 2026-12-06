@@ -15,8 +15,8 @@ import pytest
 from sqlalchemy import select
 from tests.conftest import SERVER, sign_in
 
-from app.base import decision_log, members
-from app.base.models import DecisionLog, utcnow
+from app.base import community, decision_log, members
+from app.base.models import DecisionLog, Space, utcnow
 from app.rentals import bookables
 from app.rentals import rentals as calendar
 from app.rentals.bookables import ThingSpec
@@ -113,6 +113,33 @@ def test_delete_only_without_bookings(db, saw, nora):
     assert db.get(Bookable, car_id) is None
 
 
+def space(db, slug: str) -> Space | None:
+    db.expire_all()
+    return db.scalar(select(Space).where(Space.slug == slug))
+
+
+def test_a_rentable_space_is_also_a_space_of_the_place(db):
+    hall = bookables.create(db, ThingSpec(name="Hall", type="space", description="Big"))
+    assert (space(db, "hall").name, space(db, "hall").description) == ("Hall", "Big")
+    assert space(db, "hall").rentable
+    assert space(db, "hall").property_id == community.main_property(db).id
+    bookables.update(db, hall, ThingSpec(name="Great hall", type="space"))
+    assert space(db, "hall").name == "Great hall"
+    bookables.archive(db, hall)
+    assert space(db, "hall").archived_at is not None
+    bookables.restore(db, hall)
+    assert space(db, "hall").archived_at is None
+    bookables.update(db, hall, ThingSpec(name="Great hall", type="tool"))
+    assert space(db, "hall").archived_at is not None  # no longer a space
+    bookables.delete(db, hall)
+    assert space(db, "hall") is None
+
+
+def test_vehicles_and_tools_are_not_spaces(db, saw):
+    bookables.create(db, ThingSpec(name="Car", type="vehicle"))
+    assert db.scalars(select(Space)).all() == []
+
+
 # -- the page -------------------------------------------------------------------
 
 
@@ -139,7 +166,7 @@ def test_add_a_car_logs_who_and_what(admin, db):
     car = bookables.by_slug(db, "car")
     assert (car.name, car.type, car.location) == ("Car", "vehicle", "the barn")
     (entry,) = changes(db)
-    assert entry.actor_member_id == admin.member.id
+    assert entry.actor_user_id == admin.member.id
     assert entry.payload_json == {
         "key": "bookable.car",
         "old": None,
@@ -233,7 +260,7 @@ def test_resource_category_changes_are_logged(admin, db):
     post(admin, f"/admin/resources/{gas.id}/delete")
     entries = changes(db)
     assert {e.payload_json["key"] for e in entries} == {"resource_categories.gas"}
-    assert {e.actor_member_id for e in entries} == {admin.member.id}
+    assert {e.actor_user_id for e in entries} == {admin.member.id}
     payloads = [e.payload_json for e in entries]
     assert payloads[0]["old"] is None
     assert (payloads[1]["old"]["shortage_threshold"], payloads[1]["new"]["shortage_threshold"]) == (

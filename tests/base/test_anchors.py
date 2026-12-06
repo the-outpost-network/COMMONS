@@ -99,7 +99,7 @@ def test_a_closed_vote_is_anchored_in_the_room(db, log_signer, people, room):
     assert anchored.payload_json["anchored_seq"] == closed.seq
     assert anchored.payload_json["anchored_hash"] == closed.entry_hash
     assert anchored.payload_json["reason"] == "proposal.closed"
-    assert anchored.actor_member_id is None
+    assert anchored.actor_user_id is None
     line = db.scalar(select(EventFeed).where(EventFeed.kind == "log.anchored"))
     assert f"{closed.seq}:{closed.entry_hash}" in line.summary
     # Members can check the log against what they were sent.
@@ -184,6 +184,14 @@ def test_timestamps_in_the_digest_are_utc(db, log_signer, people, water):
     record = ledger_digest.entry_record(entry)
     assert record["created_at"] == local(17, 18).astimezone(UTC).isoformat()
     assert set(record) == set(ledger_digest.DIGEST_FIELDS)
+
+
+def test_the_digest_keeps_its_field_names_when_columns_are_renamed(db, log_signer, people, water):
+    """Posted digests name the logger `member_id`; renaming the column must not change that."""
+    entry = log_entry(db, people["nora"], water, 800, local(17, 18))
+    record = ledger_digest.entry_record(entry)
+    assert record["member_id"] == people["nora"].id
+    assert "user_id" not in record
 
 
 # --- what an anchor protects against --------------------------------------------------

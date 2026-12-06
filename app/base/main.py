@@ -38,6 +38,8 @@ from app.base.llm import LLMClient
 from app.base.matrix_admin import MatrixAdmin
 from app.base.matrix_oauth import MatrixOAuth
 from app.base.members import member_name
+from app.base.models import User
+from app.base.permissions import MANAGE_MEMBERS
 from app.base.ratelimit import RateLimiter
 from app.base.weather import WeatherService
 from app.i18n import en
@@ -171,7 +173,9 @@ def create_app(
     app.state.templates.env.globals["source_url"] = SOURCE_URL
     # Menu entries of the Base and of the features that are on.
     app.state.templates.env.globals["nav_links"] = lambda request: _links(request, "nav")
-    app.state.templates.env.globals["settings_links"] = lambda request: _links(request, "settings")
+    app.state.templates.env.globals["settings_links"] = lambda request, member: _links(
+        request, "settings", member
+    )
     # Content versions prevent old CSS/JS from being paired with new templates.
     app.state.templates.env.globals["asset_versions"] = {
         name: hashlib.sha256((STATIC / name).read_bytes()).hexdigest()[:12]
@@ -236,15 +240,21 @@ def create_app(
 
 
 BASE_NAV = (features.NavLink("/log", en.LOG_NAV, "log", 40),)
-BASE_SETTINGS = (features.NavLink("/admin/members", en.MEMBERS_TAB, "members", 90),)
+BASE_SETTINGS = (features.NavLink("/admin/members", en.MEMBERS_TAB, "members", 90, MANAGE_MEMBERS),)
 
 
-def _links(request: Request, kind: str) -> list[features.NavLink]:
+def _links(request: Request, kind: str, member: User | None = None) -> list[features.NavLink]:
+    """The menu or settings links of the parts that are on, those `member` may open."""
     links = list(BASE_NAV if kind == "nav" else BASE_SETTINGS)
     with request.app.state.sessionmaker() as db:
         for feature in features.switched_on(db):
             links += feature.nav if kind == "nav" else feature.settings
-    return sorted(links, key=lambda link: link.position)
+    allowed = [
+        link
+        for link in links
+        if link.permission is None or (member is not None and member.may(link.permission))
+    ]
+    return sorted(allowed, key=lambda link: link.position)
 
 
 def __getattr__(name: str):

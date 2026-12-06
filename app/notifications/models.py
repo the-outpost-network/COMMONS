@@ -32,7 +32,7 @@ class EventFeed(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
     kind: Mapped[str] = mapped_column(String(40))
-    member_id: Mapped[int | None] = mapped_column(ForeignKey("member.id"))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
     summary: Mapped[str] = mapped_column(String(500))
     data: Mapped[dict] = mapped_column(JSONB, default=dict)
 
@@ -47,12 +47,12 @@ class ChatNotification(Base):
             name="ck_chat_notification_kind",
         ),
         CheckConstraint(
-            "(kind = 'welcome') = (member_id IS NOT NULL AND proposal_id IS NULL)",
+            "(kind = 'welcome') = (user_id IS NOT NULL AND proposal_id IS NULL)",
             name="ck_chat_notification_subject",
         ),
         Index(
             "uq_chat_notification_welcome",
-            "member_id",
+            "user_id",
             unique=True,
             postgresql_where=text("kind = 'welcome'"),
         ),
@@ -69,7 +69,7 @@ class ChatNotification(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     # A vote message names its vote; a welcome (migration 0016) names the member.
     proposal_id: Mapped[int | None] = mapped_column(ForeignKey("proposal.id"))
-    member_id: Mapped[int | None] = mapped_column(ForeignKey("member.id"))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
     kind: Mapped[str] = mapped_column(String(10))
     # Reminders: local time as minutes after midnight (540 = 09:00). 0 for other kinds.
     reminder_minute: Mapped[int] = mapped_column(Integer, default=0, server_default="0")

@@ -13,15 +13,21 @@ from app.resources import (
     contributions,
     feed_lines,
     ledger_digest,
+    permissions,
 )
 
 FEATURE = Feature(
     name="resources",
     routers=(board.router, admin_resources.router, admin_history.router),
     nav=(NavLink("/", en.NAV_BOARD, "board", 10),),
-    settings=(NavLink("/admin/resources", en.RESOURCES_TAB, "resources", 10),),
+    settings=(
+        NavLink(
+            "/admin/resources", en.RESOURCES_TAB, "resources", 10, permissions.MANAGE_RESOURCES
+        ),
+    ),
     home=board.page,
     parts={
+        "permissions": permissions.PERMISSIONS,
         "feed_lines": feed_lines.LINES,
         "feed_follow_ups": feed_lines.level_alerts,
         "room_topic": feed_lines.topic,

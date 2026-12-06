@@ -24,7 +24,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.base.auth import hash_token
-from app.base.models import Member, utcnow
+from app.base.models import User, utcnow
 from app.calendar.models import CalendarToken
 from app.i18n import en
 from app.rentals.models import Booking
@@ -37,15 +37,15 @@ TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,100}$")
 # --- the link --------------------------------------------------------------------
 
 
-def active(db: Session, member: Member) -> CalendarToken | None:
+def active(db: Session, member: User) -> CalendarToken | None:
     return db.scalar(
         select(CalendarToken).where(
-            CalendarToken.member_id == member.id, CalendarToken.revoked_at.is_(None)
+            CalendarToken.user_id == member.id, CalendarToken.revoked_at.is_(None)
         )
     )
 
 
-def revoke(db: Session, member: Member, *, now: datetime | None = None) -> bool:
+def revoke(db: Session, member: User, *, now: datetime | None = None) -> bool:
     """Stop the member's link working. True if there was one."""
     token = active(db, member)
     if token is None:
@@ -55,19 +55,19 @@ def revoke(db: Session, member: Member, *, now: datetime | None = None) -> bool:
     return True
 
 
-def create(db: Session, member: Member, *, now: datetime | None = None) -> str:
+def create(db: Session, member: User, *, now: datetime | None = None) -> str:
     """A new link for `member`; the old one stops working. Returns the raw token (shown once)."""
     if not member.is_active:
         raise ValueError("deactivated members get no calendar link")
     now = now or utcnow()
     revoke(db, member, now=now)
     raw = secrets.token_urlsafe(32)
-    db.add(CalendarToken(member_id=member.id, token_hash=hash_token(raw), created_at=now))
+    db.add(CalendarToken(user_id=member.id, token_hash=hash_token(raw), created_at=now))
     db.flush()
     return raw
 
 
-def member_for(db: Session, raw: str) -> Member | None:
+def member_for(db: Session, raw: str) -> User | None:
     """The active member whose active link this is, or None."""
     if not TOKEN_RE.match(raw):
         return None
@@ -116,17 +116,17 @@ def _shown_end(b: Booking, now: datetime) -> datetime:
     return max(b.blocks_until, now)
 
 
-def bookings_for(db: Session, member: Member, now: datetime) -> list[Booking]:
+def bookings_for(db: Session, member: User, now: datetime) -> list[Booking]:
     """The member's bookings in the feed: not cancelled, from 30 days ago on, or still out."""
     q = select(Booking).where(
-        Booking.member_id == member.id,
+        Booking.user_id == member.id,
         Booking.cancelled_at.is_(None),
         or_(Booking.blocks_until >= now - PAST, Booking.returned_at.is_(None)),
     )
     return list(db.scalars(q.order_by(Booking.starts_at, Booking.id)))
 
 
-def ics(db: Session, member: Member, host: str, *, now: datetime | None = None) -> str:
+def ics(db: Session, member: User, host: str, *, now: datetime | None = None) -> str:
     """The member's phone calendar as an iCalendar file."""
     now = now or utcnow()
     lines = [

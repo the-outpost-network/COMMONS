@@ -25,7 +25,7 @@ from app.badges.models import BadgeRule, MemberBadge
 from app.base import community, members
 from app.base.assistant import parse_rules
 from app.base.db import upgrade_database
-from app.base.models import ConfigKV, utcnow
+from app.base.models import utcnow
 from app.i18n import en
 from app.rentals import bookables
 from app.rentals import contributions as rental_contributions
@@ -52,7 +52,7 @@ def rule(db, slug: str, counter: str, n: int, position: int = 0, name: str | Non
 
 @pytest.fixture
 def world(db):
-    db.add(ConfigKV(key="community.timezone", value_json="Europe/Stockholm"))
+    community.main_property(db).timezone = "Europe/Stockholm"
     water = categories.create(
         db, categories.CategorySpec(slug="water", name="Water", unit="l", kind="stock")
     )
@@ -345,7 +345,8 @@ def test_page_never_shows_another_members_data(app, client, db, world, fake_matr
     assert "frida-secret-party" not in html
     assert "Nothing logged yet" in html
     # There's no way to ask for someone else's page.
-    assert not FRIDA_AMOUNT.search(ana.get(f"/me?member_id={frida.id}").text)
+    for name in ("member_id", "user_id"):
+        assert not FRIDA_AMOUNT.search(ana.get(f"/me?{name}={frida.id}").text)
     assert ana.get(f"/me/{frida.id}").status_code == 404
 
 

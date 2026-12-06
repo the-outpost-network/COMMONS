@@ -42,11 +42,13 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
 
 from app.base import decision_log, features
-from app.base.models import ROLES, ConfigKV, utcnow
+from app.base.models import BUILT_IN_ROLES, ConfigKV, Property, utcnow
+from app.base.models import Community as CommunityRow
+from app.base.models import Role as RoleRow
 
 SEEDED_KEY = "community_yaml.seeded_at"
 GUIDE_SEEDED_KEY = "community_yaml.guide_seeded_at"
@@ -57,6 +59,8 @@ DEMO_KEY = "demo_data"
 # about 2,000 tokens at most, next to ~2,000 for the instructions and the chat.
 GUIDE_MAX_CHARS = 8000
 GUIDE_TOPIC_MAX_CHARS = 1500
+# Keys the decision record uses for the name and time zone (they live in
+# `community` and `property` now).
 NAME_KEY = "community.name"
 TIMEZONE_KEY = "community.timezone"
 VOTING_KEY = "voting"
@@ -185,27 +189,22 @@ class CommunityFile(Strict):
 
     @field_validator("roles")
     @classmethod
-    def _fixed_roles(cls, v: list[Role] | None) -> list[Role] | None:
+    def _built_in_roles(cls, v: list[Role] | None) -> list[Role] | None:
         if v is None:
             return v
         unique_slugs(v)
-        # The database only knows these roles for now (CHECK on member_role.role).
-        if {r.slug for r in v} != set(ROLES):
-            raise ValueError(f"must be exactly {', '.join(ROLES)}; you can rename them")
+        # The file names the roles every community starts with; admins add others.
+        if not {r.slug for r in v} <= set(BUILT_IN_ROLES):
+            raise ValueError(f"only {', '.join(BUILT_IN_ROLES)}; you can rename them")
         return v
 
     def config_values(self) -> dict[str, Any]:
-        """config_kv key -> JSON value for the Base's own sections except the guide."""
+        """config_kv key -> JSON value for the Base's own sections that live there."""
         data = self.model_dump(mode="json")
-        values: dict[str, Any] = {}
-        if self.community.name:
-            values[NAME_KEY] = " ".join(self.community.name.split())
-        values[TIMEZONE_KEY] = self.community.timezone
-        if self.roles is not None:
-            values["roles"] = data["roles"]
-        if self.voting is not None:
-            values["voting"] = data["voting"]
-        return values
+        return {} if self.voting is None else {"voting": data["voting"]}
+
+    def community_name(self) -> str | None:
+        return " ".join(self.community.name.split()) if self.community.name else None
 
 
 @dataclass(frozen=True)
@@ -339,12 +338,33 @@ def seed(db: Session, config: CommunityFile, signer: decision_log.Signer) -> Non
     for key, value in config.config_values().items():
         db.add(ConfigKV(key=key, value_json=value))
         changes[key] = value
+    changes.update(_seed_place_and_roles(db, config))
     _log_seeded(db, signer, changes)
     db.add(ConfigKV(key=SEEDED_KEY, value_json=utcnow().isoformat()))
     for section in sections():
         if section.seeded_key is not None:
             seed_late(db, section, config, signer)
     seed_guide(db, config, signer)
+
+
+def _seed_place_and_roles(db: Session, config: CommunityFile) -> dict[str, Any]:
+    """The community, its first property and the roles' names from the file. Returns
+    what changed, under the keys the decision record has always used for them."""
+    name = config.community_name()
+    if db.scalar(select(CommunityRow).limit(1)) is None:
+        db.add(CommunityRow(name=name))
+    if db.scalar(select(Property).limit(1)) is None:
+        db.add(Property(slug="main", name=name or "Main", timezone=config.community.timezone))
+    changes: dict[str, Any] = {TIMEZONE_KEY: config.community.timezone}
+    if name:
+        changes[NAME_KEY] = name
+    if config.roles is not None:
+        for spec in config.roles:
+            row = db.scalar(select(RoleRow).where(RoleRow.slug == spec.slug))
+            if row is not None:
+                row.name = spec.name
+        changes["roles"] = [r.model_dump(mode="json") for r in config.roles]
+    return changes
 
 
 def _log_seeded(db: Session, signer: decision_log.Signer, changes: dict[str, Any]) -> None:
@@ -490,8 +510,6 @@ def upgrade_voting(db: Session, path: Path, signer: decision_log.Signer, log) ->
     else:
         old = row.value_json
         row.value_json = new
-        row.updated_at = utcnow()
-        row.updated_by = None
     decision_log.append(
         db,
         signer,
@@ -511,9 +529,25 @@ def get(db: Session, key: str) -> Any:
 
 def community_name(engine: Engine) -> str | None:
     with Session(engine) as db:
-        return get(db, NAME_KEY)
+        return db.scalar(select(CommunityRow.name).order_by(CommunityRow.id).limit(1))
+
+
+def main_property(db: Session) -> Property:
+    """The community's first property; made (as "Main", in UTC) if there is none yet."""
+    found = db.scalar(select(Property).order_by(Property.id).limit(1))
+    if found is None:
+        found = Property(slug="main", name="Main", timezone="UTC")
+        db.add(found)
+        db.flush()
+    return found
 
 
 def timezone(db: Session) -> ZoneInfo:
     """The community's time zone: days and times are shown and typed in it."""
-    return ZoneInfo(get(db, TIMEZONE_KEY) or "UTC")
+    tz = db.scalar(
+        select(Property.timezone)
+        .where(Property.archived_at.is_(None))
+        .order_by(Property.id)
+        .limit(1)
+    )
+    return ZoneInfo(tz or "UTC")

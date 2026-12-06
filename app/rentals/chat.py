@@ -20,7 +20,7 @@ from app.base.assistant_tools import NUMBER, Tool, one_of, optional, text
 from app.base.chat_outcome import Outcome
 from app.base.chat_parts import ChatPart, StateLines, Turn
 from app.base.chat_text import clipped
-from app.base.models import Member
+from app.base.models import User
 from app.base.textfmt import when_range
 from app.i18n import en
 from app.rentals import bookables, chat_booking
@@ -153,7 +153,7 @@ class RentalsChat(ChatPart):
             return []
         return [f"- {t.name} ({t.type})" for t in bookables.list_active(db)]
 
-    def state(self, db: Session, member: Member, now: datetime, tz: ZoneInfo) -> list[StateLines]:
+    def state(self, db: Session, member: User, now: datetime, tz: ZoneInfo) -> list[StateLines]:
         own = chat_booking.own_lines(db, member, now, tz)
         return [
             StateLines(10, en.STATE_THINGS, _things(db, now, tz)),

@@ -17,6 +17,7 @@ from app.rentals import (
     community_file,
     contributions,
     feed_lines,
+    permissions,
     reminders,
 )
 
@@ -39,9 +40,12 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
 FEATURE = Feature(
     name="rentals",
     routers=(admin_bookable.router,),
-    settings=(NavLink("/admin/bookable", en.BOOKABLE_TITLE, "bookable", 20),),
+    settings=(
+        NavLink("/admin/bookable", en.BOOKABLE_TITLE, "bookable", 20, permissions.MANAGE_RENTABLES),
+    ),
     lifespan=_lifespan,
     parts={
+        "permissions": permissions.PERMISSIONS,
         "feed_lines": feed_lines.LINES,
         "thing_names": bookables.names,
         "quiet_hours_end": lambda db: bookables.settings(db).quiet_hours_end,

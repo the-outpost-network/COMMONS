@@ -298,9 +298,9 @@ def test_missing_or_outdated_voting_rules_are_reported(db, log_signer, people):
 def test_member_votes_and_the_log_keeps_the_ballot_secret(db, log_signer, people, received):
     p = open_(db, log_signer, people["board"])
     v = vote(db, log_signer, people["anna"], p, 1, channel="matrix")
-    assert (v.member_id, v.option_id, v.channel) == (people["anna"].id, p.options[0].id, "matrix")
+    assert (v.user_id, v.option_id, v.channel) == (people["anna"].id, p.options[0].id, "matrix")
     entry = db.scalars(select(DecisionLog).where(DecisionLog.kind == "vote.cast")).one()
-    assert entry.actor_member_id == people["anna"].id
+    assert entry.actor_user_id == people["anna"].id
     # Who voted, on what, through which channel: never the choice.
     assert entry.payload_json == {
         "proposal_id": p.id,
@@ -319,7 +319,7 @@ def test_change_supersedes_the_old_vote_and_logs_no_choice(db, log_signer, peopl
     p = open_(db, log_signer, people["board"])
     first = vote(db, log_signer, people["anna"], p, 1)
     second = vote(db, log_signer, people["anna"], p, 2, channel="web")
-    rows = db.scalars(select(Vote).where(Vote.member_id == people["anna"].id).order_by(Vote.id))
+    rows = db.scalars(select(Vote).where(Vote.user_id == people["anna"].id).order_by(Vote.id))
     old, new = rows.all()
     assert (old.id, new.id) == (first.id, second.id)
     assert old.superseded_at is not None
@@ -539,14 +539,14 @@ def test_board_cancels_with_a_reason(db, log_signer, people, received):
         "Duplicate of an earlier proposal",
     )
     entry = db.scalars(select(DecisionLog).where(DecisionLog.kind == "proposal.cancelled")).one()
-    assert entry.actor_member_id == people["admin"].id
+    assert entry.actor_user_id == people["admin"].id
     assert entry.payload_json["reason"] == "Duplicate of an earlier proposal"
     assert received[-1].kind == "proposal.cancelled"
 
 
 def test_cancel_rules(db, log_signer, people):
     p = open_(db, log_signer, people["anna"])
-    with pytest.raises(NotAllowed, match="board or an admin"):
+    with pytest.raises(NotAllowed, match="may not cancel votes"):
         governance.cancel_proposal(db, people["anna"], p.id, "No", signer=log_signer, channel="web")
     with pytest.raises(GovernanceError, match="reason can't be empty"):
         governance.cancel_proposal(db, people["board"], p.id, " ", signer=log_signer, channel="web")

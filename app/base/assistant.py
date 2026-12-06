@@ -54,7 +54,7 @@ from app.base.chat_text import clipped, is_question
 from app.base.config import Settings
 from app.base.llm import LLMError
 from app.base.matrix_admin import MatrixAdminError
-from app.base.models import AuthEvent, Member, utcnow
+from app.base.models import AuthEvent, User, utcnow
 from app.base.weather import Forecast, describe
 from app.i18n import en
 
@@ -560,7 +560,7 @@ class Assistant:
         self,
         db: Session,
         parts: list[ChatPart],
-        member: Member,
+        member: User,
         chat: Chat,
         problem: str,
         direct: bool,
@@ -648,7 +648,7 @@ class Assistant:
 
     # --- replies in code's words ---------------------------------------------
 
-    async def _act(self, db: Session, member: Member, intent: Intent) -> str:
+    async def _act(self, db: Session, member: User, intent: Intent) -> str:
         if intent.name == "weather":
             return self._weather_reply()
         if intent.name in ("show_profile", "set_display_name") and intent.about_someone_else:
@@ -674,7 +674,7 @@ class Assistant:
             ZoneInfo(self._s.timezone),
         )
 
-    def _my_contributions(self, db: Session, member: Member) -> str:
+    def _my_contributions(self, db: Session, member: User) -> str:
         """Tool: the sender's own contributions and badges (never anyone else's).
 
         Empty while no feature that is on answers it.
@@ -686,7 +686,7 @@ class Assistant:
         db.commit()
         return text
 
-    async def _show_profile(self, db: Session, member: Member) -> str:
+    async def _show_profile(self, db: Session, member: User) -> str:
         # Matrix is the source of truth for the name; refresh COMMONS' copy.
         if self._names is not None:
             try:
@@ -703,7 +703,7 @@ class Assistant:
             roles=", ".join(member.role_names),
         )
 
-    async def _set_display_name(self, db: Session, member: Member, raw: str) -> str:
+    async def _set_display_name(self, db: Session, member: User, raw: str) -> str:
         """Tool: change the sender's own display name (and only theirs)."""
         try:
             name = members.clean_display_name(raw)
@@ -720,9 +720,7 @@ class Assistant:
             return en.ASSISTANT_NAME_UNAVAILABLE
         members.store_display_name(db, member, name)
         db.add(
-            AuthEvent(
-                kind="display_name_changed", member_id=member.id, channel="matrix", ts=utcnow()
-            )
+            AuthEvent(kind="display_name_changed", user_id=member.id, channel="matrix", ts=utcnow())
         )
         db.commit()
         return en.ASSISTANT_NAME_CHANGED.format(name=name)

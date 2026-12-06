@@ -18,8 +18,8 @@ from zoneinfo import ZoneInfo
 import pytest
 from tests.conftest import SERVER, sign_in
 
-from app.base import members
-from app.base.models import ConfigKV, utcnow
+from app.base import community, members
+from app.base.models import utcnow
 from app.resources import categories, history, ledger
 from app.resources.categories import CategorySpec as Spec
 
@@ -28,7 +28,7 @@ TZ = ZoneInfo("Europe/Stockholm")
 
 @pytest.fixture
 def vienna(db):
-    db.add(ConfigKV(key="community.timezone", value_json="Europe/Stockholm"))
+    community.main_property(db).timezone = "Europe/Stockholm"
     db.commit()
 
 

@@ -71,7 +71,7 @@ def say(client, text, sender=BEN, direct=True) -> str:
 def ballots(db, member=None):
     query = select(Vote).where(Vote.superseded_at.is_(None))
     if member is not None:
-        query = query.where(Vote.member_id == member.id)
+        query = query.where(Vote.user_id == member.id)
     db.expire_all()
     return list(db.scalars(query))
 
@@ -283,7 +283,7 @@ def test_board_member_cancels_with_a_reason(client, db, log_signer, people):
     assert db.get(Proposal, p.id).status == "cancelled"
     assert db.get(Proposal, p.id).cancel_reason == "It is a duplicate"
     entry = db.scalar(select(DecisionLog).where(DecisionLog.kind == "proposal.cancelled"))
-    assert entry.actor_member_id == people["cara"].id
+    assert entry.actor_user_id == people["cara"].id
     assert entry.payload_json["channel"] == "matrix"
     assert entry.payload_json["reason"] == "It is a duplicate"
     (item,) = outbox(client)

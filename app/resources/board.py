@@ -21,6 +21,7 @@ from app.base.members import admin_names as _admin_names
 from app.base.models import utcnow
 from app.i18n import en
 from app.resources import categories, ledger
+from app.resources.permissions import MANAGE_RESOURCES
 
 router = APIRouter()
 
@@ -46,7 +47,7 @@ def page(
     done = None
     if logged is not None:
         entry = ledger.get(db, logged)
-        if entry is not None and entry.member_id == current.member.id:
+        if entry is not None and entry.user_id == current.member.id:
             done = entry
     levels = ledger.levels(db)
     return request.app.state.templates.TemplateResponse(
@@ -67,6 +68,7 @@ def page(
             "form_error": form_error,
             "types_for_kind": ledger.TYPES_FOR_KIND,
             "admins": [] if levels else _admin_names(db),
+            "may_add_resources": current.member.may(MANAGE_RESOURCES),
             "default_when": utcnow()
             .astimezone(ZoneInfo(request.app.state.settings.timezone))
             .strftime("%Y-%m-%dT%H:%M"),

@@ -337,7 +337,13 @@ _STATE = (
 @dataclass
 class _Migrated:
     versions: str  # alembic_version right after migrating
-    truncate: str  # one TRUNCATE for every table that starts out empty
+    truncate: str  # one TRUNCATE for every table that starts out empty or with seed rows
+    restore: str  # puts the seed rows back (the built-in roles and their rights)
+
+
+# Tables the migrations fill and that tests may change, e.g. what a role may do.
+# Their rows are kept in commons_test and copied back on every reset.
+SEEDED = ("role", "role_permission")
 
 
 _migrated: dict[str, _Migrated] = {}
@@ -362,12 +368,20 @@ def _rebuild(engine) -> _Migrated:
         emptied = [
             t
             for t in tables
-            if not connection.exec_driver_sql(f'SELECT EXISTS (SELECT 1 FROM "{t}")').scalar()  # noqa: S608  # nosec B608
+            if t in SEEDED
+            or not connection.exec_driver_sql(f'SELECT EXISTS (SELECT 1 FROM "{t}")').scalar()  # noqa: S608  # nosec B608
         ]
+        restore = []
+        for t in SEEDED:
+            connection.exec_driver_sql(f'DROP TABLE IF EXISTS commons_test."seed_{t}"')
+            connection.exec_driver_sql(f'CREATE TABLE commons_test."seed_{t}" AS TABLE "{t}"')
+            restore.append(f'INSERT INTO "{t}" SELECT * FROM commons_test."seed_{t}"')  # noqa: S608  # nosec B608
+        restore.append("SELECT setval(pg_get_serial_sequence('role', 'id'), max(id)) FROM role")
         connection.exec_driver_sql("UPDATE commons_test.schema_changed SET changed = false")
         state = _Migrated(
             connection.exec_driver_sql(_STATE).one()[1],
             "TRUNCATE " + ", ".join(f'"{t}"' for t in emptied) + " RESTART IDENTITY CASCADE",
+            ";\n".join(restore),
         )
     _migrated[str(engine.url)] = state
     return state
@@ -394,6 +408,7 @@ def reset_database(engine, *, rebuild: bool = False) -> None:
         # a superuser; the app's own role could never do this.
         connection.exec_driver_sql("SET LOCAL session_replication_role = replica")
         connection.exec_driver_sql(state.truncate)
+        connection.exec_driver_sql(state.restore)
 
 
 # `COMMONS_TEST_FEATURES=resources` runs the tests with only these features on;

@@ -1,4 +1,4 @@
-"""Admin page for bookable things: /admin/bookable*. Admin role only.
+"""Admin page for bookable things: /admin/bookable*. Only for those who may manage rentable things.
 
 Add, edit, archive/restore and delete (only without bookings). A thing has a
 name, a type (space, vehicle, tool), where it is and a description; its id is
@@ -10,16 +10,22 @@ reloading never submits twice.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 from pydantic import ValidationError
 
-from app.base import config_log
-from app.base.auth import DB, Admin, AdminCsrfChecked, CurrentSession
+from app.base import auth, config_log
+from app.base.auth import DB, CurrentSession
 from app.base.forms import spec_errors
 from app.i18n import en
 from app.rentals import bookables
 from app.rentals.models import THING_TYPES, Bookable
+from app.rentals.permissions import MANAGE_RENTABLES
+
+MayManage = Annotated[CurrentSession, Depends(auth.require(MANAGE_RENTABLES))]
+MayManageChecked = Annotated[CurrentSession, Depends(auth.require_with_csrf(MANAGE_RENTABLES))]
 
 router = APIRouter(prefix="/admin/bookable")
 FIELDS = ("name", "type", "location", "description")
@@ -118,19 +124,19 @@ def _done(what: str) -> Response:
 
 
 @router.get("")
-def list_things(request: Request, db: DB, current: Admin, done: str | None = None) -> Response:
+def list_things(request: Request, db: DB, current: MayManage, done: str | None = None) -> Response:
     """Admin: list the bookable things, active first."""
     return _list(request, db, current, done=done)
 
 
 @router.get("/new")
-def new_thing(request: Request, current: Admin) -> Response:
+def new_thing(request: Request, current: MayManage) -> Response:
     """Admin: empty form for a new bookable thing."""
     return _form(request, current, _form_values(None), {}, None)
 
 
 @router.post("")
-async def create_thing(request: Request, db: DB, current: AdminCsrfChecked) -> Response:
+async def create_thing(request: Request, db: DB, current: MayManageChecked) -> Response:
     """Admin: add a bookable thing; logged as config.changed."""
     form = await _submitted(request)
     spec, errors = _spec(form)
@@ -147,7 +153,7 @@ async def create_thing(request: Request, db: DB, current: AdminCsrfChecked) -> R
 
 
 @router.get("/{thing_id}/edit")
-def edit_thing(request: Request, db: DB, current: Admin, thing_id: int) -> Response:
+def edit_thing(request: Request, db: DB, current: MayManage, thing_id: int) -> Response:
     """Admin: form to change a bookable thing."""
     thing = _thing(db, thing_id)
     return _form(request, current, _form_values(thing), {}, thing)
@@ -155,7 +161,7 @@ def edit_thing(request: Request, db: DB, current: Admin, thing_id: int) -> Respo
 
 @router.post("/{thing_id}")
 async def update_thing(
-    request: Request, db: DB, current: AdminCsrfChecked, thing_id: int
+    request: Request, db: DB, current: MayManageChecked, thing_id: int
 ) -> Response:
     """Admin: save changes to a bookable thing (its id stays); logged as config.changed."""
     thing = _thing(db, thing_id)
@@ -175,7 +181,7 @@ async def update_thing(
 
 
 @router.post("/{thing_id}/archive")
-def archive_thing(request: Request, db: DB, current: AdminCsrfChecked, thing_id: int):
+def archive_thing(request: Request, db: DB, current: MayManageChecked, thing_id: int):
     """Admin: stop a thing being booked; its bookings stay. Logged."""
     thing = _thing(db, thing_id)
     before = bookables.values(thing)
@@ -186,7 +192,7 @@ def archive_thing(request: Request, db: DB, current: AdminCsrfChecked, thing_id:
 
 
 @router.post("/{thing_id}/restore")
-def restore_thing(request: Request, db: DB, current: AdminCsrfChecked, thing_id: int):
+def restore_thing(request: Request, db: DB, current: MayManageChecked, thing_id: int):
     """Admin: bring an archived thing back. Logged."""
     thing = _thing(db, thing_id)
     before = bookables.values(thing)
@@ -201,7 +207,7 @@ def restore_thing(request: Request, db: DB, current: AdminCsrfChecked, thing_id:
 
 
 @router.get("/{thing_id}/delete")
-def delete_confirm(request: Request, db: DB, current: Admin, thing_id: int) -> Response:
+def delete_confirm(request: Request, db: DB, current: MayManage, thing_id: int) -> Response:
     """Admin: ask before deleting a thing for good."""
     return _render(
         request, current, "admin_bookable_delete.html", title=en.BOOKABLE_DELETE_TITLE,
@@ -210,7 +216,7 @@ def delete_confirm(request: Request, db: DB, current: Admin, thing_id: int) -> R
 
 
 @router.post("/{thing_id}/delete")
-def delete_thing(request: Request, db: DB, current: AdminCsrfChecked, thing_id: int):
+def delete_thing(request: Request, db: DB, current: MayManageChecked, thing_id: int):
     """Admin: delete a thing nobody has booked (otherwise archive it). Logged."""
     thing = _thing(db, thing_id)
     slug, before = thing.slug, bookables.values(thing)

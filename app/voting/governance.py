@@ -57,7 +57,7 @@ from app.base import anchors, community, decision_log, features
 from app.base.chain_verify import NO_DECISION, Result, tally  # noqa: F401  (re-exported)
 from app.base.config import Settings
 from app.base.events import Event, publish
-from app.base.models import Member, utcnow
+from app.base.models import User, utcnow
 from app.notifications.models import ChatNotification
 from app.voting.models import (
     MAX_OPTIONS,
@@ -68,12 +68,12 @@ from app.voting.models import (
     ProposalOption,
     Vote,
 )
+from app.voting.permissions import CANCEL_VOTES, PROPOSE, VOTE
 
 log = logging.getLogger("commons.governance")
 
 Channel = Literal["web", "matrix"]
 CHANNELS = ("web", "matrix")
-GOVERNING_ROLES = frozenset({"board", "admin"})
 VOTING_KEY = community.VOTING_KEY
 QUESTION_MAX = 140
 WHY_MAX = 1000
@@ -100,11 +100,14 @@ class NotAllowed(GovernanceError):
 # offline verifier) ------------------------------------------------------------
 
 
+def voters(db: Session) -> list[User]:
+    """Everyone who may vote right now: active, with a role that has the right to."""
+    active = db.scalars(select(User).where(User.deactivated_at.is_(None)).order_by(User.id))
+    return [u for u in active if u.may(VOTE)]
+
+
 def eligible_count(db: Session) -> int:
-    """Members who may vote: everyone active (every member holds the role `member`)."""
-    return db.scalar(
-        select(func.count()).select_from(Member).where(Member.deactivated_at.is_(None))
-    )
+    return len(voters(db))
 
 
 @dataclass(frozen=True)
@@ -129,11 +132,11 @@ def standing(db: Session, proposal: Proposal) -> Standing:
     abstained = 0
     rows = db.execute(
         select(Vote.option_id, func.count())
-        .join(Member, Member.id == Vote.member_id)
+        .join(User, User.id == Vote.user_id)
         .where(
             Vote.proposal_id == proposal.id,
             Vote.superseded_at.is_(None),
-            Member.deactivated_at.is_(None),
+            User.deactivated_at.is_(None),
         )
         .group_by(Vote.option_id)
     ).all()
@@ -145,12 +148,12 @@ def standing(db: Session, proposal: Proposal) -> Standing:
     return Standing(counts, abstained)
 
 
-def current_vote(db: Session, proposal: Proposal, member: Member) -> Vote | None:
+def current_vote(db: Session, proposal: Proposal, member: User) -> Vote | None:
     """`member`'s own current ballot. Show it to that member only."""
     return db.scalar(
         select(Vote).where(
             Vote.proposal_id == proposal.id,
-            Vote.member_id == member.id,
+            Vote.user_id == member.id,
             Vote.superseded_at.is_(None),
         )
     )
@@ -233,20 +236,26 @@ def _check_channel(channel: str) -> None:
         raise GovernanceError("unknown channel")
 
 
-def _check_active(member: Member) -> None:
+def _check_active(member: User) -> None:
     if not member.is_active:
         raise NotAllowed("your membership is deactivated")
 
 
-def can_govern(member: Member) -> bool:
-    """Cancel proposals: active board members and admins."""
-    return member.is_active and bool(member.role_names & GOVERNING_ROLES)
+def can_govern(member: User) -> bool:
+    """Cancel proposals (the board and admins, unless the community changed that)."""
+    return member.may(CANCEL_VOTES)
 
 
-def _check_governs(member: Member) -> None:
+def _check_governs(member: User) -> None:
     _check_active(member)
     if not can_govern(member):
-        raise NotAllowed("only the board or an admin can do that")
+        raise NotAllowed("you may not cancel votes")
+
+
+def _check_may(member: User, permission: str, doing: str) -> None:
+    _check_active(member)
+    if not member.may(permission):
+        raise NotAllowed(f"you may not {doing}")
 
 
 def voting_rules(db: Session) -> community.Voting:
@@ -322,7 +331,7 @@ def _notify(db: Session, proposal: Proposal, kind: str, now: datetime) -> None:
 
 def open_proposal(
     db: Session,
-    member: Member,
+    member: User,
     question: str,
     options: Sequence[str],
     *,
@@ -343,7 +352,7 @@ def open_proposal(
     None takes the config's default. It can't be below 50 or reach 100.
     """
     now = now or utcnow()
-    _check_active(member)
+    _check_may(member, PROPOSE, "start a vote")
     _check_channel(channel)
     rules = voting_rules(db)
     kind = vote_type(rules, vote_type_slug)
@@ -440,7 +449,7 @@ def open_proposal(
 
 def cast_vote(
     db: Session,
-    member: Member,
+    member: User,
     proposal_id: int,
     choice: Choice,
     *,
@@ -454,7 +463,7 @@ def cast_vote(
     the choice. Closes the proposal right away when every active member has voted.
     """
     now = now or utcnow()
-    _check_active(member)
+    _check_may(member, VOTE, "vote")
     _check_channel(channel)
     proposal = _lock(db, proposal_id)
     if proposal.status != "open":
@@ -479,7 +488,7 @@ def cast_vote(
     vote = Vote(
         proposal_id=proposal.id,
         option_id=option_id,
-        member_id=member.id,
+        user_id=member.id,
         channel=channel,
         cast_at=now,
     )
@@ -681,7 +690,7 @@ async def run_closer(
 
 def cancel_proposal(
     db: Session,
-    member: Member,
+    member: User,
     proposal_id: int,
     reason: str,
     *,

@@ -15,7 +15,7 @@ from sqlalchemy import func, select, text
 from app.badges.models import MemberBadge
 from app.base import community, decision_log
 from app.base.db import make_engine, make_sessionmaker, upgrade_database
-from app.base.models import ConfigKV, Member
+from app.base.models import ConfigKV, User
 from app.notifications.models import ChatNotification, EventFeed
 from app.rentals.models import Bookable, Booking
 from app.resources import categories, ledger
@@ -103,7 +103,7 @@ def rows(engine, sql):
 
 def test_covers_the_last_three_days_with_a_mix_of_members_and_roles(seeded):
     with make_sessionmaker(seeded)() as db:
-        people = db.scalars(select(Member)).all()
+        people = db.scalars(select(User)).all()
         assert {r for m in people for r in m.role_names} == {"member", "board", "admin"}
         first, last = db.execute(
             select(func.min(ResourceEntry.created_at), func.max(ResourceEntry.created_at))
@@ -111,7 +111,7 @@ def test_covers_the_last_three_days_with_a_mix_of_members_and_roles(seeded):
         assert first.date() == date(2026, 11, 15)
         assert last.date() == date(2026, 11, 17)
         assert last < datetime(2026, 11, 18, tzinfo=UTC)
-        authors = db.scalars(select(ResourceEntry.member_id).distinct()).all()
+        authors = db.scalars(select(ResourceEntry.user_id).distinct()).all()
         assert len(authors) == len(people)
         channels = set(db.scalars(select(ResourceEntry.channel).distinct()))
         assert channels == {"matrix", "web"}
@@ -194,7 +194,7 @@ def test_votes_show_a_pass_a_cancel_and_one_still_open(seeded):
 
 def test_open_votes_wait_for_someone(seeded):
     with make_sessionmaker(seeded)() as db:
-        voters = db.scalar(select(func.count()).select_from(Member))
+        voters = db.scalar(select(func.count()).select_from(User))
         for p in db.scalars(select(Proposal).where(Proposal.status == "open")):
             current = select(func.count()).where(
                 Vote.proposal_id == p.id, Vote.superseded_at.is_(None)
@@ -229,10 +229,10 @@ def test_the_log_replays_the_demo_votes(seeded):
 
 def test_the_same_date_gives_the_same_history(seed_demo, seeded, config, tmp_path, pg_engine):
     sql_entries = (
-        "SELECT category_id, member_id, channel, entry_type, amount, occurred_at, void "
+        "SELECT category_id, user_id, channel, entry_type, amount, occurred_at, void "
         "FROM resource_entry ORDER BY id"
     )
-    sql_bookings = "SELECT bookable_id, member_id, starts_at, ends_at FROM booking ORDER BY id"
+    sql_bookings = "SELECT bookable_id, user_id, starts_at, ends_at FROM booking ORDER BY id"
     first = rows(seeded, sql_entries), rows(seeded, sql_bookings)
     with pg_engine.begin() as connection:
         connection.exec_driver_sql("DROP SCHEMA public CASCADE")
@@ -252,7 +252,7 @@ def test_uses_the_given_cast(seed_demo, clean_db, config, tmp_path):
         )
     )
     run_seed(seed_demo, clean_db, config, tmp_path, cast)
-    assert sorted(r[0] for r in rows(clean_db, "SELECT display_name FROM member")) == [
+    assert sorted(r[0] for r in rows(clean_db, 'SELECT display_name FROM "user"')) == [
         "Riva",
         "Tam",
     ]
@@ -349,7 +349,7 @@ def test_main_seeds_a_demo_database_with_its_own_key(seed_demo, demo_engine, tmp
     assert seed_demo.main(["--as-of", AS_OF.isoformat()], env=env, engine=demo_engine) == 0
     assert "members" in capsys.readouterr().out
     assert (tmp_path / "demo" / "keys").is_dir()
-    assert rows(demo_engine, "SELECT count(*) FROM member")[0][0] == len(seed_demo.DEFAULT_CAST)
+    assert rows(demo_engine, 'SELECT count(*) FROM "user"')[0][0] == len(seed_demo.DEFAULT_CAST)
     # Running it again doesn't pile a second history on top.
     assert seed_demo.main(["--as-of", AS_OF.isoformat()], env=env, engine=demo_engine) == 2
 

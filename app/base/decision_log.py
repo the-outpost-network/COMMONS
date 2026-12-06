@@ -216,7 +216,7 @@ def append(
     row = DecisionLog(
         seq=seq,
         ts=ts,
-        actor_member_id=actor,
+        actor_user_id=actor,
         kind=kind,
         payload_json=clean_payload,
         prev_hash=prev,
@@ -244,7 +244,7 @@ def export_entry(row: DecisionLog) -> dict[str, Any]:
     return {
         "seq": row.seq,
         "ts": format_ts(row.ts),
-        "actor": row.actor_member_id,
+        "actor": row.actor_user_id,
         "kind": row.kind,
         "payload": row.payload_json,
         "prev_hash": row.prev_hash,

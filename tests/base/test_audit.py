@@ -224,7 +224,5 @@ def test_payload_text_is_escaped(client, fake_matrix, db, log_signer, nora):
     ],
 )
 def test_summaries(kind, payload, expected):
-    names = audit.Names(
-        by_matrix_id={NORA: "Nora"}, by_member_id={7: "Nora"}, things={"saw": "Saw"}
-    )
+    names = audit.Names(by_matrix_id={NORA: "Nora"}, by_user_id={7: "Nora"}, things={"saw": "Saw"})
     assert audit.summarize(kind, payload, names) == expected

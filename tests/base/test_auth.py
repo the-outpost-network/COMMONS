@@ -10,7 +10,7 @@ from sqlalchemy import select
 from tests.conftest import PUBLIC, SERVER, sign_in
 
 from app.base import members
-from app.base.auth import SESSION_COOKIE, hash_token, require_member, require_role
+from app.base.auth import SESSION_COOKIE, hash_token, require, require_member
 from app.base.models import AuthEvent, Session, utcnow
 from app.base.ratelimit import RateLimiter
 from app.i18n import en
@@ -60,7 +60,7 @@ def test_sign_in_creates_session_and_revokes_matrix_tokens(client, fake_matrix, 
     raw = client.cookies[SESSION_COOKIE]
     [s] = sessions(db)
     assert s.id_hash == hash_token(raw) != raw
-    assert s.member_id == nora.id
+    assert s.user_id == nora.id
     assert events(db) == ["login"]
     page = client.get("/")
     assert "Signed in as" in page.text
@@ -261,7 +261,7 @@ def test_logout_without_session_is_unauthorized(client):
     assert client.post("/auth/logout", data={"csrf_token": "x"}).status_code == 401
 
 
-# -- role guards ---------------------------------------------------------------
+# -- permission guards -----------------------------------------------------------
 
 
 @pytest.fixture
@@ -270,11 +270,11 @@ def guarded(app):
     def m():
         return {"ok": True}
 
-    @app.get("/test/board", dependencies=[Depends(require_role("board", "admin"))])
+    @app.get("/test/board", dependencies=[Depends(require("cancel_votes"))])
     def b():
         return {"ok": True}
 
-    @app.get("/test/admin", dependencies=[Depends(require_role("admin"))])
+    @app.get("/test/admin", dependencies=[Depends(require("manage_members"))])
     def a():
         return {"ok": True}
 
@@ -290,7 +290,7 @@ def guarded(app):
         (("admin",), {"member": 200, "board": 200, "admin": 200}),
     ],
 )
-def test_role_guards(guarded, client, fake_matrix, db, log_signer, roles, expected):
+def test_permission_guards(guarded, client, fake_matrix, db, log_signer, roles, expected):
     if roles is not None:
         members.add_member(db, f"@nora:{SERVER}", roles=roles, signer=log_signer)
         db.commit()

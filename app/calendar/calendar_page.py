@@ -31,6 +31,7 @@ from app.i18n import en
 from app.rentals import bookables
 from app.rentals import rentals as cal
 from app.rentals.models import Booking
+from app.rentals.permissions import CHANGE_OTHERS_RENTALS, MANAGE_RENTABLES
 
 router = APIRouter(prefix="/calendar")
 FIELDS = ("thing", "start", "end", "note", "destination", "reason")
@@ -92,7 +93,8 @@ def _booking(db: DB, booking_id: int) -> Booking:
 
 
 def _is_admin(current: CurrentSession) -> bool:
-    return "admin" in current.member.role_names
+    """May change or cancel anyone's rental."""
+    return current.member.may(CHANGE_OTHERS_RENTALS)
 
 
 # --- the calendar ----------------------------------------------------------------
@@ -123,6 +125,7 @@ def calendar_page(
         v=calendar_view.build(db, kind, anchor, flt, tz, now=now),
         things=things,
         admins=[] if things else admin_names(db),
+        may_add_things=current.member.may(MANAGE_RENTABLES),
         types=en.CAL_TYPES,
         today=now.astimezone(tz).date(),
         tz=tz,
@@ -140,7 +143,7 @@ def _clash(db, current: CurrentSession, e: cal.Conflict) -> tuple[str, dict | No
         return _sentence(str(e)), None
     b = e.blocking[0]
     tz = community.timezone(db)
-    who = en.CAL_YOU if b.member_id == current.member.id else members.member_name(b.member)
+    who = en.CAL_YOU if b.user_id == current.member.id else members.member_name(b.member)
     if b.ends_at is None:  # someone has it with no end: "Saw is with ana since 14:00"
         text = _sentence(str(e))
     else:
@@ -168,6 +171,7 @@ def _new_form(request, db, current, form, error=None, status=200, clash=None) ->
         bad=_error_field(error) if error else None,
         things=things,
         admins=[] if things else admin_names(db),
+        may_add_things=current.member.may(MANAGE_RENTABLES),
         open_hours=bookables.settings(db).open_booking_hours,
     )
 
@@ -250,7 +254,7 @@ def _booking_page(
 ) -> Response:
     tz = community.timezone(db)
     now = utcnow()
-    own = booking.member_id == current.member.id
+    own = booking.user_id == current.member.id
     is_admin = _is_admin(current)
     open_ = booking.cancelled_at is None and booking.returned_at is None
     started = booking.starts_at <= now
@@ -356,7 +360,7 @@ async def cancel_booking(request: Request, db: DB, current: CsrfChecked, booking
     booking = _booking(db, booking_id)
     form = await _submitted(request)
     try:
-        if booking.member_id == current.member.id:
+        if booking.user_id == current.member.id:
             cal.cancel(db, current.member, booking)
         else:
             cal.admin_cancel(

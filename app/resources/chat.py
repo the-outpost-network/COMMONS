@@ -20,7 +20,7 @@ from app.base.assistant_tools import NUMBER, Tool, one_of, optional, text
 from app.base.chat_outcome import Outcome
 from app.base.chat_parts import ChatPart, StateLines, Turn
 from app.base.chat_text import clipped, is_question
-from app.base.models import Member
+from app.base.models import User
 from app.i18n import en
 from app.resources import categories, chat_fix, chat_ledger, chat_levels
 from app.resources.chat_fix import FixRequest
@@ -182,7 +182,7 @@ class ResourcesChat(ChatPart):
             lines.append(f"- {c.name}{also}, in {c.unit}")
         return lines
 
-    def state(self, db: Session, member: Member, now: datetime, tz: ZoneInfo) -> list[StateLines]:
+    def state(self, db: Session, member: User, now: datetime, tz: ZoneInfo) -> list[StateLines]:
         return [StateLines(40, en.STATE_LEVELS, chat_levels.levels_reply(db, None, now))]
 
 

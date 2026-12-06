@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.base import members
 from app.base.chat_parts import ChatPart, StateLines
-from app.base.models import Member
+from app.base.models import User
 from app.i18n import en
 
 CHAT_CHARS = 5000
@@ -28,7 +28,7 @@ STATE_CHARS = 4500
 QUOTE_CHARS = 1500
 
 
-def short_name(member: Member) -> str:
+def short_name(member: User) -> str:
     """The name used for the member in the chat: one plain word the grammar can hold."""
     words = (member.display_name or "").split()
     return words[0] if words and words[0].isascii() and words[0].isalnum() else en.ASSISTANT_MEMBER
@@ -92,7 +92,7 @@ def names_in_use(
 
 def state(
     db: Session,
-    member: Member,
+    member: User,
     *,
     now: datetime,
     tz: ZoneInfo,

@@ -24,11 +24,13 @@ import unicodedata
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import delete as sql_delete
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.base.models import ConfigKV, utcnow
+from app.base import community
+from app.base.models import ConfigKV, Space, utcnow
 from app.rentals.models import THING_TYPES, Bookable
 
 SLUG_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
@@ -155,6 +157,29 @@ def _apply(thing: Bookable, spec: ThingSpec) -> None:
     thing.description = spec.description
 
 
+def _mirror_space(db: Session, thing: Bookable) -> None:
+    """Keep the Base's `space` row of a rentable space in step with it.
+
+    Spaces are in the Base (Bookings and Events use them too); rentals still point at
+    `bookable` until Rentals moves onto `space`. A thing that stops being a space
+    has its space archived.
+    """
+    space = db.scalar(select(Space).where(Space.slug == thing.slug))
+    if thing.type != "space":
+        if space is not None and space.archived_at is None:
+            space.archived_at = utcnow()
+            db.flush()
+        return
+    if space is None:
+        space = Space(slug=thing.slug, property_id=community.main_property(db).id, rentable=True)
+        db.add(space)
+    space.name = thing.name
+    space.description = thing.description
+    space.position = thing.position
+    space.archived_at = thing.archived_at
+    db.flush()
+
+
 def create(db: Session, spec: ThingSpec) -> Bookable:
     _name_taken(db, spec.name, None)
     if spec.slug is not None and db.scalar(select(Bookable.id).where(Bookable.slug == spec.slug)):
@@ -164,6 +189,7 @@ def create(db: Session, spec: ThingSpec) -> Bookable:
     _apply(thing, spec)
     db.add(thing)
     db.flush()
+    _mirror_space(db, thing)
     return thing
 
 
@@ -172,6 +198,7 @@ def update(db: Session, thing: Bookable, spec: ThingSpec) -> None:
     _name_taken(db, spec.name, thing.id)
     _apply(thing, spec)
     db.flush()
+    _mirror_space(db, thing)
 
 
 def archive(db: Session, thing: Bookable) -> None:
@@ -179,6 +206,7 @@ def archive(db: Session, thing: Bookable) -> None:
     if thing.archived_at is None:
         thing.archived_at = utcnow()
         db.flush()
+        _mirror_space(db, thing)
 
 
 def restore(db: Session, thing: Bookable) -> None:
@@ -190,12 +218,14 @@ def restore(db: Session, thing: Bookable) -> None:
             raise BookablesError(f"another thing is already called {other.name!r}")
     thing.archived_at = None
     db.flush()
+    _mirror_space(db, thing)
 
 
 def delete(db: Session, thing: Bookable) -> None:
     """Remove it for good, only while nobody has booked it."""
     try:
         with db.begin_nested():
+            db.execute(sql_delete(Space).where(Space.slug == thing.slug))
             db.delete(thing)
             db.flush()
     except IntegrityError as e:

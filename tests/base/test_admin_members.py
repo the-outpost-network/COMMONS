@@ -16,7 +16,7 @@ from sqlalchemy import func, select, text
 from tests.conftest import SERVER, sign_in
 
 from app.base import cli, decision_log, invites, members
-from app.base.models import AuthEvent, Invite, Member, Session, utcnow
+from app.base.models import AuthEvent, Invite, Session, User, utcnow
 from app.i18n import en
 
 ADMIN = f"@ada:{SERVER}"
@@ -56,9 +56,9 @@ def admin_client(client, fake_matrix, ada, nora):
     return client
 
 
-def reload(db, m: Member) -> Member:
+def reload(db, m: User) -> User:
     db.expire_all()
-    return db.get(Member, m.id)
+    return db.get(User, m.id)
 
 
 # Who may call which admin route: tests/test_authz_matrix.py.
@@ -212,7 +212,9 @@ def test_join_link_goes_straight_to_sign_up_with_the_code(
         assert r.headers["location"] == "/auth/login?signup=1"
         assert r.headers["referrer-policy"] == "no-referrer"
         assert r.headers["cache-control"] == "no-store"
-        cookie = r.headers["set-cookie"]
+        cookie = next(
+            c for c in r.headers.get_list("set-cookie") if c.startswith("commons_invite=")
+        )
         assert cookie.startswith(f"commons_invite={code};")
         # For the parent domain, so MAS' page (auth.commons.example.test) can read it.
         for part in ("Domain=commons.example.test", "Max-Age=3600", "Secure", "SameSite=lax"):
@@ -374,7 +376,7 @@ def test_deactivate_ends_sessions_and_reactivate(app, admin_client, fake_matrix,
         assert not reload(db, nora).is_active
         assert NORA_SHOWN not in other.get("/").text  # signed out
         live = db.scalars(
-            select(Session).where(Session.member_id == nora.id, Session.revoked_at.is_(None))
+            select(Session).where(Session.user_id == nora.id, Session.revoked_at.is_(None))
         ).all()
         assert live == []
         assert fake_matrix.locked == {"ULID-nora"}  # the chat account too
@@ -411,7 +413,7 @@ def test_deactivate_member_without_a_mas_account(admin_client, fake_matrix, db, 
 # -- deleting ------------------------------------------------------------------
 
 
-def delete_url(m: Member) -> str:
+def delete_url(m: User) -> str:
     return f"/admin/members/{m.id}/delete"
 
 
@@ -438,9 +440,9 @@ def test_delete_member_and_erase_chat_account(app, admin_client, fake_matrix, db
         assert NORA_SHOWN not in other.get("/").text  # signed out
     db.expire_all()
     assert members.get_by_matrix_id(db, NORA) is None
-    assert db.scalars(select(Session).where(Session.member_id == nora_id)).all() == []
+    assert db.scalars(select(Session).where(Session.user_id == nora_id)).all() == []
     assert (
-        db.scalar(select(func.count()).select_from(AuthEvent).where(AuthEvent.member_id == nora_id))
+        db.scalar(select(func.count()).select_from(AuthEvent).where(AuthEvent.user_id == nora_id))
         == 0
     )
     assert fake_matrix.erased == ["ULID-nora"]
@@ -458,6 +460,7 @@ def test_member_with_history_cannot_be_deleted(admin_client, fake_matrix, db, no
     db.add(
         Invite(
             code_hash="1" * 64,
+            role_id=members.role_by_slug(db, "member").id,
             mas_token_id="RT-9",
             created_by=nora.id,
             expires_at=utcnow() + timedelta(hours=1),
@@ -514,7 +517,7 @@ def test_deleted_account_does_not_come_back_as_a_member_while_mas_is_out_of_sync
 def test_last_admin_cannot_be_removed(admin_client, db, ada, path, form):
     r = admin_client.post(path.format(id=ada.id), data={**form, "csrf_token": admin_client.token})
     assert r.status_code == 409
-    assert "last active admin" in r.text
+    assert "last active person who can manage members" in r.text
     ada = reload(db, ada)
     assert "admin" in ada.role_names
     assert ada.is_active
@@ -551,12 +554,12 @@ def test_two_admins_removing_each_other_at_once_leave_one(app, db, ada, nora, lo
     second = app.state.sessionmaker()
     result: dict[str, object] = {}
     try:
-        members.revoke_role(first, first.get(Member, ada.id), "admin", **log)  # holds the locks
+        members.revoke_role(first, first.get(User, ada.id), "admin", **log)  # holds the locks
 
         def other():
             try:
                 second.execute(text("SET lock_timeout = '5s'"))
-                members.revoke_role(second, second.get(Member, nora.id), "admin", **log)
+                members.revoke_role(second, second.get(User, nora.id), "admin", **log)
                 second.commit()
                 result["second"] = "ok"
             except members.LastAdminError:
@@ -709,6 +712,7 @@ def test_invite_is_logged_without_code_or_note(admin_client, db, ada):
     assert entry["payload"] == {
         "invite_id": invite.id,
         "expires_at": decision_log.format_ts(invite.expires_at),
+        "role": "member",
         "channel": "web",
     }
     dump = str(entry)

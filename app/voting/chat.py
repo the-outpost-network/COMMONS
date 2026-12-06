@@ -22,7 +22,7 @@ from app.base.assistant_tools import Tool, one_of, optional, text
 from app.base.chat_outcome import Outcome
 from app.base.chat_parts import ChatPart, StateLines, Turn
 from app.base.chat_text import clipped, is_question
-from app.base.models import Member
+from app.base.models import User
 from app.i18n import en
 from app.voting import chat_proposal, governance, vote_chat
 from app.voting.chat_proposal import Draft
@@ -97,7 +97,7 @@ def ballot_request_from_model(data: dict[str, Any]) -> BallotRequest:
     return BallotRequest(ref=ref, choice=clipped(data.get("vote_choice"), 120))
 
 
-def _own_votes(db: Session, member: Member, votes: list[Proposal]) -> list[str]:
+def _own_votes(db: Session, member: User, votes: list[Proposal]) -> list[str]:
     """Whether the member voted on what is open, never how."""
     voted = [p for p in votes if governance.current_vote(db, p, member) is not None]
     lines = []
@@ -245,7 +245,7 @@ class VotingChat(ChatPart):
         lines += [f"- Vote #{p.id}, ended: {p.question}" for p in vote_chat.recent_votes(db, now)]
         return lines
 
-    def state(self, db: Session, member: Member, now: datetime, tz: ZoneInfo) -> list[StateLines]:
+    def state(self, db: Session, member: User, now: datetime, tz: ZoneInfo) -> list[StateLines]:
         votes = vote_chat.open_votes(db, now)[: vote_chat.MAX_LISTED]
         ended = vote_chat.recent_votes(db, now)
         return [
@@ -259,7 +259,7 @@ class VotingChat(ChatPart):
             ),
         ]
 
-    def about_member(self, db: Session, member: Member, now: datetime, direct: bool) -> list[str]:
+    def about_member(self, db: Session, member: User, now: datetime, direct: bool) -> list[str]:
         if not direct:
             return []
         return _own_votes(db, member, vote_chat.open_votes(db, now)[: vote_chat.MAX_LISTED])

@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.base.community import timezone
 from app.base.events import Event
-from app.base.models import Member
+from app.base.models import User
 from app.base.textfmt import when_range
 from app.i18n import en
 from app.notifications.feed import who
@@ -41,15 +41,15 @@ def _booking_item(db: Session, e: Event) -> dict[str, Any] | None:
     tz = timezone(db)
     args = {"who": who(b.member), "name": b.bookable.name}
     when = when_range(b.starts_at, b.ends_at, tz)
-    actor = b.member_id
+    actor = b.user_id
     if e.kind == "booking.created":
         summary = en.FEED_BOOKED.format(**args, when=when, details=_details(b))
         summary += _still_with(db, e)
     elif e.kind == "booking.changed":
-        actor = e.data.get("changed_by") or b.member_id
+        actor = e.data.get("changed_by") or b.user_id
         if e.data.get("by_admin"):
             summary = en.FEED_BOOKING_CHANGED_ADMIN.format(
-                **args, admin=who(db.get(Member, actor)), when=when, details=_details(b)
+                **args, admin=who(db.get(User, actor)), when=when, details=_details(b)
             )
         else:
             summary = en.FEED_BOOKING_CHANGED.format(**args, when=when, details=_details(b))
@@ -64,7 +64,7 @@ def _booking_item(db: Session, e: Event) -> dict[str, Any] | None:
         actor = b.cancelled_by
         summary = en.FEED_BOOKING_CANCELLED_ADMIN.format(
             **args,
-            admin=who(db.get(Member, b.cancelled_by) if b.cancelled_by else None),
+            admin=who(db.get(User, b.cancelled_by) if b.cancelled_by else None),
             when=when,
             reason=b.cancel_reason or "",
         )

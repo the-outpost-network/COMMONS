@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.base.contributions import Section
-from app.base.models import Member
+from app.base.models import User
 from app.i18n import en
 from app.rentals.models import Booking
 
@@ -36,8 +36,8 @@ def honoured(booking: Booking, now: datetime) -> datetime | None:
     return booking.returned_at
 
 
-def honoured_moments(db: Session, member: Member, tz: ZoneInfo, now: datetime) -> list[datetime]:
-    bookings = db.scalars(select(Booking).where(Booking.member_id == member.id))
+def honoured_moments(db: Session, member: User, tz: ZoneInfo, now: datetime) -> list[datetime]:
+    bookings = db.scalars(select(Booking).where(Booking.user_id == member.id))
     return sorted(t for b in bookings if (t := honoured(b, now)) is not None)
 
 
@@ -51,11 +51,11 @@ class Rentals:
     recent: list[Booking]
 
 
-def rentals(db: Session, member: Member, now: datetime) -> Rentals:
+def rentals(db: Session, member: User, now: datetime) -> Rentals:
     bookings = list(
         db.scalars(
             select(Booking)
-            .where(Booking.member_id == member.id)
+            .where(Booking.user_id == member.id)
             .order_by(Booking.starts_at.desc(), Booking.id.desc())
         )
     )
@@ -67,7 +67,7 @@ def rentals(db: Session, member: Member, now: datetime) -> Rentals:
     )
 
 
-def section(db: Session, member: Member, now: datetime) -> Section:
+def section(db: Session, member: User, now: datetime) -> Section:
     data = rentals(db, member, now)
     if data.count:
         chat = en.CHAT_ME_BOOKINGS.format(kept=data.honoured, count=data.count)
@@ -80,10 +80,10 @@ def _iso(t: datetime | None) -> str | None:
     return None if t is None else t.isoformat()
 
 
-def export(db: Session, member: Member) -> dict[str, list[dict[str, Any]]]:
+def export(db: Session, member: User) -> dict[str, list[dict[str, Any]]]:
     """Who cancelled a booking is left out: it may be an admin."""
     rows = db.scalars(
-        select(Booking).where(Booking.member_id == member.id).order_by(Booking.starts_at)
+        select(Booking).where(Booking.user_id == member.id).order_by(Booking.starts_at)
     )
     return {
         "bookings": [

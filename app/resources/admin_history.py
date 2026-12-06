@@ -1,6 +1,6 @@
 """Usage history pages for admins: /admin/resources/{id}/history*.
 
-Admin role only, enforced by the `Admin` dependency on each route (members and
+Only for those who may manage resources, enforced by `MayManage` on each route (members and
 board get 403). Read only: nothing here writes. The numbers come from
 `app.resources.history`, which derives them exactly like the live level.
 """
@@ -9,15 +9,18 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 
-from app.base import community
-from app.base.auth import DB, Admin
+from app.base import auth, community
+from app.base.auth import DB, CurrentSession
 from app.base.models import utcnow
 from app.i18n import en
 from app.resources import categories, history
 from app.resources.models import ResourceCategory
+from app.resources.permissions import MANAGE_RESOURCES
+
+MayManage = Annotated[CurrentSession, Depends(auth.require(MANAGE_RESOURCES))]
 
 router = APIRouter(prefix="/admin/resources")
 
@@ -41,7 +44,7 @@ def _period(db: DB, raw_from: str | None, raw_to: str | None) -> history.Period:
 def history_page(
     request: Request,
     db: DB,
-    current: Admin,
+    current: MayManage,
     category_id: int,
     raw_from: FromField = None,
     raw_to: ToField = None,
@@ -74,7 +77,7 @@ def history_page(
 @router.get("/{category_id}/history.csv")
 def history_csv(
     db: DB,
-    current: Admin,
+    current: MayManage,
     category_id: int,
     raw_from: FromField = None,
     raw_to: ToField = None,

@@ -21,19 +21,19 @@
         {% set name = short_name(m) %}
         <tr class="{{ 'archived' if not m.is_active }}">
           <td data-label="{{ en.ADMIN_COL_MEMBER }}"><b>{{ name }}</b><br><span class="small muted break">{{ m.matrix_user_id }}</span></td>
-          {# Only the exceptions: every row is a member, and most are active. #}
-          <td data-label="{{ en.ADMIN_COL_ROLES }}">{% for r in m.role_names | sort if r != "member" %}<span class="tag">{{ r }}</span>{% endfor %}
+          {# Only the exceptions: most rows are members, and most are active. #}
+          <td data-label="{{ en.ADMIN_COL_ROLES }}">{% for held in m.roles if held.role.slug != "member" %}<span class="tag">{{ held.role.name }}{% if held.expires_at %} {{ en.ADMIN_ROLE_UNTIL.format(date=held.expires_at | local) }}{% endif %}</span>{% endfor %}
             {%- if not m.is_active %}<span class="st off">{{ en.ADMIN_DEACTIVATED }}</span>{% endif %}</td>
           {# One line, as in the other settings tables: roles, then the account, Delete apart.
              What deactivating does is said once, under the table. #}
           <td data-label=""><div class="row-actions">
             <div class="actions" role="group" aria-label="{{ en.ADMIN_ROLE_ACTIONS.format(name=name) }}">
-            {% for role in roles if role != "member" %}
-              {% set held = role in m.role_names %}
+            {% for role in roles if role.slug != "member" %}
+              {% set held = role.slug in m.role_names %}
               <form method="post" action="/admin/members/{{ m.id }}/{{ 'revoke' if held else 'grant' }}">
                 <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
-                <input type="hidden" name="role" value="{{ role }}">
-                <button class="btn sm secondary" type="submit">{{ (en.ADMIN_REVOKE if held else en.ADMIN_GRANT).format(role=role) }}</button>
+                <input type="hidden" name="role" value="{{ role.slug }}">
+                <button class="btn sm secondary" type="submit">{{ (en.ADMIN_REVOKE if held else en.ADMIN_GRANT).format(role=role.name) }}</button>
               </form>
             {% endfor %}
             </div>
@@ -67,8 +67,19 @@
       <label class="lab" for="f-invite-note">{{ en.ADMIN_INVITE_NOTE }}</label>
       <div class="inline-row">
         <input class="inp" id="f-invite-note" name="note" maxlength="100" autocomplete="off">
+      </div>
+      <label class="lab" for="f-invite-role">{{ en.ADMIN_INVITE_ROLE }}</label>
+      <div class="inline-row">
+        <select class="inp" id="f-invite-role" name="role">
+          {% for role in roles %}<option value="{{ role.slug }}" {{ 'selected' if role.slug == 'member' }}>{{ role.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <label class="lab" for="f-invite-until">{{ en.ADMIN_INVITE_UNTIL }}</label>
+      <div class="inline-row">
+        <input class="inp" id="f-invite-until" name="until" type="date" aria-describedby="f-invite-until-hint">
         <button class="btn" type="submit">{{ en.ADMIN_CREATE_INVITE }}</button>
       </div>
+      <span class="small muted" id="f-invite-until-hint">{{ en.ADMIN_INVITE_UNTIL_HINT }}</span>
     </form>
     {% if invites %}
       <h3>{{ en.ADMIN_OPEN_INVITES }}</h3>

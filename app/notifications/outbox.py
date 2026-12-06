@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.base import community_room, features
-from app.base.models import Member, utcnow
+from app.base.models import User, utcnow
 from app.i18n import en
 from app.notifications.models import ChatNotification
 
@@ -54,7 +54,7 @@ WELCOME_WAIT_TRIES = 3 * 24 * 60 * 4  # the bot keeps waiting for the invite to 
 
 def welcome_item(db: Session, n: ChatNotification) -> dict[str, Any] | None:
     """A new member's first private message, and an invite to the COMMONS room."""
-    member = db.get(Member, n.member_id)
+    member = db.get(User, n.user_id)
     if member is None or not member.is_active:
         return None
     name = member.display_name or member.matrix_user_id.removeprefix("@").split(":", 1)[0]
@@ -78,15 +78,15 @@ def welcome_item(db: Session, n: ChatNotification) -> dict[str, Any] | None:
     }
 
 
-def queue_welcome(db: Session, member: Member) -> None:
+def queue_welcome(db: Session, member: User) -> None:
     """Ask the bot to open a private chat with a new member and say hello (once)."""
     exists = db.scalar(
         select(ChatNotification.id).where(
-            ChatNotification.kind == "welcome", ChatNotification.member_id == member.id
+            ChatNotification.kind == "welcome", ChatNotification.user_id == member.id
         )
     )
     if exists is None:
-        db.add(ChatNotification(kind="welcome", member_id=member.id, created_at=utcnow()))
+        db.add(ChatNotification(kind="welcome", user_id=member.id, created_at=utcnow()))
         db.flush()
 
 

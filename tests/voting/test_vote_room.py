@@ -103,7 +103,7 @@ def test_the_announcement_is_remembered(client, db, log_signer, people):
     assert remember(client, p.id).status_code == 200
     assert remember(client, p.id).status_code == 200  # a replay changes nothing
     (m,) = db.scalars(select(ProposalMessage)).all()
-    assert (m.kind, m.room_id, m.event_id, m.member_id) == ("room", "!room:x", "$room", None)
+    assert (m.kind, m.room_id, m.event_id, m.user_id) == ("room", "!room:x", "$room", None)
 
 
 @pytest.mark.parametrize(
@@ -167,7 +167,7 @@ def test_a_tap_in_your_own_direct_chat_is_your_ballot(client, db, log_signer, pe
     assert "No" in tap(client, BEN, "$ben", "2⃣")  # without the variation selector
     assert "Abstain" in tap(client, BEN, "$ben", SHRUG)
     (ballot,) = ballots(db)
-    assert (ballot.member_id, ballot.option_id, ballot.channel) == (people["ben"].id, None,
+    assert (ballot.user_id, ballot.option_id, ballot.channel) == (people["ben"].id, None,
                                                                    "matrix")  # fmt: skip
 
 

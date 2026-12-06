@@ -23,15 +23,15 @@
       </a>
       {% if current %}
         {% set m = current.member %}
-        {% set is_admin = "admin" in m.role_names %}
-        {% set top_role = en.ROLE_NAMES.admin if is_admin else (en.ROLE_NAMES.board if "board" in m.role_names else en.ROLE_NAMES.member) %}
+        {% set settings = settings_links(request, m) %}
+        {% set top_role = en.ROLE_NAMES.admin if "admin" in m.role_names else (en.ROLE_NAMES.board if "board" in m.role_names else (en.ROLE_NAMES.member if "member" in m.role_names else en.ROLE_NAMES.visitor)) %}
         {% set me = short_name(m) %}
         <nav class="tabs" aria-label="Main">
           {% for link in nav_links(request) %}
             <a href="{{ link.href }}" class="{{ 'on' if nav == link.key }}" {% if nav == link.key %}aria-current="page"{% endif %}>{{ link.label }}</a>
           {% endfor %}
-          {% if is_admin %}
-            <a href="{{ settings_links(request)[0].href }}" class="{{ 'on' if nav == 'settings' }}" {% if nav == 'settings' %}aria-current="page"{% endif %}>{{ en.NAV_SETTINGS }}</a>
+          {% if settings %}
+            <a href="{{ settings[0].href }}" class="{{ 'on' if nav == 'settings' }}" {% if nav == 'settings' %}aria-current="page"{% endif %}>{{ en.NAV_SETTINGS }}</a>
           {% endif %}
         </nav>
         <details class="acct-wrap">

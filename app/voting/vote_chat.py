@@ -27,7 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.base import community_room, decision_log
-from app.base.models import DecisionLog, Member
+from app.base.models import DecisionLog, User
 from app.i18n import en
 from app.notifications import outbox
 from app.notifications.models import ChatNotification
@@ -249,7 +249,7 @@ def _label(p: Proposal, option_id: int | None) -> str:
     return governance.label_of(p, option_id) or en.VOTES_ABSTAIN
 
 
-def listing(db: Session, member: Member, *, direct: bool, now: datetime, tz: ZoneInfo) -> str:
+def listing(db: Session, member: User, *, direct: bool, now: datetime, tz: ZoneInfo) -> str:
     votes = open_votes(db, now)
     if not votes:
         return en.VOTE_CHAT_NONE
@@ -290,7 +290,7 @@ def _choice(p: Proposal, raw: str) -> governance.Choice | None:
 
 def _record(
     db: Session,
-    member: Member,
+    member: User,
     p: Proposal,
     choice: governance.Choice,
     signer: decision_log.Signer,
@@ -334,7 +334,7 @@ def names_an_option(db: Session, request: VoteRequest, now: datetime) -> bool:
 
 def cast(
     db: Session,
-    member: Member,
+    member: User,
     request: VoteRequest,
     *,
     direct: bool,
@@ -373,14 +373,14 @@ def cast(
 
 def cancel(
     db: Session,
-    member: Member,
+    member: User,
     request: CancelRequest,
     *,
     signer: decision_log.Signer,
     now: datetime,
 ) -> str:
     """Cancel a vote as `member` (board or admin), with the reason they gave."""
-    if not member.role_names & governance.GOVERNING_ROLES:
+    if not governance.can_govern(member):
         return en.VOTE_CHAT_CANCEL_NOT_ALLOWED
     if request.proposal_id is None or not request.reason:
         return en.VOTE_CHAT_CANCEL_HOW
@@ -488,12 +488,16 @@ def _message(db: Session, n: ChatNotification, p: Proposal, tz: ZoneInfo) -> tup
 
 
 def _recipients(db: Session, n: ChatNotification, p: Proposal) -> list[str]:
-    """Everyone active, the proposer included; reminders only go to those yet to vote."""
-    query = select(Member.matrix_user_id).where(Member.deactivated_at.is_(None))
+    """Everyone who may vote, the proposer included; reminders only go to those yet to vote."""
+    people = governance.voters(db)
     if n.kind == "reminder":
-        voted = select(Vote.member_id).where(Vote.proposal_id == p.id, Vote.superseded_at.is_(None))
-        query = query.where(Member.id.not_in(voted))
-    return list(db.scalars(query.order_by(Member.id)))
+        voted = set(
+            db.scalars(
+                select(Vote.user_id).where(Vote.proposal_id == p.id, Vote.superseded_at.is_(None))
+            )
+        )
+        people = [u for u in people if u.id not in voted]
+    return [u.matrix_user_id for u in people]
 
 
 def _reminders_allowed(db: Session, now: datetime, tz: ZoneInfo) -> bool:
@@ -712,7 +716,7 @@ def remember_message(
         return False
     member_id = None
     if kind == "direct":
-        member = db.scalar(select(Member).where(Member.matrix_user_id == user_id))
+        member = db.scalar(select(User).where(User.matrix_user_id == user_id))
         if member is None:
             return False
         member_id = member.id
@@ -722,7 +726,7 @@ def remember_message(
             ProposalMessage(
                 proposal_id=proposal_id,
                 kind=kind,
-                member_id=member_id,
+                user_id=member_id,
                 room_id=room_id,
                 event_id=event_id,
                 created_at=now,
@@ -755,7 +759,7 @@ def _choice_for_key(p: Proposal, key: str) -> governance.Choice | None:
 
 def tap(
     db: Session,
-    member: Member,
+    member: User,
     event_id: str,
     key: str,
     *,
@@ -771,7 +775,7 @@ def tap(
         select(ProposalMessage).where(
             ProposalMessage.event_id == event_id,
             ProposalMessage.kind == "direct",
-            ProposalMessage.member_id == member.id,
+            ProposalMessage.user_id == member.id,
             ProposalMessage.room_id == room_id,
         )
     )
@@ -790,7 +794,7 @@ _VOTE_WORD = re.compile(r"^(?:i\s+)?vote\s+(?:for\s+)?", re.IGNORECASE)
 
 def answer(
     db: Session,
-    member: Member,
+    member: User,
     reply_to: str,
     text: str,
     *,
@@ -809,7 +813,7 @@ def answer(
         select(ProposalMessage).where(
             ProposalMessage.event_id == reply_to,
             ProposalMessage.kind == "direct",
-            ProposalMessage.member_id == member.id,
+            ProposalMessage.user_id == member.id,
             ProposalMessage.room_id == room_id,
         )
     )
@@ -909,7 +913,7 @@ def understand(
 
 def confirm_ballot(
     db: Session,
-    member: Member,
+    member: User,
     proposal_id: int,
     choice: governance.Choice,
     *,

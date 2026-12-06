@@ -33,7 +33,7 @@ from sqlalchemy import select
 from app.base import anchors, decision_log, features
 from app.base.auth import DB, SignedIn
 from app.base.members import member_name
-from app.base.models import DecisionLog, Member, SigningKey
+from app.base.models import DecisionLog, SigningKey, User
 from app.i18n import en
 
 router = APIRouter()
@@ -68,7 +68,7 @@ def source_of(entry: DecisionLog) -> str:
     channel = payload.get("channel") or payload.get("source")
     if isinstance(channel, str) and channel:
         return channel
-    return en.LOG_SOURCE_AUTO if entry.actor_member_id is None else ""
+    return en.LOG_SOURCE_AUTO if entry.actor_user_id is None else ""
 
 
 def day_heading(ts: datetime, tz: ZoneInfo, today: datetime) -> str:
@@ -82,7 +82,7 @@ def day_heading(ts: datetime, tz: ZoneInfo, today: datetime) -> str:
     return f"{label} {day.year}"
 
 
-def actor_name(member: Member | None) -> str:
+def actor_name(member: User | None) -> str:
     if member is None:
         return en.LOG_SYSTEM
     return member_name(member)
@@ -94,15 +94,15 @@ class Names:
     Display only: the entries keep the ids they were signed with."""
 
     by_matrix_id: Mapping[str, str] = field(default_factory=dict)
-    by_member_id: Mapping[int, str] = field(default_factory=dict)
+    by_user_id: Mapping[int, str] = field(default_factory=dict)
     things: Mapping[str, str] = field(default_factory=dict)
 
     def member(self, payload: Mapping[str, Any]) -> str | None:
-        mxid, member_id = payload.get("matrix_user_id"), payload.get("member_id")
+        mxid, user_id = payload.get("matrix_user_id"), payload.get("member_id")
         if isinstance(mxid, str) and mxid in self.by_matrix_id:
             return self.by_matrix_id[mxid]
-        if isinstance(member_id, int) and member_id in self.by_member_id:
-            return self.by_member_id[member_id]
+        if isinstance(user_id, int) and user_id in self.by_user_id:
+            return self.by_user_id[user_id]
         if isinstance(mxid, str):
             return mxid.removeprefix("@").split(":", 1)[0]  # like member_name
         return None
@@ -178,9 +178,7 @@ def _names(db, entries: list[DecisionLog]) -> Names:
         if isinstance(p.get("bookable"), str):
             slugs.add(p["bookable"])
     found = (
-        list(
-            db.scalars(select(Member).where(Member.matrix_user_id.in_(mxids) | Member.id.in_(ids)))
-        )
+        list(db.scalars(select(User).where(User.matrix_user_id.in_(mxids) | User.id.in_(ids))))
         if mxids or ids
         else []
     )
@@ -190,7 +188,7 @@ def _names(db, entries: list[DecisionLog]) -> Names:
             things.update(names_of(db, slugs))
     return Names(
         by_matrix_id={m.matrix_user_id: member_name(m) for m in found},
-        by_member_id={m.id: member_name(m) for m in found},
+        by_user_id={m.id: member_name(m) for m in found},
         things=things,
     )
 
@@ -215,9 +213,9 @@ def log_page(
     entries, more = entries[:PAGE_SIZE], len(entries) > PAGE_SIZE
     older = entries[-1].seq if more else None  # next page: entries before this seq
 
-    actor_ids = {e.actor_member_id for e in entries if e.actor_member_id is not None}
+    actor_ids = {e.actor_user_id for e in entries if e.actor_user_id is not None}
     actors = (
-        {m.id: m for m in db.scalars(select(Member).where(Member.id.in_(actor_ids)))}
+        {m.id: m for m in db.scalars(select(User).where(User.id.in_(actor_ids)))}
         if actor_ids
         else {}
     )
@@ -227,7 +225,7 @@ def log_page(
     rows = [
         Row(
             entry=e,
-            actor=actor_name(actors.get(e.actor_member_id)),
+            actor=actor_name(actors.get(e.actor_user_id)),
             summary=summarize(e.kind, e.payload_json, names),
             payload=json.dumps(e.payload_json, indent=2, sort_keys=True, ensure_ascii=False),
             source=source_of(e),

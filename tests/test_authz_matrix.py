@@ -85,12 +85,12 @@ MATRIX: dict[tuple[str, str], tuple] = {
     ("GET", "/admin/members"):                    (401, 403, 403, OK,  401),
     ("POST", "/admin/invites"):                   (401, 403, 403, OK,  401),
     ("POST", "/admin/invites/{invite_id}/revoke"): (401, 403, 403, OK,  401),
-    ("POST", "/admin/members/{member_id}/grant"):  (401, 403, 403, OK,  401),
-    ("POST", "/admin/members/{member_id}/revoke"): (401, 403, 403, OK,  401),
-    ("POST", "/admin/members/{member_id}/deactivate"): (401, 403, 403, OK, 401),
-    ("POST", "/admin/members/{member_id}/reactivate"): (401, 403, 403, OK, 401),
-    ("GET", "/admin/members/{member_id}/delete"):  (401, 403, 403, OK,  401),
-    ("POST", "/admin/members/{member_id}/delete"): (401, 403, 403, OK,  401),
+    ("POST", "/admin/members/{user_id}/grant"):  (401, 403, 403, OK,  401),
+    ("POST", "/admin/members/{user_id}/revoke"): (401, 403, 403, OK,  401),
+    ("POST", "/admin/members/{user_id}/deactivate"): (401, 403, 403, OK, 401),
+    ("POST", "/admin/members/{user_id}/reactivate"): (401, 403, 403, OK, 401),
+    ("GET", "/admin/members/{user_id}/delete"):  (401, 403, 403, OK,  401),
+    ("POST", "/admin/members/{user_id}/delete"): (401, 403, 403, OK,  401),
     ("GET", "/admin/resources"):                   (401, 403, 403, OK,  401),
     ("GET", "/admin/resources/new"):               (401, 403, 403, OK,  401),
     ("POST", "/admin/resources"):                  (401, 403, 403, OK,  401),
@@ -126,8 +126,8 @@ MATRIX: dict[tuple[str, str], tuple] = {
 # Extra request data per route; the CSRF token is added to every form POST.
 FORMS: dict[str, dict] = {
     "/admin/invites": {"note": "matrix test"},
-    "/admin/members/{member_id}/grant": {"role": "board"},
-    "/admin/members/{member_id}/revoke": {"role": "board"},
+    "/admin/members/{user_id}/grant": {"role": "board"},
+    "/admin/members/{user_id}/revoke": {"role": "board"},
     "/admin/resources": {
         "slug": "gas", "name": "Gas", "unit": "bottles", "kind": "stock",
         "shortage_threshold": "", "capacity": "", "forecast_horizon_days": "30", "aliases": "",
@@ -192,6 +192,7 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
     db.flush()
     invite = Invite(
         code_hash="0" * 64,
+        role_id=members.role_by_slug(db, "member").id,
         mas_token_id="RT-0",
         created_by=creator.id,
         expires_at=utcnow() + timedelta(hours=1),
@@ -223,7 +224,7 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
     log_before = db.scalar(select(func.count()).select_from(DecisionLog))
 
     url = path.format(
-        member_id=target.id,
+        user_id=target.id,
         invite_id=invite.id,
         category_id=water.id,
         proposal_id=proposal.id,

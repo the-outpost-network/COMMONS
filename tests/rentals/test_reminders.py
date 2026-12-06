@@ -71,7 +71,7 @@ def test_one_reminder_two_hours_after_the_end(db, things, ana):
     assert row.data["booking_id"] == b.id
     assert row.summary.startswith("You said you'd give back the Saw by Tue 10 Nov 2026, 10:00.")
     assert "Tell me when it's back" in row.summary
-    assert row.member_id is None  # not an action of anyone's
+    assert row.user_id is None  # not an action of anyone's
 
 
 def test_a_longer_booking_gets_a_new_reminder_for_its_new_end(db, things, ana):

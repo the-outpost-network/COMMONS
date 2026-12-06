@@ -34,7 +34,7 @@ from sqlalchemy.orm import Session
 
 from app.base.chat_text import parse_number
 from app.base.events import Event, publish
-from app.base.models import Member, utcnow
+from app.base.models import User, utcnow
 from app.resources import categories
 from app.resources.models import (
     EDIT_WINDOW_MINUTES,
@@ -42,6 +42,7 @@ from app.resources.models import (
     ResourceCategory,
     ResourceEntry,
 )
+from app.resources.permissions import FIX_OTHERS_ENTRIES, LOG
 
 EDIT_WINDOW = timedelta(minutes=EDIT_WINDOW_MINUTES)
 MAX_PAST = timedelta(days=30)
@@ -118,9 +119,11 @@ def _check_note(note: str | None) -> str | None:
     return note or None
 
 
-def _check_member(member: Member) -> None:
+def _check_member(member: User) -> None:
     if not member.is_active:
         raise NotAllowed("your membership is deactivated")
+    if not member.may(LOG):
+        raise NotAllowed("you may not log entries")
 
 
 def _event(kind: str, entry: ResourceEntry, **extra) -> Event:
@@ -129,7 +132,7 @@ def _event(kind: str, entry: ResourceEntry, **extra) -> Event:
         {
             "entry_id": entry.id,
             "category_id": entry.category_id,
-            "member_id": entry.member_id,
+            "member_id": entry.user_id,
             "entry_type": entry.entry_type,
             "amount": entry.amount,
             "channel": entry.channel,
@@ -146,7 +149,7 @@ def _event(kind: str, entry: ResourceEntry, **extra) -> Event:
 
 def add_entry(
     db: Session,
-    member: Member,
+    member: User,
     category: ResourceCategory,
     entry_type: str,
     amount: float,
@@ -168,7 +171,7 @@ def add_entry(
         raise LedgerError(f"{category.name} takes {', '.join(allowed)} entries")
     entry = ResourceEntry(
         category_id=category.id,
-        member_id=member.id,
+        user_id=member.id,
         channel=channel,
         entry_type=entry_type,
         amount=_check_amount(category, entry_type, amount),
@@ -182,14 +185,14 @@ def add_entry(
     return entry
 
 
-def can_edit(entry: ResourceEntry, member: Member, now: datetime | None = None) -> bool:
+def can_edit(entry: ResourceEntry, member: User, now: datetime | None = None) -> bool:
     now = now or utcnow()
-    return entry.member_id == member.id and now - entry.created_at < EDIT_WINDOW
+    return entry.user_id == member.id and now - entry.created_at < EDIT_WINDOW
 
 
 def edit_entry(
     db: Session,
-    member: Member,
+    member: User,
     entry: ResourceEntry,
     *,
     amount: float | None = None,
@@ -200,7 +203,7 @@ def edit_entry(
     """Change your own entry within 15 minutes of logging it."""
     now = now or utcnow()
     _check_member(member)
-    if entry.member_id != member.id:
+    if entry.user_id != member.id:
         raise NotAllowed("only the person who logged an entry can edit it")
     if now - entry.created_at >= EDIT_WINDOW:
         raise NotAllowed(
@@ -221,7 +224,7 @@ def edit_entry(
 
 def correct_entry(
     db: Session,
-    member: Member,
+    member: User,
     entry: ResourceEntry,
     amount: float,
     *,
@@ -240,13 +243,13 @@ def correct_entry(
     now = now or utcnow()
     _check_member(member)
     original = entry.corrects or entry
-    if original.member_id != member.id and "admin" not in member.role_names:
+    if original.user_id != member.id and not member.may(FIX_OTHERS_ENTRIES):
         raise NotAllowed("only the person who logged an entry or an admin can correct it")
     if channel not in ENTRY_CHANNELS:
         raise LedgerError("unknown channel")
     correction = ResourceEntry(
         category_id=original.category_id,
-        member_id=member.id,
+        user_id=member.id,
         channel=channel,
         entry_type="correction",
         amount=0.0
@@ -283,11 +286,11 @@ def effective_amount(db: Session, entry: ResourceEntry) -> float | None:
 
 
 def last_entry(
-    db: Session, member: Member, category: ResourceCategory | None = None
+    db: Session, member: User, category: ResourceCategory | None = None
 ) -> ResourceEntry | None:
     """The newest original entry `member` logged (of `category`, if given)."""
     q = select(ResourceEntry).where(
-        ResourceEntry.member_id == member.id, ResourceEntry.entry_type != "correction"
+        ResourceEntry.user_id == member.id, ResourceEntry.entry_type != "correction"
     )
     if category is not None:
         q = q.where(ResourceEntry.category_id == category.id)
@@ -309,7 +312,7 @@ class Fix:
 
 def fix_entry(
     db: Session,
-    member: Member,
+    member: User,
     entry: ResourceEntry,
     amount: float | None,
     *,
@@ -326,7 +329,7 @@ def fix_entry(
     now = now or utcnow()
     _check_member(member)
     original = entry.corrects or entry
-    if original.member_id != member.id and "admin" not in member.role_names:
+    if original.user_id != member.id and not member.may(FIX_OTHERS_ENTRIES):
         raise NotAllowed("only the person who logged an entry or an admin can correct it")
     fix = latest_correction(db, original)
     before = original.amount if fix is None else (None if fix.void else fix.amount)
