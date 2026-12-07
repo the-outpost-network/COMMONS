@@ -12,7 +12,7 @@ from starlette.routing import Mount
 import app as app_module
 from app.base.auth import require_member
 from app.base.internal import require_service_token
-from app.base.permissions import MANAGE_MEMBERS
+from app.base.permissions import MANAGE_MEMBERS, MANAGE_SETTINGS
 from app.rentals.permissions import MANAGE_RENTABLES
 from app.resources.permissions import MANAGE_RESOURCES
 from app.voting.permissions import CANCEL_VOTES
@@ -127,6 +127,7 @@ SETTINGS_RIGHTS = {
     "/admin/invites": MANAGE_MEMBERS,
     "/admin/resources": MANAGE_RESOURCES,
     "/admin/rentable": MANAGE_RENTABLES,
+    "/admin/places": MANAGE_SETTINGS,
 }
 
 

@@ -1,0 +1,79 @@
+{% extends "settings_base.html" %}
+{% macro row_actions(base, active, deletable) %}
+  <div class="row-actions"><div class="actions">
+    <a class="btn sm secondary" href="{{ base }}/edit">Edit</a>
+    <form method="post" action="{{ base }}/{{ 'archive' if active else 'restore' }}">
+      <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+      <button class="btn sm secondary" type="submit">{{ "Archive" if active else "Restore" }}</button>
+    </form>
+    </div>
+    {% if deletable %}
+    <form class="danger-zone" method="get" action="{{ base }}/delete">
+      <button class="btn sm danger" type="submit">Delete</button>
+    </form>
+    {% endif %}
+  </div>
+{% endmacro %}
+{% macro spots(s) %}{% if s.camping_spots or s.parking_spots %}{{ en.PLACES_SPOTS_LINE.format(camping=s.camping_spots, parking=s.parking_spots) }}{% else %}{{ en.PLACES_NO_SPOTS }}{% endif %}{% endmacro %}
+{% block settings %}
+  <section class="card tight" aria-label="{{ en.PLACES_SPACES }}">
+    <div class="sect-h"><h2>{{ en.PLACES_SPACES }}</h2>
+      <a class="btn" href="/admin/places/spaces/new">+ {{ en.PLACES_NEW_SPACE }}</a></div>
+    <p class="muted">{{ en.PLACES_INTRO }}</p>
+    {% if spaces %}
+    <div class="table-wrap"><table class="stack rows">
+      <thead><tr><th>{{ en.PLACES_SPACE }}</th><th>{{ en.PLACES_BEDS }}</th><th>{{ en.PLACES_SPOTS }}</th><th></th></tr></thead>
+      <tbody>
+      {% for s in spaces %}
+        {% set active = s.archived_at is none %}
+        <tr class="{{ 'archived' if not active }}">
+          <td class="lead" data-label=""><b>{{ s.name }}</b>{% if not active %} <span class="st off">archived</span>{% endif %}
+            {% if s.description %}<br><span class="muted">{{ s.description }}</span>{% endif %}
+            {% if s.rentable %}<br><span class="muted small">{{ en.PLACES_RENTED_SPACE }}</span>{% endif %}
+            <span class="row-meta">{{ en.PLACES_SPOTS }}: {{ spots(s) }}</span></td>
+          <td data-label="{{ en.PLACES_BEDS }}">
+            {% for b in beds.get(s.id, []) %}
+              <div class="{{ 'muted' if not b.is_active }}">{{ en.PLACES_BED_LINE.format(name=b.name, people=b.capacity) }}{% if not b.is_active %} <span class="st off">archived</span>{% endif %}
+                · <a href="/admin/places/beds/{{ b.id }}/edit">Edit</a></div>
+            {% else %}<span class="muted">{{ en.PLACES_NO_BEDS }}</span>{% endfor %}
+            {% if active %}<a class="btn sm secondary" href="/admin/places/spaces/{{ s.id }}/beds/new">+ {{ en.PLACES_ADD_BED }}</a>{% endif %}
+          </td>
+          <td class="desk" data-label="{{ en.PLACES_SPOTS }}">{{ spots(s) }}</td>
+          <td class="fit acts" data-label="">
+            {% if s.rentable %}<a class="btn sm secondary" href="/admin/places/spaces/{{ s.id }}/edit">Edit</a>
+            {% else %}{{ row_actions("/admin/places/spaces/" ~ s.id, active, false) }}{% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}
+      <span class="empty">{{ en.PLACES_NO_SPACES }}</span>
+    {% endif %}
+  </section>
+
+  <section class="card tight" aria-label="{{ en.PLACES_TENTS }}">
+    <div class="sect-h"><h2>{{ en.PLACES_TENTS }}</h2>
+      <a class="btn" href="/admin/places/tents/new">+ {{ en.PLACES_NEW_TENT }}</a></div>
+    <p class="muted">{{ en.PLACES_TENTS_INTRO }}</p>
+    {% if tents %}
+    <div class="table-wrap"><table class="stack rows">
+      <thead><tr><th>{{ en.PLACES_TENT }}</th><th>{{ en.PLACES_SLEEPS }}</th><th>{{ en.PLACES_TAKES }}</th><th></th></tr></thead>
+      <tbody>
+      {% for t in tents %}
+        <tr class="{{ 'archived' if not t.is_active }}">
+          <td class="lead" data-label=""><b>{{ t.name }}</b>{% if not t.is_active %} <span class="st off">archived</span>{% endif %}
+            <span class="row-meta">{{ en.PLACES_TENT_LINE.format(people=t.capacity, spots=t.spots_needed) }}</span></td>
+          <td class="desk" data-label="{{ en.PLACES_SLEEPS }}">{{ t.capacity }}</td>
+          <td class="desk" data-label="{{ en.PLACES_TAKES }}">{{ t.spots_needed }}</td>
+          <td class="fit acts" data-label="">{{ row_actions("/admin/places/tents/" ~ t.id, t.is_active, true) }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}
+      <span class="empty">{{ en.PLACES_NO_TENTS }}</span>
+    {% endif %}
+    <span class="small muted">{{ en.PLACES_NOTE }}</span>
+  </section>
+{% endblock %}

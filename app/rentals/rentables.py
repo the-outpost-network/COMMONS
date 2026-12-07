@@ -143,7 +143,8 @@ def slug_for(db: Session, name: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", ascii_.lower()).strip("-")[:28].strip("-")
     if not base or not base[0].isalpha():
         base = f"thing-{base}".strip("-")[:28]
-    taken = set(db.scalars(select(Rentable.slug)))
+    # A space added under Places to sleep has an id too; a rented space shares its thing's.
+    taken = set(db.scalars(select(Rentable.slug))) | set(db.scalars(select(Space.slug)))
     slug, n = base, 2
     while slug in taken or not SLUG_RE.match(slug):
         slug, n = f"{base}-{n}", n + 1

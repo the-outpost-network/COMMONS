@@ -370,6 +370,78 @@ RENTABLE_DELETE_EFFECTS = (
     "To keep it out of sight but keep its rentals, archive it instead.",
 )
 
+# --- Settings: places to sleep (app/bookings/admin_places.py) ---------------------------
+PLACES_TITLE = "Places to sleep"
+PLACES_BACK = "Back to places to sleep"
+PLACES_SPACES = "Spaces"
+PLACES_INTRO = (
+    "Where people can sleep: the beds in a room, and how many tents and vans fit on a "
+    "meadow or field. A tent takes camping spots; a van takes one parking spot."
+)
+PLACES_SPACE = "Space"
+PLACES_BEDS = "Beds"
+PLACES_SPOTS = "Room for tents and vans"
+PLACES_SPOTS_LINE = "{camping} camping spots, {parking} parking spots"
+PLACES_BED_LINE = "{name}, sleeps {people}"
+PLACES_NO_SPOTS = "None"
+PLACES_NO_BEDS = "No beds."
+PLACES_ADD_BED = "Add a bed"
+PLACES_NO_SPACES = "No spaces yet. Add the rooms with beds and the meadows for tents and vans."
+PLACES_RENTED_SPACE = "Also rented: its name is changed under Things to rent."
+PLACES_RENTED_SPACE_LOCKED = (
+    "This space can also be rented, so its name and description are changed under "
+    "Things to rent. Here you set its beds and spots."
+)
+PLACES_NEW_SPACE = "Add a space"
+PLACES_EDIT_SPACE = "Edit {name}"
+PLACES_NEW_BED = "Add a bed to {space}"
+PLACES_EDIT_BED = "Edit {name} in {space}"
+PLACES_TENTS = "Our tents"
+PLACES_TENTS_INTRO = "Tents that belong to the community, for anyone to sleep in."
+PLACES_TENT = "Tent"
+PLACES_SLEEPS = "Sleeps"
+PLACES_TAKES = "Camping spots it takes"
+PLACES_TENT_LINE = "sleeps {people}, takes {spots} camping spots"
+PLACES_NO_TENTS = "No tents of the community's yet."
+PLACES_NEW_TENT = "Add a tent"
+PLACES_EDIT_TENT = "Edit {name}"
+PLACES_NOTE = (
+    "Archived places aren't offered any more. Once someone has slept in one, it can only "
+    "be archived, so the history stays readable."
+)
+PLACES_FIELDS = {
+    "name": ("Name", "As people know it, e.g. School, Lower meadow, Bunk 1, Bell tent."),
+    "description": ("Description", "Optional. What to know before sleeping there."),
+    "camping_spots": ("Camping spots", "How many small tents fit. 0 if none."),
+    "parking_spots": ("Parking spots", "How many vans can stand here overnight. 0 if none."),
+    "capacity": ("Sleeps", "How many people, e.g. 2 for a double bed."),
+    "spots_needed": ("Camping spots it takes", "1 for a small tent, more for a big one."),
+}
+PLACES_DONE = {
+    "space_added": "Space added.",
+    "space_changed": "Space saved.",
+    "bed_added": "Bed added.",
+    "bed_changed": "Bed saved.",
+    "tent_added": "Tent added.",
+    "tent_changed": "Tent saved.",
+    "archived": "Archived.",
+    "restored": "Restored.",
+    "deleted": "Deleted.",
+}
+PLACES_SPACE_NAME_TAKEN = "There is already a space called {name}"
+PLACES_BED_NAME_TAKEN = "{space} already has a bed called {name}"
+PLACES_TENT_NAME_TAKEN = "There is already a tent called {name}"
+PLACES_SPACE_IS_RENTED = "{name} can also be rented: archive or restore it under Things to rent"
+PLACES_SPACE_ARCHIVED = "{name} is archived: restore it first"
+PLACES_HAS_HISTORY = "Someone has slept in {name}: archive it instead"
+PLACES_DELETE_TITLE = "Delete a place"
+PLACES_DELETE_QUESTION = "Delete {name} for good?"
+PLACES_DELETE_EFFECTS = (
+    "It disappears from the settings and isn't offered any more.",
+    "Only possible while nobody has slept in it.",
+    "To keep it out of sight but keep its history, archive it instead.",
+)
+
 # --- Logging from chat (app/resources/chat_ledger.py) --------------------------------
 LOG_DONE = "Logged: {name} {what} {amount} {unit}, by {who}, {when}."
 LOG_LEVEL_NOW = "{name} is now at {value} {unit}."
@@ -1269,9 +1341,39 @@ LOG_CONFIG = {
         "restored": "Restored {name}: it can be rented again",
         "changed": "Changed {name}: {fields}",
     },
+    "space": {
+        "added": "Added the space {name}",
+        "deleted": "Deleted the space {name}",
+        "archived": "Archived the space {name}",
+        "restored": "Restored the space {name}",
+        "changed": "Changed the space {name}: {fields}",
+    },
+    "bed": {
+        "added": "Added the bed {name}",
+        "deleted": "Deleted the bed {name}",
+        "archived": "Archived the bed {name}",
+        "restored": "Restored the bed {name}",
+        "changed": "Changed the bed {name}: {fields}",
+    },
+    "tent": {
+        "added": "Added the tent {name}",
+        "deleted": "Deleted the tent {name}",
+        "archived": "Archived the tent {name}",
+        "restored": "Restored the tent {name}",
+        "changed": "Changed the tent {name}: {fields}",
+    },
 }
 # Lines signed before rentals had their name say "bookable.<slug>".
 LOG_CONFIG["bookable"] = LOG_CONFIG["rentable"]
+# The form labels the changed fields are named by, for each kind of setting.
+LOG_CONFIG_FIELDS = {
+    "resource_categories": RESOURCES_FIELDS,
+    "rentable": RENTABLE_FIELDS,
+    "bookable": RENTABLE_FIELDS,
+    "space": PLACES_FIELDS,
+    "bed": PLACES_FIELDS,
+    "tent": PLACES_FIELDS,
+}
 LOG_FIELD_NAMES = {"position": "order", "shortage_threshold": "warning level"}
 
 

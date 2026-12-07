@@ -267,7 +267,7 @@ def test_migrations_adopt_a_database_built_before_alembic(pg_engine):
 
     with pg_engine.connect() as connection:
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            "0019_rentals"
+            "0020_places_to_sleep"
         )
         assert connection.execute(text("SELECT name FROM community")).scalar_one() == "The Outpost"
         assert connection.execute(text("SELECT amount FROM resource_entry")).scalar_one() == 2400
@@ -399,6 +399,21 @@ def test_the_rentals_migration_renames_and_keeps_everything(clean_db, log_signer
             db.execute(text("DELETE FROM rental"))
         after = decision_log.verify_db(db)
     assert (after.ok, after.head_seq, after.head_hash) == (True, head.head_seq, head.head_hash)
+
+
+def test_the_places_migration_adds_and_removes_only_its_tables(clean_db):
+    def tables() -> set[str]:
+        with clean_db.connect() as connection:
+            found = connection.execute(
+                text("SELECT tablename FROM pg_tables WHERE tablename IN ('bed', 'tent', 'van')")
+            )
+            return set(found.scalars())
+
+    assert tables() == {"bed", "tent", "van"}
+    _downgrade_to(clean_db, "0019_rentals")
+    assert tables() == set()
+    _upgrade_to(clean_db, "head")
+    assert tables() == {"bed", "tent", "van"}
 
 
 def test_the_guards_name_the_user_table_after_the_migration(clean_db):

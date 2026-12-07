@@ -87,6 +87,9 @@ class Space(Base):
     """A place on a property: a room, a workshop, a field. Archived, never deleted."""
 
     __tablename__ = "space"
+    __table_args__ = (
+        CheckConstraint("camping_spots >= 0 AND parking_spots >= 0", name="ck_space_spots"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     property_id: Mapped[int] = mapped_column(ForeignKey("property.id"), index=True)
