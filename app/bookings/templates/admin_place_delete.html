@@ -1,0 +1,21 @@
+{% extends "settings_base.html" %}
+{% block settings %}
+  <section class="card" aria-label="{{ en.PLACES_DELETE_TITLE }}">
+    <h2>{{ en.PLACES_DELETE_TITLE }}</h2>
+    <p><strong>{{ en.PLACES_DELETE_QUESTION.format(name=name) }}</strong></p>
+    <ul>{% for line in en.PLACES_DELETE_EFFECTS %}<li>{{ line }}</li>{% endfor %}</ul>
+    <div class="actions">
+      <form method="post" action="{{ action }}/delete">
+        <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+        <button class="btn danger" type="submit">Yes, delete for good</button>
+      </form>
+      {% if is_active %}
+      <form method="post" action="{{ action }}/archive">
+        <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+        <button class="btn secondary" type="submit">Archive instead</button>
+      </form>
+      {% endif %}
+      <a class="btn secondary" href="/admin/places">Cancel</a>
+    </div>
+  </section>
+{% endblock %}

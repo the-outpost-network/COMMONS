@@ -31,6 +31,7 @@ from tests.test_security_headers import EXPECTED_CSP
 
 from app.base import members
 from app.base.models import ConfigKV, DecisionLog, Invite, utcnow
+from app.bookings import places
 from app.rentals import rentables
 from app.rentals import rentals as calendar
 from app.rentals.models import Rental
@@ -116,6 +117,29 @@ MATRIX: dict[tuple[str, str], tuple] = {
     ("POST", "/admin/rentable/{thing_id}/restore"):       (401, 403, 403, OK,  401),
     ("GET", "/admin/rentable/{thing_id}/delete"):         (401, 403, 403, OK,  401),
     ("POST", "/admin/rentable/{thing_id}/delete"):        (401, 403, 403, OK,  401),
+    ("GET", "/admin/places"):                            (401, 403, 403, OK,  401),
+    ("GET", "/admin/places/spaces/new"):                 (401, 403, 403, OK,  401),
+    ("POST", "/admin/places/spaces"):                    (401, 403, 403, OK,  401),
+    ("GET", "/admin/places/spaces/{space_id}/edit"):     (401, 403, 403, OK,  401),
+    ("POST", "/admin/places/spaces/{space_id}"):         (401, 403, 403, OK,  401),
+    ("POST", "/admin/places/spaces/{space_id}/archive"): (401, 403, 403, OK,  401),
+    ("POST", "/admin/places/spaces/{space_id}/restore"): (401, 403, 403, OK,  401),
+    ("GET", "/admin/places/spaces/{space_id}/beds/new"): (401, 403, 403, OK,  401),
+    ("POST", "/admin/places/spaces/{space_id}/beds"):    (401, 403, 403, OK,  401),
+    ("GET", "/admin/places/beds/{bed_id}/edit"):         (401, 403, 403, OK,  401),
+    ("POST", "/admin/places/beds/{bed_id}"):             (401, 403, 403, OK,  401),
+    ("POST", "/admin/places/beds/{bed_id}/archive"):     (401, 403, 403, OK,  401),
+    ("POST", "/admin/places/beds/{bed_id}/restore"):     (401, 403, 403, OK,  401),
+    ("GET", "/admin/places/beds/{bed_id}/delete"):       (401, 403, 403, OK,  401),
+    ("POST", "/admin/places/beds/{bed_id}/delete"):      (401, 403, 403, OK,  401),
+    ("GET", "/admin/places/tents/new"):                  (401, 403, 403, OK,  401),
+    ("POST", "/admin/places/tents"):                     (401, 403, 403, OK,  401),
+    ("GET", "/admin/places/tents/{tent_id}/edit"):       (401, 403, 403, OK,  401),
+    ("POST", "/admin/places/tents/{tent_id}"):           (401, 403, 403, OK,  401),
+    ("POST", "/admin/places/tents/{tent_id}/archive"):   (401, 403, 403, OK,  401),
+    ("POST", "/admin/places/tents/{tent_id}/restore"):   (401, 403, 403, OK,  401),
+    ("GET", "/admin/places/tents/{tent_id}/delete"):     (401, 403, 403, OK,  401),
+    ("POST", "/admin/places/tents/{tent_id}/delete"):    (401, 403, 403, OK,  401),
     # The bot (internal service token); Caddy also blocks /internal from outside
     ("POST", "/internal/assistant"):              (401, 401, 401, 401, OK),
     ("GET", "/internal/notifications"):           (401, 401, 401, 401, OK),
@@ -141,6 +165,14 @@ FORMS: dict[str, dict] = {
     },
     "/admin/resources/{category_id}/move": {"direction": "down"},
     "/admin/rentable": {"name": "Van", "type": "vehicle", "location": "", "description": ""},
+    "/admin/places/spaces": {"name": "Meadow", "description": "", "camping_spots": "4",
+                             "parking_spots": "2"},
+    "/admin/places/spaces/{space_id}": {"name": "Changed", "description": "",
+                                        "camping_spots": "9", "parking_spots": "9"},
+    "/admin/places/spaces/{space_id}/beds": {"name": "Bunk 2", "capacity": "1"},
+    "/admin/places/beds/{bed_id}": {"name": "Changed", "capacity": "3"},
+    "/admin/places/tents": {"name": "Dome", "capacity": "2", "spots_needed": "1"},
+    "/admin/places/tents/{tent_id}": {"name": "Changed", "capacity": "5", "spots_needed": "3"},
     "/admin/rentable/{thing_id}": {"name": "Changed", "type": "tool", "location": "",
                                  "description": ""},
     "/ledger/entries": {"entry_type": "reading", "amount": "800"},
@@ -211,11 +243,15 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
         db, categories.CategorySpec(slug="water", name="Water", unit="l", kind="stock")
     )
     thing = rentables.create(db, rentables.ThingSpec(name="Thing", type="space"))
+    meadow = places.create_space(db, places.SpaceSpec(name="Meadow", camping_spots=4))
+    bed = places.create_bed(db, meadow, places.BedSpec(name="Bunk 1", capacity=1))
+    tent = places.create_community_tent(db, places.TentSpec(name="Bell tent", capacity=4))
     # Someone else's rental, tomorrow: only its member (or an admin) may touch it.
     start = utcnow() + timedelta(days=1)
     rental = calendar.rent(db, target, thing, start, start + timedelta(hours=1), channel="web")
     db.commit()
     thing_before = rentables.values(thing)
+    places_before = (places.space_values(meadow), places.bed_values(bed), places.tent_values(tent))
     rental_before = (rental.starts_at, rental.ends_at, rental.note, rental.cancelled_at)
 
     headers: dict[str, str] = {}
@@ -234,6 +270,9 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
         proposal_id=proposal.id,
         notification_id=1,
         thing_id=thing.id,
+        space_id=meadow.id,
+        bed_id=bed.id,
+        tent_id=tent.id,
         rental_id=rental.id,
         token="A" * 43,
         code="AAAA-BBBB-CCCC-DDDD-EEEE",
@@ -278,6 +317,12 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
     db.refresh(thing)
     assert rentables.values(thing) == thing_before
     assert len(rentables.list_all(db)) == 1
+    for row in (meadow, bed, tent):
+        db.refresh(row)
+    after = (places.space_values(meadow), places.bed_values(bed), places.tent_values(tent))
+    assert after == places_before
+    assert len(places.spaces(db)) == 2  # the meadow and the rentable space
+    assert len(places.community_tents(db)) == 1
     db.refresh(rental)
     assert (rental.starts_at, rental.ends_at, rental.note, rental.cancelled_at) == (rental_before)
     assert db.scalar(select(func.count()).select_from(Rental)) == 1

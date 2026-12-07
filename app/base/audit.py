@@ -108,13 +108,11 @@ class Names:
         return None
 
 
-def _field_name(key: str) -> str:
+def _field_name(group: str, key: str) -> str:
     if key in en.LOG_FIELD_NAMES:
         return en.LOG_FIELD_NAMES[key]
-    for fields in (en.RESOURCES_FIELDS, en.RENTABLE_FIELDS):
-        if key in fields:
-            return fields[key][0].lower()
-    return key
+    fields = en.LOG_CONFIG_FIELDS.get(group, {})
+    return fields[key][0].lower() if key in fields else key
 
 
 def _config_line(payload: Mapping[str, Any]) -> str | None:
@@ -137,7 +135,7 @@ def _config_line(payload: Mapping[str, Any]) -> str | None:
     if old.get("archived") != new.get("archived"):
         return lines["archived" if new.get("archived") else "restored"].format(name=name)
     changed = [k for k in sorted(old.keys() | new.keys()) if old.get(k) != new.get(k)]
-    fields = ", ".join(_field_name(k) for k in changed) or "-"
+    fields = ", ".join(_field_name(group, k) for k in changed) or "-"
     return lines["changed"].format(name=name, fields=fields)
 
 

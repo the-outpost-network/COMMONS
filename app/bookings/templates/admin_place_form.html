@@ -1,0 +1,46 @@
+{% extends "settings_base.html" %}
+{% macro err(name) %}{% if errors.get(name) %}<span class="err" id="e-{{ name }}" role="alert">{{ errors[name] }}</span>{% endif %}{% endmacro %}
+{% macro aria(name) %}{% if errors.get(name) %}aria-invalid="true" aria-describedby="e-{{ name }}"{% endif %}{% endmacro %}
+{% block settings %}
+  <section class="card" aria-label="{{ title }}">
+    <div class="sect-h"><h2>{{ title }}</h2>
+      <a class="back" href="/admin/places">{{ en.PLACES_BACK }}</a></div>
+    {% if locked %}<p class="muted">{{ en.PLACES_RENTED_SPACE_LOCKED }}</p>{% endif %}
+    <form class="form" method="post" action="{{ action }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+      <div class="form-grid">
+        {% for name in fields %}
+          {% set label, hint = en.PLACES_FIELDS[name] %}
+          <label for="f-{{ name }}">{{ label }}</label>
+          <div class="field">
+            {% if name in locked %}
+              <span id="f-{{ name }}">{{ form[name] or "–" }}</span>
+            {% elif name == "description" %}
+              <textarea class="inp {{ 'bad' if errors.get(name) }}" id="f-{{ name }}" name="{{ name }}" rows="3" {{ aria(name) }}>{{ form[name] }}</textarea>
+            {% elif name == "name" %}
+              <input class="inp {{ 'bad' if errors.get(name) }}" id="f-{{ name }}" name="{{ name }}" value="{{ form[name] }}" autocomplete="off" {{ aria(name) }}>
+            {% else %}
+              <input class="inp {{ 'bad' if errors.get(name) }}" id="f-{{ name }}" name="{{ name }}" value="{{ form[name] }}" type="number" inputmode="numeric" min="0" autocomplete="off" {{ aria(name) }}>
+            {% endif %}
+            {{ err(name) }}{% if hint and not errors.get(name) and name not in locked %}<span class="hint">{{ hint }}</span>{% endif %}
+          </div>
+        {% endfor %}
+      </div>
+      <div class="actions">
+        <button class="btn" type="submit">Save</button>
+        <a class="btn secondary" href="/admin/places">Cancel</a>
+      </div>
+    </form>
+    {% if manage %}
+    <div class="actions">
+      <form method="post" action="{{ manage.base }}/{{ 'archive' if manage.active else 'restore' }}">
+        <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+        <button class="btn sm secondary" type="submit">{{ "Archive" if manage.active else "Restore" }}</button>
+      </form>
+      <form class="danger-zone" method="get" action="{{ manage.base }}/delete">
+        <button class="btn sm danger" type="submit">Delete</button>
+      </form>
+    </div>
+    {% endif %}
+  </section>
+{% endblock %}

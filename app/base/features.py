@@ -33,6 +33,7 @@ INSTALLED = (
     "resources",
     "forecast",
     "rentals",
+    "bookings",
     "calendar",
     "voting",
     "badges",
