@@ -341,6 +341,16 @@ def test_levels_are_written_by_code_from_the_ledger(client, db, nora, resources,
     assert en.LEVEL_STALE in lines[1]
 
 
+def test_levels_of_one_resource_and_an_unknown_one(client, db, nora, resources, fake_model):
+    water, _ = resources
+    logged(db, nora, water, "reading", 1850, minutes_ago=180)
+    one = use(client, fake_model, "resource_levels", resource="the water tank")
+    assert one.startswith("Water: 1,850 l (last reading 3 h ago by Nora).")
+    assert "Firewood" not in one
+    unknown = use(client, fake_model, "resource_levels", resource="petrol")
+    assert unknown == en.LEVEL_WHICH.format(names="Water, Firewood")
+
+
 def test_recent_entries_with_numbers_corrections_and_notes(
     client, db, nora, ada, resources, fake_model
 ):
