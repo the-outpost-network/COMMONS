@@ -425,6 +425,7 @@ PLACES_DONE = {
     "archived": "Archived.",
     "restored": "Restored.",
     "deleted": "Deleted.",
+    "bookings_saved": "Booking settings saved.",
 }
 PLACES_SPACE_NAME_TAKEN = "There is already a space called {name}"
 PLACES_BED_NAME_TAKEN = "{space} already has a bed called {name}"
@@ -439,6 +440,60 @@ PLACES_DELETE_EFFECTS = (
     "Only possible while nobody has slept in it.",
     "To keep it out of sight but keep its history, archive it instead.",
 )
+PLACES_ARCHIVE_TITLE = "Archive {name}?"
+PLACES_ARCHIVE_UPCOMING = (
+    "These bookings still use it. They stay as they are; change or cancel them if needed."
+)
+PLACES_ARCHIVE_BOOKING = "{who}: {first} to {leaving}, {people} people"
+PLACES_ARCHIVE_YES = "Archive anyway"
+PLACES_ARCHIVE_NAMES_REMOVED = "Someone"
+PLACES_BOOKINGS = "Bookings"
+PLACES_BOOKINGS_SETTINGS_BAD = "Use a whole number of days, at least 30."
+PLACES_BOOKINGS_SETTINGS = {
+    "needs_confirmation": (
+        "Bookings need a confirmation",
+        "The board or an admin confirms each stay. Until then it is a request and its "
+        "place is held. Without this, a booking counts at once.",
+    ),
+    "names_kept_days": (
+        "Keep names for (days)",
+        "After the day of leaving, who stayed, notes and reasons are removed after this "
+        "many days. The days and the number of people stay, for the forecast.",
+    ),
+}
+
+# --- Bookings (app/bookings/bookings.py) ---------------------------------------------
+# Refusals; shown as they are.
+BOOKING_DEACTIVATED = "your membership is deactivated"
+BOOKING_NOT_ALLOWED = "your role does not include booking a stay"
+BOOKING_NOT_FOR_OTHERS = "your role does not include booking for someone else"
+BOOKING_NOT_CONFIRMER = "your role does not include confirming bookings"
+BOOKING_ONLY_YOURS = "only the person who booked it, or the board, can do that"
+BOOKING_ONE_PERSON = "a booking is for one member or for people from outside, not both"
+BOOKING_MEMBER_DEACTIVATED = "that membership is deactivated"
+BOOKING_EXTERNAL_ARCHIVED = "that contact is archived"
+BOOKING_LEAVE_BEFORE_ARRIVAL = "the day of leaving has to be after the day of arriving"
+BOOKING_IN_THE_PAST = "those days are already over"
+BOOKING_TOO_FAR = "stays can be booked at most two years ahead"
+BOOKING_STARTED = "that stay has already begun, so its first day stays"
+BOOKING_NO_PLACE = "please choose where to sleep"
+BOOKING_ONE_PLACE = "a place is a bed, or a tent or a van on a space"
+BOOKING_PLACE_TWICE = "the same place is chosen twice"
+BOOKING_NOBODY = "each place needs at least one person"
+BOOKING_NOT_THEIRS = "{name} isn't yours to sleep in"
+BOOKING_ARCHIVED = "{name} isn't offered any more"
+BOOKING_TOO_MANY = "{name} sleeps {fits}, not {people}"
+BOOKING_PLACE_TAKEN = "{name} is already booked then"
+BOOKING_NO_CAMPING_SPOTS = "{space} has no camping spot left on the night of {night:%-d %B}"
+BOOKING_NO_PARKING_SPOTS = "{space} has no parking spot left on the night of {night:%-d %B}"
+BOOKING_ALREADY_THERE = "there is already a booking for these days"
+BOOKING_TEXT_TOO_LONG = "the text can be at most {max} characters"
+BOOKING_NOTE_ONE_LINE = "the text must be one line"
+BOOKING_CANCELLED = "that booking was cancelled"
+BOOKING_DECLINED = "that booking was declined"
+BOOKING_OVER = "that stay is already over"
+BOOKING_ALREADY_CONFIRMED = "that booking is already confirmed"
+BOOKING_NEEDS_REASON = "please give a reason"
 
 # --- Logging from chat (app/resources/chat_ledger.py) --------------------------------
 LOG_DONE = "Logged: {name} {what} {amount} {unit}, by {who}, {when}."

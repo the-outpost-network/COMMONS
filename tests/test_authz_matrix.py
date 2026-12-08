@@ -118,6 +118,7 @@ MATRIX: dict[tuple[str, str], tuple] = {
     ("GET", "/admin/rentable/{thing_id}/delete"):         (401, 403, 403, OK,  401),
     ("POST", "/admin/rentable/{thing_id}/delete"):        (401, 403, 403, OK,  401),
     ("GET", "/admin/places"):                            (401, 403, 403, OK,  401),
+    ("POST", "/admin/places/bookings"):                  (401, 403, 403, OK,  401),
     ("GET", "/admin/places/spaces/new"):                 (401, 403, 403, OK,  401),
     ("POST", "/admin/places/spaces"):                    (401, 403, 403, OK,  401),
     ("GET", "/admin/places/spaces/{space_id}/edit"):     (401, 403, 403, OK,  401),

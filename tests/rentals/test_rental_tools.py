@@ -74,8 +74,9 @@ def rentals(db) -> list[Rental]:
 
 def test_rent_now_without_an_end_and_give_back(client, db, nora, ana, things, fake_model):
     result = use(client, fake_model, "rent", thing="saw", start="now")
-    # No end given: the community's rental length ends it, and the reply says when.
-    assert re.match(r"Rented for you: Saw, until \d\d:\d\d\. ", result)
+    # No end given: the community's rental length ends it, and the reply says when
+    # (with the day, when the two hours go past midnight).
+    assert re.match(r"Rented for you: Saw, until (\w+ \d+ \w+ \d{4}, )?\d\d:\d\d\. ", result)
     assert result.endswith(en.CHAT_RENT_LONGER_HINT)
     [b] = rentals(db)
     assert (b.user_id, b.channel) == (nora.id, "matrix")

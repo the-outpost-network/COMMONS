@@ -1,24 +1,32 @@
-"""Bookings' tables: the places to sleep.
+"""Bookings' tables: the places to sleep, and the bookings of them.
 
 A bed is fixed in a space. A tent without an owner is one of the community's; with
 an owner it was brought by that member. A van is always brought by a member. Tents
 and vans stand on a space with room: a tent takes `spots_needed` of its camping
 spots, a van one of its parking spots. Archived, never deleted once anything refers
 to them.
+
+A booking is someone's time on the property, from the first night to the day of
+leaving, with a place for each of its people (`booking_place`). The rules are in
+`app.bookings.bookings`; the database refuses a member's second booking at the same
+time (`ex_booking_overlap`).
 """
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import CheckConstraint, ForeignKey, Integer, String
+from sqlalchemy import Boolean, CheckConstraint, Date, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.base.models import Base, Space, UTCDateTime
+from app.base.models import Base, External, Space, User, UTCDateTime, utcnow
 
 # Most people one bed, tent or van sleeps, and most spots one tent takes.
 MOST_PEOPLE = 20
 MOST_SPOTS = 10
+NOTE_MAX = 200
+REASON_MAX = 200
+OVERLAP_CONSTRAINT = "ex_booking_overlap"
 
 
 class Bed(Base):
@@ -71,3 +79,106 @@ class Van(Base):
     name: Mapped[str] = mapped_column(String(60))
     capacity: Mapped[int] = mapped_column(Integer)
     archived_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class Booking(Base):
+    """Someone's time on the property: nights from `arrives_on` up to `leaves_on`.
+
+    A booking is a request until the board confirms it (`confirmed_at`), unless the
+    community books without confirmation. A request holds its places. Declining or
+    cancelling frees them. `arrived_at` and `left_at` are what really happened.
+    It is for a user, or for a person from outside entered by the board. When the
+    names are removed (`names_removed_at`), the days, the people and the places stay.
+    """
+
+    __tablename__ = "booking"
+    __table_args__ = (
+        CheckConstraint("leaves_on > arrives_on", name="ck_booking_days"),
+        CheckConstraint(
+            "num_nonnulls(user_id, external_id) = 1 OR names_removed_at IS NOT NULL",
+            name="ck_booking_for_whom",
+        ),
+        CheckConstraint(
+            "confirmed_at IS NULL OR declined_at IS NULL", name="ck_booking_confirmed_or_declined"
+        ),
+        CheckConstraint(
+            "declined_at IS NULL OR decline_reason IS NOT NULL OR names_removed_at IS NOT NULL",
+            name="ck_booking_decline_reason",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"), index=True)
+    external_id: Mapped[int | None] = mapped_column(ForeignKey("external.id"), index=True)
+    arrives_on: Mapped[date] = mapped_column(Date, index=True)
+    leaves_on: Mapped[date] = mapped_column(Date, index=True)
+    arrived_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    left_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    note: Mapped[str | None] = mapped_column(String(NOTE_MAX))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+    confirmed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    confirmed_by: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+    declined_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    declined_by: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+    decline_reason: Mapped[str | None] = mapped_column(String(REASON_MAX))
+    cancelled_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    cancelled_by: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+    names_removed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+    member: Mapped[User | None] = relationship(foreign_keys=[user_id])
+    external: Mapped[External | None] = relationship()
+    places: Mapped[list[BookingPlace]] = relationship(
+        back_populates="booking", cascade="all, delete-orphan", order_by="BookingPlace.id"
+    )
+
+    @property
+    def holds_places(self) -> bool:
+        """A request or a confirmed booking; declined and cancelled ones hold nothing."""
+        return self.declined_at is None and self.cancelled_at is None
+
+    @property
+    def is_confirmed(self) -> bool:
+        return self.holds_places and self.confirmed_at is not None
+
+    @property
+    def people(self) -> int:
+        return sum(p.people for p in self.places)
+
+
+class BookingPlace(Base):
+    """Where some of a booking's people sleep: a bed, or a tent or a van on a space.
+
+    A space without a tent or van is a member's own tent or van whose booking had
+    its names removed: the space and the people stay for the counts.
+    """
+
+    __tablename__ = "booking_place"
+    __table_args__ = (
+        CheckConstraint(f"people BETWEEN 1 AND {MOST_PEOPLE}", name="ck_booking_place_people"),
+        CheckConstraint(
+            "(bed_id IS NOT NULL AND num_nonnulls(space_id, tent_id, van_id) = 0)"
+            " OR (bed_id IS NULL AND space_id IS NOT NULL AND num_nonnulls(tent_id, van_id) <= 1)",
+            name="ck_booking_place_where",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    booking_id: Mapped[int] = mapped_column(ForeignKey("booking.id"), index=True)
+    people: Mapped[int] = mapped_column(Integer)
+    bed_id: Mapped[int | None] = mapped_column(ForeignKey("bed.id"), index=True)
+    space_id: Mapped[int | None] = mapped_column(ForeignKey("space.id"), index=True)
+    tent_id: Mapped[int | None] = mapped_column(ForeignKey("tent.id"), index=True)
+    van_id: Mapped[int | None] = mapped_column(ForeignKey("van.id"), index=True)
+    open_to_share: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    booking: Mapped[Booking] = relationship(back_populates="places")
+    bed: Mapped[Bed | None] = relationship()
+    space: Mapped[Space | None] = relationship()
+    tent: Mapped[Tent | None] = relationship()
+    van: Mapped[Van | None] = relationship()
+
+    @property
+    def space_of(self) -> Space | None:
+        """The space these people sleep in or on."""
+        return self.bed.space if self.bed is not None else self.space
