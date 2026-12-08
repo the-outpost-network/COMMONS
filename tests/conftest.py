@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 from dataclasses import dataclass, field
@@ -9,17 +10,20 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote
 
 import httpx
+import openai
 import pytest
 from fastapi.testclient import TestClient
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from pydantic import Field
 
 from app.base import decision_log, features, members
-from app.base.assistant_tools import YES_OR_NO
 from app.base.config import Settings
 from app.base.db import make_engine, make_sessionmaker, upgrade_database
 from app.base.llm import LLMError
 from app.base.main import create_app
 from app.base.models import ConfigKV
-from app.resources.chat import ENTRY_TYPES
 
 # A throwaway PostgreSQL: `make test-db` locally, a service container in CI.
 TEST_DATABASE_URL = os.environ.get(
@@ -476,13 +480,14 @@ def settings(tmp_path: Path, clean_db) -> Settings:
 
 
 @pytest.fixture
-def app(settings: Settings, fake_matrix: FakeMatrix, fake_llm: FakeLLM):
+def app(settings: Settings, fake_matrix: FakeMatrix, fake_llm: FakeLLM, fake_model: FakeModel):
     http = httpx.AsyncClient(transport=httpx.MockTransport(fake_matrix.handler))
     app = create_app(
         settings,
         http=http,
         require_secrets=False,
         llm=fake_llm,
+        agent_model=fake_model,
         internal_token=INTERNAL_TOKEN,
         admin_client_secret=ADMIN_SECRET,
     )
@@ -491,51 +496,82 @@ def app(settings: Settings, fake_matrix: FakeMatrix, fake_llm: FakeLLM):
     app.state.engine.dispose()
 
 
-# The ledger's types -> the words the model picks from.
-MODEL_ENTRY_TYPES = {code: word for word, code in ENTRY_TYPES.items()}
-
-
 class FakeLLM:
-    """Stands in for llama-server: the steps it picks and the answers it writes.
-
-    Nothing queued means the model server is down.
-    """
+    """Stands in for llama-server where COMMONS asks for one JSON answer (vote message
+    intros). Nothing queued means the model server is down."""
 
     def __init__(self) -> None:
-        self.calls: list[list[dict[str, str]]] = []  # prompts for a step
-        self.answer_calls: list[list[dict[str, str]]] = []  # prompts for an answer
+        self.calls: list[list[dict[str, str]]] = []
         self.replies: list[dict | Exception] = []
-        self.answers: list[str | Exception] = []
-        self.sounds_done = False  # what it says when asked to check an answer
-
-    def says(self, answer: str) -> None:
-        """The model only wants to talk, and says this."""
-        self.replies.append({"tool": "reply"})
-        self.answers.append(answer)
-
-    def picks(self, tool: str, about: str = "me", **slots) -> None:
-        self.replies.append({"tool": tool, "about": about, **slots})
 
     async def complete_json(self, messages: list[dict[str, str]], schema: dict) -> dict:
-        if schema == YES_OR_NO:
-            return {"answer": "yes" if self.sounds_done else "no"}
         self.calls.append(messages)
         reply = self.replies.pop(0) if self.replies else LLMError("no reply queued")
         if isinstance(reply, Exception):
             raise reply
         return reply
 
-    async def complete_text(self, messages: list[dict[str, str]]) -> str:
-        self.answer_calls.append(messages)
-        answer = self.answers.pop(0) if self.answers else LLMError("no answer queued")
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
-
 
 @pytest.fixture
 def fake_llm() -> FakeLLM:
     return FakeLLM()
+
+
+_CALLS = itertools.count(1)
+
+
+def calls(tool: str, **args) -> AIMessage:
+    """A step of the model: it calls `tool` with `args`."""
+    return AIMessage("", tool_calls=[{"name": tool, "args": args, "id": f"call_{next(_CALLS)}"}])
+
+
+def says(text: str) -> AIMessage:
+    """A step of the model: it answers with `text`, which ends the turn."""
+    return AIMessage(text)
+
+
+class FakeModel(BaseChatModel):
+    """Stands in for SmolLM3 in the agent loop: the steps it takes, in order.
+
+    `seen` keeps what it read at each step, `tools` the tools it was offered.
+    Nothing queued means the model server is down.
+    """
+
+    steps: list[BaseMessage | Exception] = Field(default_factory=list)
+    seen: list[list[BaseMessage]] = Field(default_factory=list)
+    tools: list[list[str]] = Field(default_factory=list)
+    described: dict[str, str] = Field(default_factory=dict)
+
+    @property
+    def _llm_type(self) -> str:
+        return "fake"
+
+    def bind_tools(self, tools, **kwargs):
+        self.tools.append([t.name for t in tools])
+        self.described.update({t.name: t.description for t in tools})
+        return self
+
+    def take(self, *steps: BaseMessage | Exception) -> None:
+        self.steps.extend(steps)
+
+    def tool_results(self) -> list[str]:
+        """What the tools returned, in order, as the model read them."""
+        last = self.seen[-1] if self.seen else []
+        return [m.content for m in last if m.type == "tool"]
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
+        self.seen.append(list(messages))
+        if not self.steps:
+            raise openai.APIConnectionError(request=httpx.Request("POST", "http://llm:8080"))
+        step = self.steps.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        return ChatResult(generations=[ChatGeneration(message=step)])
+
+
+@pytest.fixture
+def fake_model() -> FakeModel:
+    return FakeModel()
 
 
 @pytest.fixture

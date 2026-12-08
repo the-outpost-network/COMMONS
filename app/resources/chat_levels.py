@@ -1,13 +1,11 @@
 """Answering "how much water do we have?" and "last 5 firewood entries" in chat.
 
 Every number in these replies is written by code from the ledger (`ledger.level`,
-`ledger.counted_entries`). The model at most picks the intent and the resource
-word; it never sees or writes a level.
+`ledger.counted_entries`); the model reads them from the tool and answers.
 """
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -32,50 +30,6 @@ class Question:
     kind: str  # "levels" or "history"
     resource: str | None = None  # None = all resources (levels only)
     count: int = HISTORY_DEFAULT
-
-
-_END = r"\s*[?.!]*$"
-_RES = r"(?P<res>[^\W\d_](?:[^\W\d_]|[ '\u2019-])*?)"
-_ALL = re.compile(
-    r"^(?:(?:show\s+(?:me\s+)?)?(?:the\s+)?(?:levels?|status|stock|resources?)"
-    r"|what(?:'s|\s+is)\s+left|how\s+are\s+we\s+doing)" + _END,
-    re.IGNORECASE,
-)
-_HOW_MUCH = re.compile(
-    rf"^(?:and\s+)?how\s+(?:much|many)\s+(?:of\s+)?(?:the\s+)?{_RES}"
-    r"(?:\s+(?:do\s+we\s+have|have\s+we\s+got|is\s+(?:there|left)|are\s+(?:there|left)"
-    r"|(?:do\s+we\s+have\s+)?left|remaining|in\s+the\s+tank))*" + _END,
-    re.IGNORECASE,
-)
-_HOW_MUCH_IN = re.compile(
-    rf"^(?:and\s+)?how\s+(?:much|many)\s+(?:is|are|do\s+we\s+have)\s+(?:still\s+)?(?:left\s+)?"
-    rf"(?:in|of)\s+(?:the\s+)?{_RES}(?:\s+left)?" + _END,
-    re.IGNORECASE,
-)
-_LEVEL_OF = re.compile(
-    rf"^(?:what(?:'s|\s+is)\s+the\s+)?{_RES}\s+(?:level|status|stock)" + _END, re.IGNORECASE
-)
-_HISTORY = re.compile(
-    rf"^(?:show\s+(?:me\s+)?)?(?:the\s+)?(?:last|recent|latest)\s+(?P<n>\d{{1,2}}\s+)?{_RES}"
-    r"\s+(?:entries|logs|readings)"
-    + _END
-    + rf"|^{_RES.replace('res', 'res2')}\s+(?:history|entries|log)"
-    + _END,
-    re.IGNORECASE,
-)
-
-
-def parse_question_rule(text: str) -> Question | None:
-    text = chat_ledger.without_greeting(text)
-    if _ALL.match(text):
-        return Question("levels")
-    if m := _HISTORY.match(text):
-        n = int(m.group("n")) if m.group("n") else HISTORY_DEFAULT
-        return Question("history", (m.group("res") or m.group("res2")).strip(), n)
-    for pattern in (_HOW_MUCH_IN, _HOW_MUCH, _LEVEL_OF):
-        if m := pattern.match(text):
-            return Question("levels", m.group("res").strip())
-    return None
 
 
 def _who(member: User) -> str:

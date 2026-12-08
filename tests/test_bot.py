@@ -130,6 +130,11 @@ def test_llm_and_bot_are_private_and_hardened() -> None:
     assert "--no-webui" in llm["command"]
     assert "--api-key-file" in llm["command"]
     assert "./models:/models:ro" in llm["volumes"]
+    # Tool calls need SmolLM3's template as COMMONS ships it, read-only.
+    assert "./deploy/llm/smollm3.jinja:/config/smollm3.jinja:ro" in llm["volumes"]
+    assert llm["command"][llm["command"].index("--chat-template-file") + 1] == (
+        "/config/smollm3.jinja"
+    )
     # The bot gets neither database credentials nor the model key: it only talks to the app.
     assert set(services["bot"]["secrets"]) == {
         "bot_access_token",

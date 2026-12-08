@@ -21,6 +21,8 @@ dependencies = [
     "pydantic>=2.9",             # community.yaml schema
     "numpy>=2.1",                # Holt forecasting
     "httpx>=0.28",               # internal calls to llama-server
+    "langchain>=1.5",            # the assistant's agent loop (runs on LangGraph)
+    "langchain-openai>=1.8",     # talks to llama-server's OpenAI-compatible API
 ]
 
 [dependency-groups]
@@ -73,7 +75,7 @@ pythonpath = ["."]
 # `llm` tests need a running llama-server; run them explicitly with `pytest -m llm`.
 addopts = ["-ra", "--strict-markers", "--strict-config", "-m", "not llm"]
 markers = [
-    "llm: intent-parser evals against a live llama-server (tests/intent_cases.yaml)",
+    "llm: whole chats against a live llama-server (tests/conversations.yaml)",
     "features(*names): needs these features on (skipped when COMMONS_TEST_FEATURES leaves one off)",
 ]
 filterwarnings = [

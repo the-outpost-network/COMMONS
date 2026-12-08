@@ -9,14 +9,12 @@ from __future__ import annotations
 import anyio
 import pytest
 from sqlalchemy import func, select
-from tests.conftest import INTERNAL_TOKEN, SERVER, VOTING
+from tests.conftest import INTERNAL_TOKEN, SERVER, VOTING, calls, says
 
 from app.base import community_room, members
 from app.base.assistant import SlidingWindowLimit
 from app.base.models import ConfigKV, DecisionLog, utcnow
 from app.notifications.models import ChatNotification, EventFeed
-from app.rentals import rentables
-from app.rentals.models import Rental
 from app.voting import governance
 from app.voting.models import ProposalMessage, Vote
 from bot.feed import RoomFeed
@@ -248,169 +246,32 @@ def test_taps_are_rate_limited_per_sender(app, client, db, log_signer, people):
 # --- replies to the vote message in a direct chat ---------------------------------
 
 
-def reply(client, text, reply_to="$ben", sender=BEN, direct=True, history=None):
-    body = {
-        "sender": sender,
-        "room_id": "!dm:x",
-        "text": text,
-        "direct": direct,
-        "history": history or [],
-    }
-    if reply_to:
-        body["reply_to"] = reply_to
+def reply(client, text, quoted="", sender=BEN, direct=True, room="!dm:x"):
+    body = {"sender": sender, "room_id": room, "text": text, "direct": direct, "quoted": quoted}
     r = client.post("/internal/assistant", json=body, headers=AUTH)
     assert r.status_code == 200, r.text
     return r.json()["reply"]
 
 
-@pytest.mark.parametrize(
-    ("text", "position"),
-    [
-        ("1", 1),
-        ("2", 2),
-        ("No", 2),
-        ("vote 1", 1),
-        ("option 2", 2),
-        ("> <@commons:x> New vote #1\n> Buy a new pump?\n\n1", 1),
-        ("abstain", None),
-    ],
-)
-def test_replying_to_the_vote_message_is_a_ballot(
-    client, db, fake_llm, log_signer, people, text, position
+def test_a_reply_to_the_vote_message_is_read_with_the_message(
+    client, db, fake_model, log_signer, people
 ):
     p = open_vote(db, log_signer, people["anna"])
-    remember(client, p.id, kind="direct", event="$ben", user=BEN)
-    assert "Recorded your vote:" in reply(client, text)
+    message = f"New vote #{p.id}\nBuy a new pump?\n1️⃣ Yes\n2️⃣ No"
+    fake_model.take(calls("vote", vote_number=p.id, choice="2"))
+    assert reply(client, "2", quoted=message).startswith("Recorded your vote: No")
+    assert message in fake_model.seen[0][-1].content
     (ballot,) = ballots(db)
-    expected = None if position is None else p.options[position - 1].id
-    assert (ballot.option_id, ballot.channel) == (expected, "matrix")
-    assert fake_llm.calls == []  # a ballot never reaches the model
+    assert (ballot.option_id, ballot.channel) == (p.options[1].id, "matrix")
 
 
-def test_a_reply_can_change_the_vote_until_the_close(client, db, log_signer, people):
+def test_an_ended_vote_takes_no_ballot(client, db, fake_model, log_signer, people):
     p = open_vote(db, log_signer, people["anna"])
-    remember(client, p.id, kind="direct", event="$ben", user=BEN)
-    reply(client, "1")
-    assert "Recorded your vote: No" in reply(client, "2")
-    (ballot,) = ballots(db)
-    assert ballot.option_id == p.options[1].id
     governance.close_if_due(db, p.id, signer=log_signer, now=p.closes_at)
     db.commit()
-    assert "votes are no longer taken" in reply(client, "1")
-
-
-def test_an_unclear_reply_records_nothing(client, db, fake_llm, log_signer, people):
-    p = open_vote(db, log_signer, people["anna"])
-    remember(client, p.id, kind="direct", event="$ben", user=BEN)
-    fake_llm.says("Sure, take your time.")
-    assert reply(client, "maybe later") == "Sure, take your time."
+    fake_model.take(calls("vote", vote_number=p.id, choice="1"))
+    assert reply(client, "1") == f"There is no open vote #{p.id}, so nothing was recorded."
     assert ballots(db) == []
-
-
-@pytest.mark.parametrize(
-    ("sender", "reply_to", "direct"),
-    [(CARA, "$ben", True), (BEN, "$room", True), (BEN, "$ben", False)],
-)
-def test_other_replies_are_not_ballots(client, db, log_signer, people, sender, reply_to, direct):
-    p = open_vote(db, log_signer, people["anna"])
-    remember(client, p.id)
-    remember(client, p.id, kind="direct", event="$ben", user=BEN)
-    reply(client, "1", reply_to=reply_to, sender=sender, direct=direct)
-    assert ballots(db) == []
-
-
-def test_a_reply_ballot_stays_out_of_the_models_history(client, db, fake_llm, log_signer, people):
-    p = open_vote(db, log_signer, people["anna"])
-    remember(client, p.id, kind="direct", event="$ben", user=BEN)
-    history = [
-        {"role": "user", "text": "2"},
-        {"role": "assistant", "text": "Recorded your vote: No on “Buy a new pump?”."},
-        {"role": "user", "text": "thanks"},
-    ]
-    reply(client, "how are you?", reply_to=None, history=history)
-    prompt = str(fake_llm.calls[-1])
-    assert "thanks" in prompt
-    assert "Recorded your vote" not in prompt
-    assert "'2'" not in prompt
-
-
-# --- questions about a vote ---------------------------------------------------------
-
-
-def van_vote(db, signer, member, **kw):
-    p = governance.open_proposal(
-        db, member, "Should we buy another van?", ("Yes", "No"), vote_type_slug="rules",
-        signer=signer, channel="web", why="More capacity needed", **kw,
-    )  # fmt: skip
-    db.commit()
-    return p
-
-
-def vote_message(p):
-    return f"⏰ Vote #{p.id} closes today at 23:59\n{p.question}\n\nWhy: More capacity needed"
-
-
-ANSWER = "The proposal doesn't say what kind of van, only that more capacity is needed."
-
-
-@pytest.mark.parametrize("replying", [True, False])
-def test_a_question_about_a_vote_is_answered_and_nothing_else_happens(
-    client, db, fake_llm, log_signer, people, replying
-):
-    rentables.create(db, rentables.ThingSpec(name="Van", type="vehicle", location="the barn"))
-    p = van_vote(db, log_signer, people["anna"])
-    remember(client, p.id, kind="direct", event="$ben", user=BEN)
-    fake_llm.says(ANSWER)
-    history = [{"role": "assistant", "text": vote_message(p)}]
-    said = reply(client, "What type of Van?", "$ben" if replying else None, history=history)
-    assert said == ANSWER
-    for system, *turns in (fake_llm.calls[0], fake_llm.answer_calls[0]):
-        assert "More capacity needed" in str(turns)
-        assert "another van" not in system["content"]  # member text: never the system turn
-    assert ballots(db) == []
-    assert db.scalars(select(Rental)).all() == []
-
-
-def test_the_model_knows_the_open_votes_but_not_how_anyone_voted(
-    client, db, fake_llm, log_signer, people
-):
-    p = van_vote(db, log_signer, people["anna"], anonymous=True)
-    remember(client, p.id, kind="direct", event="$ben", user=BEN)
-    fake_llm.says("Not yet.")
-    reply(client, "did I vote?", reply_to=None)
-    assert f"has not voted yet on: #{p.id}" in fake_llm.answer_calls[-1][1]["content"]
-    reply(client, "2")
-    fake_llm.says("Yes, you have.")
-    reply(client, "did I vote?", reply_to=None)
-    state = fake_llm.answer_calls[-1][1]["content"]
-    assert "Should we buy another van?" in state
-    assert f"has voted on: #{p.id}" in state
-    assert "Your vote" not in state
-    assert "Anna" not in state  # proposed anonymously
-
-
-def test_in_a_shared_room_nobody_learns_who_has_voted(client, db, fake_llm, log_signer, people):
-    van_vote(db, log_signer, people["anna"])
-    fake_llm.says("It's open until Sunday.")
-    reply(client, "what's being voted on?", reply_to=None, direct=False)
-    state = fake_llm.answer_calls[-1][1]["content"]
-    assert "Should we buy another van?" in state
-    assert "voted yet" not in state
-    assert "has voted" not in state
-
-
-def test_a_vote_that_has_ended_is_still_known(client, db, fake_llm, log_signer, people):
-    p = van_vote(db, log_signer, people["anna"])
-    governance.close_if_due(db, p.id, signer=log_signer, now=p.closes_at)
-    db.commit()
-    fake_llm.says(ANSWER)
-    reply(
-        client, "What type of Van?", None, history=[{"role": "assistant", "text": vote_message(p)}]
-    )
-    assert f"Vote #{p.id}, ended: Should we buy another van?" in fake_llm.calls[0][1]["content"]
-    state = fake_llm.answer_calls[0][1]["content"]
-    assert "More capacity needed" in state
-    assert "Ended without a decision" in state
 
 
 # --- the COMMONS room is never a private chat -------------------------------------
@@ -429,16 +290,14 @@ def test_no_private_vote_message_in_the_community_room(client, db, log_signer, p
 
 
 def test_no_ballot_from_the_community_room_however_few_are_in_it(
-    client, db, log_signer, people, community
+    client, db, fake_model, log_signer, people, community
 ):
     p = open_vote(db, log_signer, people["anna"])
     remember(client, p.id, kind="direct", event="$ben", user=BEN)
     assert tap(client, BEN, "$ben", ONE, room="!room:x") is None
-    body = {"sender": BEN, "room_id": "!room:x", "text": f"vote {p.id} 1", "direct": True}
-    r = client.post("/internal/assistant", json=body, headers=AUTH)
-    assert "direct chat" in r.json()["reply"]
-    body = {**body, "text": "1", "reply_to": "$ben"}
-    client.post("/internal/assistant", json=body, headers=AUTH)
+    fake_model.take(calls("vote", vote_number=p.id, choice="1"), says("Done."))
+    reply(client, "1", room="!room:x")
+    assert "vote" not in fake_model.tools[-1]  # the room is shared: no vote tool
     assert ballots(db) == []
 
 

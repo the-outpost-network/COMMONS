@@ -1,167 +1,132 @@
 """Rentals in the chat: what Rentals adds to the assistant (app/base/chat_parts.py).
 
-Rental, changing, giving back and cancelling, always as the sender; a rental
-the model had to guess at is offered first ("Shall I rent ...?"). The current
-state says who has what, who had it last, and what is rented.
+Tools to see what can be rented and who has it, to rent, and to change or end one's
+own rentals, always as the member who is writing. Renting a thing that is taken rents
+nothing and says when it is free, so there is no separate tool to check a time first.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import replace
-from datetime import datetime, timedelta
-from typing import Any
-from zoneinfo import ZoneInfo
+import re
 
+from langchain_core.tools import BaseTool
 from sqlalchemy.orm import Session
 
-from app.base import members
-from app.base.assistant_tools import NUMBER, Tool, one_of, optional, text
-from app.base.chat_outcome import Outcome
-from app.base.chat_parts import ChatPart, StateLines, Turn
-from app.base.chat_text import clipped
-from app.base.models import User
-from app.base.textfmt import when_range
+from app.base import community
+from app.base.assistant_tools import tool
+from app.base.chat_parts import ChatPart, Turn
 from app.i18n import en
 from app.rentals import chat_rental, rentables
-from app.rentals import rentals as cal
-from app.rentals.chat_rental import Pending, RentalRequest
+from app.rentals.chat_rental import read_span, read_time, thing_named
+from app.rentals.models import Rental
 
-# Tool or rule -> chat_rental action.
-RENTAL_INTENTS = {
-    "rent": "rent",
-    "check_availability": "availability",
-    "my_rentals": "mine",
-    "list_rentables": "list",
-    "return_item": "return",
-    "cancel_rental": "cancel",
-    "change_rental": "change",
-}
-RENTALS_AHEAD = timedelta(days=14)
-RENTALS_PER_THING = 4
-
-
-def tools(things: Sequence[str]) -> list[Tool]:
-    if not things:
-        return []
-    thing = {"rentable": one_of(things)}
-    return [
-        Tool(
-            "rent",
-            "Reserve or take a thing for the member.",
-            {**thing, "note": optional(text(140)), "destination": optional(text(100))},
-        ),
-        Tool("change_rental", "Change until when the member has a thing.", thing),
-        Tool("return_item", "Note that the member brought a thing back.", thing),
-        Tool(
-            "cancel_rental",
-            "Cancel one of the member's rentals.",
-            {**thing, "rental_ref": optional(NUMBER)},
-        ),
-    ]
-
-
-def rental_request_from_model(data: dict[str, Any]) -> RentalRequest:
-    ref = data.get("rental_ref")
-    if isinstance(ref, bool) or not isinstance(ref, int):
-        ref = None
-    return RentalRequest(
-        RENTAL_INTENTS[data["tool"]],
-        thing=clipped(data.get("rentable"), 60),
-        note=clipped(data.get("note"), 140),
-        destination=clipped(data.get("destination"), 100),
-        rental_ref=ref,
-        from_model=True,
-    )
-
-
-def _things(db: Session, now: datetime, tz: ZoneInfo) -> str:
-    """Who has what, who had it last, and what is rented; everything else on one line."""
-    lines, free = [], []
-    for thing in rentables.list_active(db):
-        where = f", kept in {thing.location}" if thing.location else ""
-        holders = cal.who_has(db, thing, now)
-        had_last = None if holders else cal.last_holder(db, thing, now)
-        if had_last is not None:
-            until = when_range(had_last.blocks_until, None, tz).removeprefix("from ")
-            where += f", last with {members.member_name(had_last.member)} until {until}"
-        about = f"{thing.name} ({thing.type}{where})"
-        ahead = [
-            b for b in cal.overlapping(db, thing, now, now + RENTALS_AHEAD) if b.starts_at > now
-        ]
-        if not holders and not ahead:
-            free.append(about)
-            continue
-        has = "; ".join(
-            f"{members.member_name(b.member)} has it, {when_range(b.starts_at, b.ends_at, tz)}"
-            for b in holders
-        )
-        line = f"- {about}: {has or 'free now'}"
-        if ahead:
-            line += ". Coming up: " + "; ".join(
-                f"{when_range(b.starts_at, b.ends_at, tz)} by {members.member_name(b.member)}"
-                for b in ahead[:RENTALS_PER_THING]
-            )
-        lines.append(line)
-    if free:
-        lines.append(en.STATE_FREE.format(names=", ".join(free)))
-    return "\n".join(lines) or en.CHAT_RENT_NOTHING_CONFIGURED
-
-
-def _earlier(turn: Turn) -> list[str]:
-    """The member's earlier messages, newest first."""
-    return [t["content"] for t in reversed(turn.chat.earlier) if t.get("role") == "user"]
+# A rental is named by its number when the member has several of one thing.
+RENTAL_NUMBER = re.compile(r"#?(\d+)")
 
 
 class RentalsChat(ChatPart):
     position = 30
 
-    def tools(self, db: Session, now: datetime) -> list[Tool]:
-        return tools([t.name for t in rentables.list_active(db)])
+    def tools(self, db: Session, turn: Turn) -> list[BaseTool]:
+        things = rentables.list_active(db)
+        if not things:
+            return []
+        member, now = turn.member, turn.now
+        # Rentals are shown and typed in the community's time zone, like on the web.
+        tz = community.timezone(db)
 
-    def carry_out(
-        self, db: Session, turn: Turn, step: dict[str, Any], offer: Any
-    ) -> Outcome | None:
-        if step["tool"] not in RENTAL_INTENTS:
-            return None
-        chat = turn.chat
-        request = rental_request_from_model(step)
-        last = chat.earlier[-1] if chat.earlier else {}
-        if last.get("role") == "assistant":
-            request = replace(request, last_reply=last["content"])
-        outcome = chat_rental.handle(db, turn.member, request, chat.text, turn.now, _earlier(turn))
-        outcome.misread = not chat_rental.mentioned(db, request, chat.transcript())
-        return outcome
+        def things_to_rent() -> str:
+            """All things members can rent (spaces, vehicles, tools), where they are kept, \
+who has them now and who has them next."""
+            return chat_rental.listing(db, now, tz)
 
-    def misread_tools(self, tool: str) -> frozenset[str]:
-        return frozenset(RENTAL_INTENTS) if tool in RENTAL_INTENTS else frozenset({tool})
+        def my_rentals() -> str:
+            """The member's own rentals that aren't over, with their numbers."""
+            return chat_rental.mine(db, member, now, tz)
 
-    def without_model(self, db: Session, turn: Turn) -> Outcome | None:
-        request = chat_rental.parse_rule(db, turn.chat.text)
-        if request is None:
-            return None
-        return chat_rental.handle(
-            db, turn.member, request, turn.chat.text, turn.now, _earlier(turn)
+        def rent(
+            thing: str, start: str, until: str = "", note: str = "", destination: str = ""
+        ) -> str:
+            """Rent a thing for the member, now or later. It is rented at once, in the \
+member's name. If the thing is taken then, nothing is rented and the answer says when \
+it is free.
+
+            Args:
+                thing: The thing's name, e.g. "saw".
+                start: From when: "now", or a local time as YYYY-MM-DD HH:MM.
+                until: Until when, as YYYY-MM-DD HH:MM. Empty if the member gave no end.
+                note: What it is for, in the member's own words, if they said it.
+                destination: Where the member drives to, for a vehicle, if they said it.
+            """
+            found = thing_named(db, thing)
+            if isinstance(found, str):
+                return found
+            try:
+                span = read_span(start, until or None, now, tz)
+            except ValueError as e:
+                return str(e)
+            return chat_rental.rent(db, member, found, span, note or None, destination or None, now)
+
+        def change_rental(thing: str, until: str) -> str:
+            """Change until when the member has one of their rentals.
+
+            Args:
+                thing: The rented thing's name, or the rental's number such as "#12" if the
+                    member has several of it.
+                until: The new end, as YYYY-MM-DD HH:MM.
+            """
+            try:
+                ends_at = read_time(until, tz)
+            except ValueError as e:
+                return str(e)
+            picked = self._pick(db, turn, thing)
+            if isinstance(picked, str):
+                return picked
+            return chat_rental.change_end(db, member, picked, ends_at, now)
+
+        def end_rental(thing: str) -> str:
+            """End one of the member's rentals: they brought the thing back, or they no \
+longer need a rental that hasn't started. Either way the thing is free for others.
+
+            Args:
+                thing: The thing's name, or the rental's number such as "#12" if the member
+                    has several of it.
+            """
+            picked = self._pick(db, turn, thing)
+            if isinstance(picked, str):
+                return picked
+            if picked.starts_at <= now:
+                return chat_rental.give_back(db, member, picked, now)
+            return chat_rental.cancel(db, member, picked, now)
+
+        renting = tool(rent)
+        renting.description += " " + en.CHAT_RENT_THINGS.format(
+            things=", ".join(t.name for t in things)
+        )
+        return [
+            tool(things_to_rent),
+            tool(my_rentals),
+            renting,
+            tool(change_rental),
+            tool(end_rental),
+        ]
+
+    @staticmethod
+    def _pick(db: Session, turn: Turn, thing: str) -> Rental | str:
+        number = RENTAL_NUMBER.fullmatch(thing.strip())
+        return chat_rental.pick(
+            db,
+            turn.member,
+            thing,
+            int(number.group(1)) if number else None,
+            chat_rental.open_rentals(db, turn.member, turn.now),
+            en.CHAT_RENT_NO_RENTAL,
         )
 
-    def accept(self, db: Session, turn: Turn, offer: Any, *, by_model: bool) -> Outcome | None:
-        if not isinstance(offer, Pending):
-            return None
-        return chat_rental.confirm(db, turn.member, offer, turn.now)
-
-    def declined(self, offer: Any) -> str | None:
-        return en.CHAT_RENT_DECLINED if isinstance(offer, Pending) else None
-
-    def names_in_use(self, db: Session, now: datetime, without: frozenset[str]) -> list[str]:
-        if "rent" in without:
-            return []
-        return [f"- {t.name} ({t.type})" for t in rentables.list_active(db)]
-
-    def state(self, db: Session, member: User, now: datetime, tz: ZoneInfo) -> list[StateLines]:
-        own = chat_rental.own_lines(db, member, now, tz)
+    def look_up(self, db: Session, turn: Turn, words: str) -> list[str]:
         return [
-            StateLines(10, en.STATE_THINGS, _things(db, now, tz)),
-            StateLines(70, en.STATE_RENTALS, "\n".join(own) or en.STATE_NO_RENTALS),
+            chat_rental.about(db, thing, turn.now, community.timezone(db))
+            for thing in chat_rental.find_things(db, words)
         ]
 
 

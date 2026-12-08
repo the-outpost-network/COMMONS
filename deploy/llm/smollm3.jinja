@@ -1,0 +1,76 @@
+{#- SmolLM3's own chat template, changed so that tool calling works through llama-server:
+
+    - It reads the standard `tools` field. The original reads only `xml_tools`, so tools
+      sent in the OpenAI format never reached the model.
+    - It writes the model's earlier tool calls back into the chat. The original dropped
+      them, so in a loop the model forgot what it had already looked up, and llama-server
+      could not learn the call format to hand calls back as structured `tool_calls`.
+    - A tool's result is wrapped in <tool_response>, as SmolLM3 was trained to read it.
+    - The system turn is always closed, also without tools.
+
+    Everything else is as published with the model (HuggingFaceTB/SmolLM3-3B, Apache-2.0). -#}
+{%- if enable_thinking is not defined -%}
+{%- set enable_thinking = true -%}
+{%- endif -%}
+{%- if enable_thinking -%}
+  {%- set reasoning_mode = "/think" -%}
+{%- else -%}
+  {%- set reasoning_mode = "/no_think" -%}
+{%- endif -%}
+{%- set system_message = "" -%}
+{%- set custom_instructions = "" -%}
+{%- if messages[0].role == "system" -%}
+  {%- set system_message = messages[0].content -%}
+  {%- if "/no_think" in system_message -%}
+    {%- set reasoning_mode = "/no_think" -%}
+  {%- elif "/think" in system_message -%}
+    {%- set reasoning_mode = "/think" -%}
+  {%- endif -%}
+  {%- set custom_instructions = system_message.replace("/no_think", "").replace("/think", "").rstrip() -%}
+{%- endif -%}
+{{- "<|im_start|>system\n" -}}
+{{- "## Metadata\n\n" -}}
+{{- "Knowledge Cutoff Date: June 2025\n" -}}
+{{- "Today Date: " ~ strftime_now("%d %B %Y") ~ "\n" -}}
+{{- "Reasoning Mode: " + reasoning_mode + "\n\n" -}}
+{{- "## Custom Instructions\n\n" -}}
+{%- if custom_instructions -%}
+  {{- custom_instructions + "\n\n" -}}
+{%- else -%}
+  {{- "You are a helpful AI assistant named SmolLM, trained by Hugging Face.\n\n" -}}
+{%- endif -%}
+{%- if tools -%}
+  {{- "### Tools\n\n" -}}
+  {%- set ns = namespace(text="You may call one or more functions to assist with the user query.\nYou are provided with function signatures within <tools></tools> XML tags:\n\n<tools>\n") -%}
+  {%- for tool in tools -%}
+    {%- set ns.text = ns.text ~ ((tool.function if tool.function is defined else tool) | tojson) ~ "\n" -%}
+  {%- endfor -%}
+  {{- ns.text + "</tools>\n\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n<tool_call>\n{\"name\": <function-name>, \"arguments\": <args-json-object>}\n</tool_call>\n\n" -}}
+{%- endif -%}
+{{- "<|im_end|>\n" -}}
+{%- for message in messages -%}
+  {%- set content = message.content if message.content is string else "" -%}
+  {%- if message.role == "user" -%}
+    {{- "<|im_start|>user\n" + content + "<|im_end|>\n" -}}
+  {%- elif message.role == "assistant" -%}
+    {%- set calls = namespace(text="") -%}
+    {%- for call in (message.tool_calls or []) -%}
+      {%- set f = call.function if call.function is defined else call -%}
+      {%- set calls.text = calls.text ~ "<tool_call>\n{\"name\": \"" ~ f.name ~ "\", \"arguments\": " ~ (f.arguments if f.arguments is string else (f.arguments | tojson)) ~ "}\n</tool_call>" -%}
+    {%- endfor -%}
+    {%- if reasoning_mode == "/think" -%}
+      {{- "<|im_start|>assistant\n" + content.lstrip("\n") + calls.text + "<|im_end|>\n" -}}
+    {%- else -%}
+      {{- "<|im_start|>assistant\n<think>\n\n</think>\n" + content.lstrip("\n") + calls.text + "<|im_end|>\n" -}}
+    {%- endif -%}
+  {%- elif message.role == "tool" -%}
+    {{- "<|im_start|>user\n<tool_response>\n" + content + "\n</tool_response><|im_end|>\n" -}}
+  {%- endif -%}
+{%- endfor -%}
+{%- if add_generation_prompt -%}
+  {%- if reasoning_mode == "/think" -%}
+    {{- "<|im_start|>assistant\n" -}}
+  {%- else -%}
+    {{- "<|im_start|>assistant\n<think>\n\n</think>\n" -}}
+  {%- endif -%}
+{%- endif -%}

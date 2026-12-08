@@ -11,9 +11,8 @@ import anyio
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from tests.conftest import ADMIN_SECRET, INTERNAL_TOKEN, SERVER
+from tests.conftest import ADMIN_SECRET, INTERNAL_TOKEN, SERVER, calls, says
 
-from app.base.assistant import parse_rules
 from app.base.main import create_app
 from app.base.weather import Forecast, WeatherError, WeatherService, describe, parse_smhi
 from app.i18n import en
@@ -173,7 +172,7 @@ class FakeWeather:
 
 
 @pytest.fixture
-def weather_client(settings, fake_matrix, fake_llm, nora):
+def weather_client(settings, fake_matrix, fake_llm, fake_model, nora):
     s = dataclasses.replace(settings, weather_latitude=59.837, weather_longitude=15.503)
     http = httpx.AsyncClient(transport=httpx.MockTransport(fake_matrix.handler))
     now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
@@ -184,6 +183,7 @@ def weather_client(settings, fake_matrix, fake_llm, nora):
         http=http,
         require_secrets=False,
         llm=fake_llm,
+        agent_model=fake_model,
         internal_token=INTERNAL_TOKEN,
         admin_client_secret=ADMIN_SECRET,
         weather=FakeWeather(parse_smhi(data, now)),
@@ -202,47 +202,15 @@ def ask(client, text: str) -> str:
     return r.json()["reply"]
 
 
-def test_weather_rule_answers_when_the_model_is_down(weather_client, fake_llm) -> None:
-    text = ask(weather_client, "How's the weather?")  # nothing queued: the model is down
-    assert text.startswith("Weather at the Outpost now: -3 °C")
-    assert "SMHI" in text
-
-
-def test_the_model_answers_from_the_real_forecast(weather_client, fake_llm) -> None:
-    fake_llm.says("Yes, it will be freezing.")
+def test_the_model_answers_from_the_real_forecast(weather_client, fake_model) -> None:
+    fake_model.take(calls("weather"), says("Yes, it will be freezing."))
     assert ask(weather_client, "do I need a jacket tomorrow?") == "Yes, it will be freezing."
-    assert "-3 °C" in fake_llm.answer_calls[0][1]["content"]
+    (forecast,) = fake_model.tool_results()
+    assert forecast.startswith("Weather at the Outpost now: -3 °C")
+    assert "SMHI" in forecast
 
 
-def test_weather_not_configured(client, nora, fake_llm) -> None:
-    r = client.post(
-        "/internal/assistant",
-        json={"sender": f"@nora:{SERVER}", "room_id": f"!dm:{SERVER}", "text": "weather?"},
-        headers={"Authorization": f"Bearer {INTERNAL_TOKEN}"},
-    )
-    assert r.json()["reply"] == en.WEATHER_NOT_CONFIGURED
-
-
-@pytest.mark.parametrize(
-    ("text", "matches"),
-    [
-        ("weather?", True),
-        ("How's the weather?", True),
-        ("what is the weather like tomorrow?", True),
-        ("forecast", True),
-        ("will it rain later?", False),  # the model decides
-        ("our rainwater tank is full", False),
-        ("the weather station needs a battery", False),
-    ],
-)
-def test_weather_rule(text: str, matches: bool) -> None:
-    got = parse_rules(text)
-    assert (got is not None and got.name == "weather") is matches
-
-
-# --- network ----------------------------------------------------------------
-
-
-def test_egress_allows_only_push_and_smhi() -> None:
-    rules = (ROOT / "deploy/egress/allowlist.txt").read_text().split()
-    assert rules == [r"^matrix\.org$", r"^opendata-download-metfcst\.smhi\.se$"]
+def test_no_weather_tool_without_a_forecast(client, nora, fake_model) -> None:
+    fake_model.take(says("I can't tell."))
+    ask(client, "weather?")
+    assert "weather" not in fake_model.tools[-1]

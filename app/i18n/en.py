@@ -452,9 +452,6 @@ LOG_NO_LEVEL_YET = (
     "There is no reading for {name} yet, so I can't say the level. Tell me what it is now "
     "and I can."
 )
-LOG_ONLY_YOURS = (
-    "I can only log things as you, under your name. Ask the other person to tell me themselves."
-)
 LOG_NO_RESOURCES = "No resources are set up yet. An admin can add them in Community settings."
 LOG_WHICH_RESOURCE = "Which resource do you mean? I know: {names}."
 LOG_NEED_AMOUNT = "How much {name} was it, in {unit}?"
@@ -462,7 +459,6 @@ LOG_NEED_TYPE = "Was that {options} for {name}?"
 LOG_TYPE_WORDS = {"reading": "a reading (the current level)", "use": "used", "add": "added"}
 LOG_WRONG_UNIT = "{name} is counted in {unit}, not {given}. Please say it again in {unit}."
 LOG_REFUSED = "I didn't log that: {reason}."
-LOG_NOT_FROM_QUESTION = "That sounded like a question, so I didn't log anything."
 LOG_UNDO_HINT = "If that's wrong, just tell me."
 
 # --- Undo and corrections from chat (app/resources/chat_fix.py) ----------------------
@@ -477,9 +473,6 @@ FIX_NOT_FOUND = "There is no entry #{ref}. Shall I show you the last ones?"
 FIX_NOT_YOURS = (
     "#{ref} was logged by someone else. Only they or an admin can correct it; "
     "ask them, or ask an admin."
-)
-FIX_SOMEONE_ELSE = (
-    "I only undo your own entries. An admin can correct anyone's entry if they tell me its number."
 )
 FIX_WHICH_RESOURCE = 'I don\'t know a resource called "{resource}".'
 FIX_LAST_TOO_OLD = (
@@ -564,83 +557,36 @@ LEDGER_TYPE_PAST = {
 }
 
 # --- Chat assistant (app/base/assistant.py) -------------------------------------
-# Replies to members in Matrix. The model only picks an intent; code does the work
-# and writes the reply, except for small talk ("chat"), where the model's text is used.
+# The local model reads the chat, uses tools to look things up and to act as the
+# member, and writes the reply. Tools answer in code's own words.
 
-# Sent to the local model as the system turn. Member messages never go here.
-# "/no_think" switches SmolLM3 to short answers without a reasoning trace.
-ASSISTANT_UNDERSTAND_PROMPT = """/no_think
-You work for COMMONS, the assistant of a community that shares a property, its resources \
-and its decisions. You read its chat with a member. Say in one sentence what the member \
-means with the last message, then choose the one tool that fits:
-{tools}
+# The system turn. Member text never goes here. "/no_think" switches SmolLM3 to short
+# answers without a reasoning trace.
+ASSISTANT_SYSTEM_PROMPT = """/no_think
+You are COMMONS, the assistant of a community that shares a property: its resources, \
+the things members rent and the votes they decide by. Members write to you in a chat.
 
-A question or small talk gets a reply. When the member tells you something they did, \
-decided or want done, use the tool for it. Use null for what the member didn't say."""
-ASSISTANT_UNDERSTAND_CHAT = """Names the community uses:
-{names}
-
-The chat:
-
-{chat}
-
-What does {member} mean with the last message, and which tool fits?"""
-ASSISTANT_ANSWER_PROMPT = """/no_think
-You are COMMONS, the assistant of a community that shares a property, its resources and \
-its decisions. You are chatting with a member. Today is {today}.
-
-Read the whole chat, work out what the member means, and answer like a thoughtful person \
-would.
-
-- What you know is in this chat, the current state and the notes. If something isn't \
-there, say you don't know it. Never guess.
-- If you aren't sure what the member wants, ask.
-- Members can ask you to rent things, write down what they used or brought, record \
-their vote and start a new vote. You can't do any of it in this answer, so never say it \
-is done. For anything else, say that you can't do it; the COMMONS website may.
-- Stay neutral about votes: the members decide.
-- Write plain, friendly English without Markdown, one to three sentences.
-
-Notes about the place, written by the community:
-{guide}"""
-ASSISTANT_NO_GUIDE = "(nothing written down yet)"
-ASSISTANT_STATE = "[From COMMONS: the current state]\n\n{state}\n\nNow: {now}"
-ASSISTANT_CHECK_PROMPT = """/no_think
-You check a message from an assistant to a member. Does the message tell the member that \
-their vote, rental, return, cancellation, proposal or note has been recorded or will be \
-recorded now? Answer with yes or no."""
-ASSISTANT_CHECK_MESSAGE = "The message:\n{answer}"
-ASSISTANT_STATE_READ = "Thanks, I have the current state."
+Use your tools to find out what you need and to do what the member asks. Every tool \
+acts as the member who is writing. When you have what you need, answer in one to three \
+plain, friendly sentences without Markdown. If you aren't sure what the member wants, \
+ask. If no tool can do it, say so: the COMMONS website may. Stay neutral about votes: \
+the members decide."""
+ASSISTANT_NOW = "It is {now}. {where}"
+ASSISTANT_DIRECT_CHAT = "The member is writing to you in a direct chat."
+ASSISTANT_SHARED_ROOM = "The member is writing to you in a room that others can read."
 ASSISTANT_REPLYING_TO = "[replying to this message: {quoted}]\n\n{text}"
-ASSISTANT_NOT_DONE = (
-    "[From COMMONS: nothing was changed, because: {problem} "
-    "Tell the member, or ask for what is missing.]"
-)
 ASSISTANT_MEMBER = "Member"
-STATE_MEMBER = "The member you are chatting with:"
-STATE_VOTES = "Open votes:"
-STATE_RECENT_VOTES = "Votes that ended lately:"
-STATE_LEVELS = "Resources:"
-STATE_THINGS = "Things to rent, and their rentals in the next two weeks:"
-STATE_FREE = "- Free now and not rented: {names}"
-STATE_RENTALS = "The member's own rentals:"
-STATE_NO_RENTALS = "none"
-STATE_CONTRIBUTIONS = "What the member did for the community:"
-STATE_WEATHER = "Weather:"
-ASSISTANT_NOTHING_CHANGED = (
-    "I haven't changed anything yet, because I'm not sure what you'd like me to do. "
-    "Could you say it once more in a full sentence?"
+ASSISTANT_SOMEONE = "Someone else"
+ASSISTANT_EARLIER = "Earlier in this chat:\n{earlier}\n\nThe member now writes:\n{message}"
+ASSISTANT_FIRST = "The member writes:\n{message}"
+ASSISTANT_TOO_MANY_STEPS = (
+    "Sorry, that took me too many steps and I stopped. Could you say it more simply?"
 )
-ASSISTANT_DOES_NOT_KNOW = "I don't know that. Please ask someone on site."
+ASSISTANT_KNOWS_NOTHING = 'COMMONS knows nothing called "{words}".'
+ASSISTANT_NO_GUIDE = "The community hasn't written a guide yet."
+ASSISTANT_GUIDE_TOPICS = "Topics in the community's guide: {topics}."
+ASSISTANT_GUIDE_NO_TOPIC = 'The guide has nothing about "{topic}". Its topics: {topics}.'
 
-ASSISTANT_HELP = (
-    "Hi, I'm COMMONS. I run on the community's own computer. Just write to me as you would "
-    "to a person, no commands needed.\n"
-    "I can tell you what's left of our resources, who has the car, what is being voted on "
-    "and how things work here. I can rent things for you, write down what you used or "
-    "brought, fix a mistake, take your vote and start a new one. If I'm not sure what you "
-    "mean, I'll ask."
-)
 ASSISTANT_TOO_LONG = "That message is too long for me. Please keep it under {limit} characters."
 ASSISTANT_RATE_LIMITED = "You're sending messages faster than I can answer. Please wait a minute."
 ASSISTANT_LLM_UNAVAILABLE = "Sorry, I can't think right now. Please try again in a few minutes."
@@ -663,10 +609,6 @@ JOIN_INVALID = (
     "This invite link has been used, has expired or was withdrawn. Ask an admin for a new one."
 )
 ASSISTANT_PROFILE = "You are {name} (chat account: {account}). Roles: {roles}."
-ASSISTANT_ONLY_YOURS = (
-    "I can only change or show your own name and roles, not someone else's. "
-    "They can ask me themselves."
-)
 ASSISTANT_NO_NAME = "no name set"
 ASSISTANT_NAME_CHANGED = 'Done: your name is now "{name}", in COMMONS and in the chat.'
 ASSISTANT_NAME_UNCHANGED = 'Your name already is "{name}".'
@@ -771,60 +713,43 @@ BACKUP_FAILED_REASONS = {
 }
 
 # --- Rentals from chat (app/rentals/chat_rental.py) ---------------------------------
+# What the rental tools tell the model, which then answers the member.
 CHAT_RENT_TYPES = {"space": "space", "vehicle": "vehicle", "tool": "tool"}
-CHAT_RENT_WHERE = ", in {location}"
-CHAT_RENT_WHERE_IS = " It's kept in {location}."
+CHAT_RENT_WHERE = ", kept in {location}"
 CHAT_RENT_NOTE = " ({note})"
 CHAT_RENT_DEST = ", going to {destination}"
-CHAT_RENT_ANYTHING = "anything"
 CHAT_RENT_NOTHING_CONFIGURED = "There is nothing to rent yet. An admin can add things on the web."
-CHAT_RENT_LIST = "You can rent:\n{lines}"
-CHAT_RENT_WHICH = "Which one do you mean: {names}?"
-CHAT_RENT_WHAT = "What would you like to {verb}? You can rent: {names}."
-CHAT_RENT_WHEN = "When do you need the {name}, and until when?"
-CHAT_RENT_BAD_DATE = (
-    "That day doesn't exist. Please write dates as day.month.year, for example 01.12.26."
-)
-CHAT_RENT_BAD_TIME = "That time doesn't exist. Please write times like 9:00 or 17:30."
-CHAT_RENT_ONLY_YOU = (
-    "I can only rent, change or give back things for you. "
-    "Ask the other person to write to me themselves."
+CHAT_RENT_LIST = "Things to rent:\n{lines}"
+CHAT_RENT_WHICH = "That could be {names}. Which one?"
+CHAT_RENT_UNKNOWN = 'Nothing to rent is called "{words}". The things to rent: {names}.'
+CHAT_RENT_TIME_FORMAT = (
+    'Can\'t read the time "{value}": write it as YYYY-MM-DD HH:MM, e.g. 2026-12-24 18:00.'
 )
 CHAT_RENT_DONE = "Rented for you: {name}, {when}{details}."
 CHAT_RENT_UNDO_HINT = "If you don't need it after all, just tell me."
 CHAT_RENT_LONGER_HINT = "Tell me if you need it longer."
 CHAT_RENT_DONE_UNTIL = "Rented for you: {name}, until {until}{details}."
-CHAT_RENT_LAST = "{who} had it last, until {when}."
-CHAT_RENT_REFUSED = "I didn't change anything: {reason}."
-CHAT_RENT_CONFIRM = "Shall I rent {name}, {when}{details} for you? (yes/no)"
+CHAT_RENT_REFUSED = "Nothing was changed: {reason}."
 CHAT_RENT_BUSY = "{name} is rented by {who} then ({when})"
-CHAT_RENT_OFFER = "{busy}. It's free {when}. Shall I rent that instead? (yes/no)"
-CHAT_RENT_NO_SLOT = "{busy}, and I found no free time in the next two years."
-CHAT_RENT_YOURS_ALREADY = "You already have the {name} then ({when}). How long do you need it?"
-CHAT_RENT_FREE_NOW = "{name} is free right now.{where}"
-CHAT_RENT_WITH_NOW = "{name} is with {who} ({when})."
+CHAT_RENT_FREE_FROM = "{busy}. Nothing was rented. It is free {when}."
+CHAT_RENT_NO_SLOT = "{busy}. Nothing was rented, and it isn't free in the next two years."
+CHAT_RENT_YOURS_ALREADY = "You already have the {name} then ({when}). Nothing was rented."
+CHAT_RENT_FREE_NOW = "Nobody has the {name} right now."
+CHAT_RENT_WITH_NOW = "{who} has the {name} ({when})."
+CHAT_RENT_LAST = "{who} had it last, until {when}."
 CHAT_RENT_NEXT = "Next rental: {who}, {when}."
-CHAT_RENT_FREE_THEN = "{name} is free {when}. Shall I rent it for you? (yes/no)"
 CHAT_RENT_MINE = "Your rentals:\n{lines}"
 CHAT_RENT_MINE_NONE = "You have no rentals right now."
 CHAT_RENT_NOT_YOURS = "Rental #{ref} isn't one of yours."
-CHAT_RENT_SEVERAL = "You have more than one:\n{lines}\nWhich one do you mean?"
-CHAT_RENT_NOT_WITH_YOU = "You don't have {name} right now."
+CHAT_RENT_SEVERAL = "You have more than one:\n{lines}\nWhich one is meant? Give its number."
 CHAT_RENT_RETURNED = "Thanks, {name} is back and free for others. You had it for {took}."
-CHAT_RENT_CONFIRM_RETURN = "Shall I mark {name} as given back? (yes/no)"
-CHAT_RENT_NO_UPCOMING = "You have no upcoming rental of {name}."
 CHAT_RENT_ALREADY_STARTED = (
     "That rental has already started, so it can't be cancelled. Tell me when the {name} is back."
 )
 CHAT_RENT_CANCELLED = "Cancelled: {name}, {when}."
-CHAT_RENT_CONFIRM_CANCEL = "Shall I cancel your rental of {name}, {when}? (yes/no)"
-CHAT_RENT_NO_RENTAL = "You have no rental of {name} right now."
-CHAT_RENT_CHANGE_WHEN = "Until when do you need the {name}?"
-CHAT_RENT_CHANGE_BUSY = "I didn't change anything: {busy}."
+CHAT_RENT_NO_RENTAL = "You have no rental of the {name} right now."
+CHAT_RENT_CHANGE_BUSY = "Nothing was changed: {busy}."
 CHAT_RENT_CHANGED = "Changed: {name}, now {when}."
-CHAT_RENT_CONFIRM_CHANGE = "Shall I change your rental of {name} to {when}? (yes/no)"
-CHAT_RENT_DECLINED = "OK, I left it as it was."
-CHAT_RENT_UNDO_NOTHING = "That rental is already cancelled or given back."
 
 # --- Weather (app/base/weather.py) -----------------------------------------------
 WEATHER_NOW = "Weather at {place} now: {temperature} °C, {sky}, wind {wind} m/s (gusts {gust})."
@@ -997,13 +922,10 @@ VOTE_CHAT_TAP = (
     "have a question about it, ask me. You can change your vote until it closes. Your "
     "choice stays secret."
 )
-VOTE_OFFER_FOR_MODEL = "Shall I record your vote like that?"
 VOTE_STATE_PROPOSER = "Proposed by {name}"
 VOTE_STATE_DECIDED = "Ended, decided: {choice}"
 VOTE_STATE_UNDECIDED = "Ended without a decision"
 VOTE_STATE_CANCELLED = "Cancelled"
-VOTE_STATE_VOTED = "has voted on: {votes}"
-VOTE_STATE_NOT_VOTED = "has not voted yet on: {votes}"
 VOTE_ROOM_OPTIONS = "Options: {options}"
 WELCOME_HEAD = "\U0001f44b Welcome to COMMONS, {name}!"
 WELCOME_INTRO = (
@@ -1023,32 +945,16 @@ WELCOME_VOTES = (
     "words. Your choice stays secret, and you can change it until the vote closes."
 )
 WELCOME_HELP = "Just write as you would to a person. If I'm not sure what you mean, I'll ask."
-VOTE_NL_CONFIRM = (
-    "Did you mean: {choice} on vote #{id}, \u201c{question}\u201d? "
-    "Reply yes to record it, or no to leave it."
-)
 CHAT_PROPOSE_WHAT = "What should the question for everyone be?"
 CHAT_PROPOSE_ALREADY = "That vote is already open: #{id}, \u201c{question}\u201d."
-CHAT_PROPOSE_QUESTION = "\u201c{question}\u201d"
-CHAT_PROPOSE_TYPE = "Type: {type}"
-CHAT_PROPOSE_ANONYMOUS = "Your name isn't shown"
-CHAT_PROPOSE_CONFIRM = (
-    "This is the vote I would open for everyone:\n\n{draft}\n\n"
-    "It can't be edited once it's open, so tell me if anything should be different. "
-    "Shall I open it? (yes/no)"
-)
-CHAT_PROPOSE_DECLINED = "OK, I didn't open it."
+CHAT_PROPOSE_TYPES = "The community's vote types: {types}."
+CHAT_LEDGER_RESOURCES = "The community's resources: {resources}."
+CHAT_RENT_THINGS = "The things members can rent: {things}."
 CHAT_PROPOSE_REFUSED = "I didn't open the vote: {reason}."
 CHAT_PROPOSE_DONE = (
-    "Opened vote #{id}: \u201c{question}\u201d. It closes {when}, and everyone is told about it."
+    "Opened vote #{id}: \u201c{question}\u201d ({options}). It closes {when}, and everyone "
+    "is told about it."
 )
-VOTE_NL_DECLINED = "OK, I didn't record anything."
-VOTE_NL_UNCLEAR = (
-    "I couldn't tell which option you mean, so I recorded nothing. Say it with one of "
-    "these, or tap an emoji on the vote message:"
-)
-VOTE_NL_WHICH = "Which vote do you mean? Open now:\n{votes}"
-VOTE_NL_ONLY_YOURS = "I can only record your own vote. Everyone votes for themselves."
 VOTE_ROOM_HEAD = "\U0001f5f3\ufe0f @room New vote #{id}"
 VOTE_ROOM_HOW = (
     "Vote in your private chat with me, where I sent you this vote too: reply there or "
@@ -1059,12 +965,10 @@ VOTE_CHAT_NONE = "There are no open votes right now."
 VOTE_CHAT_NOT_VOTED = "You haven't voted yet."
 VOTE_CHAT_YOURS = "Your vote: {choice}"
 VOTE_CHAT_DIRECT_ONLY = (
-    "To keep your choice secret, I only take votes in a direct chat with me. "
-    "Nothing was recorded from this room."
+    "To keep your choice secret, I only take votes in a direct chat with me, not in a room "
+    "others can read."
 )
-VOTE_CHAT_WHICH = (
-    "I'm not sure which vote you mean, so I recorded nothing. Which one is it, and how do you vote?"
-)
+VOTE_CHAT_NOT_OPEN = "There is no open vote #{id}, so nothing was recorded."
 VOTE_CHAT_NO_OPTION = "That isn't one of the options, so I recorded nothing."
 VOTE_CHAT_REFUSED = "I couldn't record that: {reason}."
 VOTE_CHAT_UNAVAILABLE = "I can't record votes right now. Please vote on the Votes page."
@@ -1086,10 +990,7 @@ VOTE_TAP_NOT_A_MEMBER = (
 VOTE_TAP_RATE_LIMITED = (
     "That's a lot of taps at once, so I didn't record that one. Please wait a minute."
 )
-VOTE_CHAT_CANCEL_HOW = (
-    'To cancel a vote, write "cancel vote 12 because ..." with its number and your reason. '
-    "Both are needed, so nothing was cancelled."
-)
+VOTE_CHAT_CANCEL_NO_REASON = "A vote is only cancelled with a reason, so nothing was cancelled."
 VOTE_CHAT_CANCEL_NOT_ALLOWED = "Only board members and admins can cancel a vote."
 VOTE_CHAT_CANCEL_UNKNOWN = "There is no vote #{id}, so nothing was cancelled."
 VOTE_CHAT_CANCEL_DONE = (
