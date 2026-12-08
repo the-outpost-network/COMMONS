@@ -118,20 +118,21 @@ def test_member_text_stays_out_of_the_system_prompt(client, nora, fake_model) ->
     assert reply(client, attack) == "I can't do that, but happy to chat!"
     system, *chat = fake_model.seen[0]
     assert system.type == "system"
-    assert system.content.startswith(en.ASSISTANT_SYSTEM_PROMPT)
-    assert attack not in system.content
-    assert "Nora" not in system.content
+    assert system.content == en.ASSISTANT_SYSTEM_PROMPT
     assert chat[-1].type == "human"
-    assert chat[-1].content == attack
+    assert chat[-1].content.endswith(en.ASSISTANT_FIRST.format(message=attack))
 
 
-def test_the_system_prompt_says_when_it_is_and_where(client, nora, fake_model) -> None:
+def test_the_message_says_when_it_is_and_where(client, nora, fake_model) -> None:
     fake_model.take(says("ok"), says("ok"))
     reply(client, "hi")
-    assert fake_model.seen[0][0].content.endswith(en.ASSISTANT_SHARED_ROOM)
     reply(client, "hi", direct=True)
-    assert fake_model.seen[1][0].content.endswith(en.ASSISTANT_DIRECT_CHAT)
-    assert "It is " in fake_model.seen[1][0].content
+    shared, direct = (seen[-1].content for seen in fake_model.seen)
+    assert shared.startswith("It is ")
+    assert en.ASSISTANT_SHARED_ROOM + "\n\n" in shared
+    assert en.ASSISTANT_DIRECT_CHAT + "\n\n" in direct
+    # The system prompt comes before the tools: it never changes, so they stay cached.
+    assert fake_model.seen[0][0].content == fake_model.seen[1][0].content
 
 
 def test_the_chat_so_far_comes_from_the_bot(client, nora, fake_model) -> None:
@@ -144,9 +145,8 @@ def test_the_chat_so_far_comes_from_the_bot(client, nora, fake_model) -> None:
     # replies are not the model's own turns: they come without the tool calls behind them.
     assert chat.type == "human"
     earlier = [f"{'COMMONS' if n % 2 else 'Member'}: message {n}." for n in range(4, 14)]
-    assert chat.content == en.ASSISTANT_EARLIER.format(
-        earlier="\n".join(earlier), message="and now?"
-    )
+    expected = en.ASSISTANT_EARLIER.format(earlier="\n".join(earlier), message="and now?")
+    assert chat.content.endswith("\n\n" + expected)
 
 
 def test_in_a_shared_room_the_model_reads_who_said_what(client, db, nora, fake_model) -> None:

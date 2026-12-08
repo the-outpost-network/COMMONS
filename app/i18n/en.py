@@ -578,6 +578,7 @@ ASSISTANT_REPLYING_TO = "[replying to this message: {quoted}]\n\n{text}"
 ASSISTANT_MEMBER = "Member"
 ASSISTANT_SOMEONE = "Someone else"
 ASSISTANT_EARLIER = "Earlier in this chat:\n{earlier}\n\nThe member now writes:\n{message}"
+ASSISTANT_FIRST = "The member writes:\n{message}"
 ASSISTANT_TOO_MANY_STEPS = (
     "Sorry, that took me too many steps and I stopped. Could you say it more simply?"
 )

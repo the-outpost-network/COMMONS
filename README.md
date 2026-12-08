@@ -313,7 +313,7 @@ Opening, every vote and change, closing (with the counts) and cancelling are wri
 
 Members chat with `@commons:<domain>` in Element, in their own words; there are no commands to learn. The bot (`bot/`) only relays messages to the COMMONS app (`POST /internal/assistant`). The app (`app/base/assistant.py`) hands each message to SmolLM3-3B in llama.cpp as an agent: a LangChain agent loop (`create_agent`, on LangGraph) in which the model decides itself whether to look something up, calls tools, reads what they return, takes further steps and then writes the reply. Its last message is the reply. It takes at most 6 steps per message.
 
-The model gets a short general instruction (`ASSISTANT_SYSTEM_PROMPT` in `app/i18n/en.py`), the chat, the time and whether others can read the room. Everything else it finds out through its tools. Each tool has a name, a description and typed arguments; the features add their own (`chat.py` in each feature, see `app/base/chat_parts.py`):
+The model gets a short general instruction (`ASSISTANT_SYSTEM_PROMPT` in `app/i18n/en.py`), and with the chat the time and whether others can read the room. The instruction is the same for every message: it comes before the tool list, so llama-server keeps the tool list cached instead of reading it again, which would take about half a minute on a CPU. Everything else it finds out through its tools. Each tool has a name, a description and typed arguments; the features add their own (`chat.py` in each feature, see `app/base/chat_parts.py`):
 
 | Tools | What they do |
 | --- | --- |
@@ -356,7 +356,7 @@ One shared Matrix room where everyone sees what happens, without being pinged fo
 
 Setting it up: create a room, invite `@commons:<domain>`, give it moderator rights (Room settings → Roles & Permissions), and as an admin write **"COMMONS, use this room for updates"** in it. Only admins can choose the room; the choice is stored in `config_kv` and signed into the decision log as `config.changed`. Tests: `tests/notifications/test_feed.py`, `tests/test_bot_feed.py`.
 
-Each step of the model takes about 5–10 seconds on a 4-core CPU, so a message that needs a look-up and an action takes about half a minute; the model uses about 2.4 GB of RAM. llama-server reads SmolLM3's chat template from `deploy/llm/smollm3.jinja`, which passes tools and tool calls the way the model was trained on them. Tests: `tests/base/test_assistant.py`, `tests/resources/test_ledger_tools.py`, `tests/rentals/test_rental_tools.py`, `tests/voting/test_vote_tools.py`, `tests/test_red_team.py`, `tests/test_bot.py`; the live model with `pytest -m llm` (set `COMMONS_TEST_LLM_URL` and `COMMONS_TEST_LLM_KEY`).
+On 4 cores of a current laptop CPU a message takes about 4 seconds, and a message with a look-up and an action about 10; only the first message after a restart reads the tool list in full, which takes about half a minute. The model uses about 2.4 GB of RAM. llama-server reads SmolLM3's chat template from `deploy/llm/smollm3.jinja`, which passes tools and tool calls the way the model was trained on them. Tests: `tests/base/test_assistant.py`, `tests/resources/test_ledger_tools.py`, `tests/rentals/test_rental_tools.py`, `tests/voting/test_vote_tools.py`, `tests/test_red_team.py`, `tests/test_bot.py`; the live model with `pytest -m llm` (set `COMMONS_TEST_LLM_URL` and `COMMONS_TEST_LLM_KEY`).
 
 ## Documentation
 

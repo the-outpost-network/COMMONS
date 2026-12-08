@@ -1,11 +1,15 @@
 """What the model reads: the chat, as one human message.
 
-The chat so far comes first, as a transcript (who wrote what), then the member's new
-message. Earlier replies of COMMONS are part of that transcript, not the model's own
-turns: the bot reads only their text back from the room, without the tool calls that
-produced them, and a model that sees itself answer "Logged: 3 m³" without a tool call
-does the same the next time. When it is and what kind of chat this is goes into the
-system prompt (`situation`): no member wrote it.
+It opens with when it is and what kind of chat this is, then the chat so far as a
+transcript (who wrote what), then the member's new message. Earlier replies of COMMONS
+are part of that transcript, not the model's own turns: the bot reads only their text
+back from the room, without the tool calls that produced them, and a model that sees
+itself answer "Logged: 3 m³" without a tool call does the same the next time.
+
+When it is stays out of the system prompt so that the system prompt, which comes before
+the tool list in SmolLM3's template, is the same for every message: llama-server then
+keeps the tool list in its cache instead of reading it again, which takes half a minute
+on a CPU, each time the minute changes.
 
 Text from members only ever goes into human messages, never into the system prompt.
 """
@@ -25,7 +29,7 @@ QUOTE_CHARS = 1500
 
 
 def situation(now: datetime, tz: ZoneInfo, *, direct: bool) -> str:
-    """When it is and who can read the chat, for the system prompt."""
+    """When it is and who can read the chat."""
     local = now.astimezone(tz)
     where = en.ASSISTANT_DIRECT_CHAT if direct else en.ASSISTANT_SHARED_ROOM
     return en.ASSISTANT_NOW.format(now=f"{local:%A} {local.day} {local:%B %Y, %H:%M}", where=where)
@@ -55,12 +59,13 @@ class Chat:
             kept.append(turn)
         return kept[::-1]
 
-    def messages(self) -> list[BaseMessage]:
+    def messages(self, situation: str) -> list[BaseMessage]:
         lines = [f"{self._who(turn)}: {turn['content']}" for turn in self._recent()]
         if not lines:
-            return [HumanMessage(self.message)]
-        earlier = "\n".join(lines)
-        return [HumanMessage(en.ASSISTANT_EARLIER.format(earlier=earlier, message=self.message))]
+            chat = en.ASSISTANT_FIRST.format(message=self.message)
+        else:
+            chat = en.ASSISTANT_EARLIER.format(earlier="\n".join(lines), message=self.message)
+        return [HumanMessage(f"{situation}\n\n{chat}")]
 
     @staticmethod
     def _who(turn: dict[str, str]) -> str:

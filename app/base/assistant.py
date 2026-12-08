@@ -184,13 +184,11 @@ class Assistant:
                 self._model,
                 tools=tools,
                 middleware=[WrittenToolCalls({t.name for t in tools})],
-                system_prompt=en.ASSISTANT_SYSTEM_PROMPT
-                + "\n\n"
-                + situation(turn.now, turn.tz, direct=direct),
+                system_prompt=en.ASSISTANT_SYSTEM_PROMPT,
             )
             try:
                 result = await agent.ainvoke(
-                    {"messages": chat.messages()},
+                    {"messages": chat.messages(situation(turn.now, turn.tz, direct=direct))},
                     # Three graph steps per model turn: the model, reading written
                     # calls (written_calls.py) and the tools.
                     {"recursion_limit": 3 * MAX_STEPS},
