@@ -3,6 +3,7 @@ offers and yes/no, giving back, changing, cancelling, and the red-team cases."""
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -159,21 +160,24 @@ def test_an_offer_lapses_when_the_member_moves_on(client, db, nora, ana, things)
 
 def test_take_the_saw_who_has_it_and_bring_it_back(client, db, nora, ana, things):
     reply = say(client, "I'm taking the saw")
-    assert reply.startswith("Rented for you: Saw, from ")
-    assert en.CHAT_RENT_RETURN_HINT in reply
+    # No end said: the rental length ends it, and COMMONS says when at once.
+    assert re.match(r"Rented for you: Saw, until \d\d:\d\d\. ", reply)
+    assert reply.endswith(en.CHAT_RENT_LONGER_HINT)
     [b] = rentals(db)
-    assert b.ends_at is None
+    assert b.ends_at == b.starts_at + timedelta(hours=2)
     assert b.starts_at <= utcnow()
 
     assert say(client, "who has the saw?", sender=ANA).startswith("Saw is with Nora")
     taken = say(client, "I'm taking the saw", sender=ANA)
-    assert taken.startswith("Saw is with Nora since")  # never taken over silently
+    assert taken.startswith("Saw is rented by Nora then")  # never taken over silently
     say(client, "no", sender=ANA)
 
     assert say(client, "brought it back").startswith("Thanks, Saw is back")
     [b] = rentals(db)
     assert b.returned_at is not None
-    assert say(client, "who has the saw?", sender=ANA).startswith("Saw is free right now")
+    free = say(client, "who has the saw?", sender=ANA)
+    assert free.startswith("Saw is free right now")
+    assert "Nora had it last, until" in free
 
 
 def test_vehicle_rental_says_where_to(client, db, nora, things):
@@ -487,7 +491,7 @@ def test_us_spelling_rents_the_theatre(client, db, nora, things, fake_llm):
     assert (b.rentable_id, b.starts_at, b.ends_at) == (
         things["theatre"].id,
         next_monday_noon(),
-        None,
+        next_monday_noon() + timedelta(hours=2),
     )
 
 
@@ -507,17 +511,16 @@ def say_after(client, text: str, history: list[tuple[str, str]], sender: str = N
     return r.json()["reply"]
 
 
-def test_i_returned_it_after_a_reminder_means_that_thing(client, db, nora, things, fake_llm):
-    """Found in Element: "I returned it" after the saw reminder; then "Jep"."""
-    saw = cal.rent(db, nora, things["saw"], utcnow() - 3 * timedelta(hours=1),
-                   utcnow() - timedelta(hours=2), channel="matrix",
-                   now=utcnow() - 3 * timedelta(hours=1))  # fmt: skip
+def test_i_returned_it_after_renting_means_that_thing(client, db, nora, things, fake_llm):
+    """ "I returned it" right after COMMONS said the saw is rented: "it" is the saw."""
+    saw = cal.rent(db, nora, things["saw"], utcnow() - timedelta(hours=1), None,
+                   channel="matrix", now=utcnow() - timedelta(hours=1))  # fmt: skip
     cal.rent(db, nora, things["theatre"], utcnow() - timedelta(hours=1), None, channel="matrix",
              now=utcnow() - timedelta(hours=1))  # fmt: skip
     db.commit()
-    reminder = "You said you'd give back the Saw by 15:30. Do you still need it?"
+    reminder = "Rented for you: Saw, until 15:30. Tell me if you need it longer."
     model_says(fake_llm, "return_item", rentable="saw")
-    # The reminder is about the saw alone, so "it" is the saw: no question back.
+    # The last reply is about the saw alone, so "it" is the saw: no question back.
     reply = say_after(client, "I returned it", [("assistant", reminder)])
     assert reply.startswith("Thanks, Saw is back")
     assert reminder in fake_llm.calls[0][1]["content"]
@@ -553,7 +556,8 @@ def test_rent_it_takes_the_time_from_my_earlier_message(client, db, nora, things
 def test_an_earlier_time_for_another_thing_is_not_used(client, db, nora, things, fake_llm):
     model_says(fake_llm, "rent", rentable="saw")
     history = [("user", "is the theatre free on monday at 12?")]
-    assert say_after(client, "I'm taking the saw", history).startswith("Rented for you: Saw, from ")
+    reply = say_after(client, "I'm taking the saw", history)
+    assert reply.startswith("Rented for you: Saw, until ")
     assert rentals(db)[0].starts_at <= utcnow()
 
 

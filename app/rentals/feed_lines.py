@@ -1,16 +1,14 @@
-"""How Rentals reads in the COMMONS room, and the reminder to give a thing back.
+"""How Rentals reads in the COMMONS room.
 
 One line when something is rented, changed, given back or cancelled, with the
 note and (vehicles) where the member is going: there are no private rentals, so
-others can ask for an errand or come along. If someone still has the thing when
-a rental starts, the line says so.
+others can ask for an errand or come along.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.base.community import timezone
@@ -28,12 +26,6 @@ def _details(b: Rental) -> str:
     return out + (en.FEED_NOTE.format(note=b.note) if b.note else "")
 
 
-def _still_with(db: Session, e: Event) -> str:
-    holders = [db.get(Rental, i) for i in e.data.get("still_with") or ()]
-    names = [who(h.member) for h in holders if h is not None]
-    return en.FEED_STILL_WITH.format(who=", ".join(names)) if names else ""
-
-
 def _rental_item(db: Session, e: Event) -> dict[str, Any] | None:
     b = db.get(Rental, e.data["rental_id"])
     if b is None:
@@ -44,7 +36,6 @@ def _rental_item(db: Session, e: Event) -> dict[str, Any] | None:
     actor = b.user_id
     if e.kind == "rental.created":
         summary = en.FEED_RENTED.format(**args, when=when, details=_details(b))
-        summary += _still_with(db, e)
     elif e.kind == "rental.changed":
         actor = e.data.get("changed_by") or b.user_id
         if e.data.get("by_admin"):
@@ -53,13 +44,8 @@ def _rental_item(db: Session, e: Event) -> dict[str, Any] | None:
             )
         else:
             summary = en.FEED_RENTAL_CHANGED.format(**args, when=when, details=_details(b))
-        summary += _still_with(db, e)
     elif e.kind == "rental.returned":
-        if e.data.get("late"):
-            due = when_range(b.ends_at, None, tz).removeprefix("from ")
-            summary = en.FEED_RETURNED_LATE.format(**args, when=due)
-        else:
-            summary = en.FEED_RETURNED.format(**args)
+        summary = en.FEED_RETURNED.format(**args)
     elif e.data.get("by_admin"):
         actor = b.cancelled_by
         summary = en.FEED_RENTAL_CANCELLED_ADMIN.format(
@@ -74,47 +60,9 @@ def _rental_item(db: Session, e: Event) -> dict[str, Any] | None:
     return {"member_id": actor, "summary": summary, "rental_id": b.id}
 
 
-def _overdue_item(db: Session, e: Event) -> dict[str, Any] | None:
-    """A reminder to give a thing back (app/rentals/reminders.py): a private message."""
-    b = db.get(Rental, e.data["rental_id"])
-    if b is None or b.ends_at is None:
-        return None
-    tz = timezone(db)
-    following = db.scalars(
-        select(Rental)
-        .where(
-            Rental.rentable_id == b.rentable_id,
-            Rental.cancelled_at.is_(None),
-            Rental.starts_at > b.starts_at,
-        )
-        .order_by(Rental.starts_at)
-        .limit(1)
-    ).first()
-    nxt = ""
-    if following is not None:
-        nxt = en.REMINDER_NEXT.format(
-            who=who(following.member),
-            when=when_range(following.starts_at, None, tz).removeprefix("from "),
-        )
-    name = b.rentable.name
-    return {
-        "member_id": None,
-        "summary": en.REMINDER_OVERDUE.format(
-            name=name,
-            due=when_range(b.ends_at, None, tz).removeprefix("from "),
-            next=nxt,
-            lower=name.lower(),
-        ),
-        "rental_id": b.id,
-        "due_at": e.data["due_at"],
-        "to": b.member.matrix_user_id,
-    }
-
-
 LINES = {
     "rental.created": _rental_item,
     "rental.changed": _rental_item,
     "rental.returned": _rental_item,
     "rental.cancelled": _rental_item,
-    "rental.overdue": _overdue_item,
 }

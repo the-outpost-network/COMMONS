@@ -1,5 +1,5 @@
-"""Rentals of rentable things: overlaps, the optional end,
-the open-rental window, changes, returns, cancels, database guards, room lines."""
+"""Rentals of rentable things: overlaps, the end at the end time, the rental length,
+changes, giving back early, cancels, database guards, room lines."""
 
 from __future__ import annotations
 
@@ -184,38 +184,25 @@ def test_rental_rolled_back_announces_nothing(db, things, ana, heard):
     assert heard == []
 
 
-# --- no end: the open-rental window ---------------------------------------------
+# --- every rental ends at its end time --------------------------------------------
 
 
-def test_no_end_blocks_for_two_hours_then_others_can_rent(db, things, ana, bob, heard):
-    """Ana takes the saw with no end: refused for 2 h, then Bob can rent and Ana hears."""
+def test_without_an_end_a_rental_lasts_two_hours(db, things, ana, bob):
     saw = things["saw"]
     ana_saw = rent(db, ana, saw, 0)
     db.commit()
-    assert (ana_saw.ends_at, ana_saw.blocks_until) == (None, NOW + 2 * H)
-    with pytest.raises(cal.Conflict, match="Saw is with Ana since") as e:
+    assert (ana_saw.ends_at, ana_saw.blocks_until) == (NOW + 2 * H, NOW + 2 * H)
+    with pytest.raises(cal.Conflict, match="Saw is already rented then"):
         rent(db, bob, saw, 1, 3)
-    assert [b.id for b in e.value.blocking] == [ana_saw.id]
     db.rollback()
-    # Three days later Ana still has it; Bob rents it from 10 minutes from now.
-    later = NOW + 72 * H
-    bob_saw = cal.rent(db, bob, saw, later + timedelta(minutes=10), channel="matrix", now=later)
+    rent(db, bob, saw, 2, 3)
     db.commit()
-    assert heard[-1].kind == "rental.created"
-    assert heard[-1].data["still_with"] == [ana_saw.id]
-    # Ana's rental stays open: nothing is ended on her behalf.
-    db.refresh(ana_saw)
-    assert (ana_saw.ends_at, ana_saw.returned_at) == (None, None)
-    assert {b.id for b in cal.who_has(db, saw, later + timedelta(minutes=20))} == {
-        ana_saw.id,
-        bob_saw.id,
-    }
 
 
-def test_open_rental_window_is_a_community_setting(db, things, ana, bob):
+def test_the_rental_length_is_a_community_setting(db, things, ana, bob):
     db.add(ConfigKV(key=rentables.SETTINGS_KEY, value_json={"open_rental_hours": 4}))
     db.commit()
-    rent(db, ana, things["saw"], 0)
+    assert rent(db, ana, things["saw"], 0).ends_at == NOW + 4 * H
     with pytest.raises(cal.Conflict):
         rent(db, bob, things["saw"], 3, 5)
     db.rollback()
@@ -228,49 +215,92 @@ def test_a_rental_with_an_end_blocks_exactly_until_it(db, things, ana, bob):
     db.commit()
 
 
-# --- the end is a hint: returns ------------------------------------------------
-
-
-def test_late_return_is_recorded_not_extended(db, things, ana, bob, heard):
-    car = things["car"]
-    trip = rent(db, ana, car, 0, 2)
-    nxt = rent(db, bob, car, 2, 4)
+@pytest.mark.parametrize("thing", ["theatre", "car", "saw"])
+@pytest.mark.parametrize("end_h", [2, None])
+def test_nobody_has_it_one_minute_after_its_end(db, things, ana, thing, end_h):
+    """Nobody gave it back: it is gone from what is out, like a space."""
+    b = rent(db, ana, things[thing], 0, end_h)
     db.commit()
-    # Past her end, Ana still has the car; Bob's rental has started too.
-    assert {b.id for b in cal.who_has(db, car, NOW + 3 * H)} == {trip.id, nxt.id}
-    cal.return_item(db, ana, trip, now=NOW + 3 * H)
+    assert cal.who_has(db, things[thing], NOW + 2 * H - timedelta(minutes=1)) == [b]
+    assert cal.who_has(db, things[thing], NOW + 2 * H + timedelta(minutes=1)) == []
+
+
+def test_an_old_rental_without_an_end_ends_after_the_rental_length(db, things, ana):
+    """Rentals made before every rental had an end, never given back."""
+    db.execute(
+        text(
+            "INSERT INTO rental (rentable_id, user_id, starts_at, blocks_until, channel, "
+            "created_at) VALUES (:t, :u, :s, :b, 'matrix', :s)"
+        ),
+        {"t": things["saw"].id, "u": ana.id, "s": NOW - 72 * H, "b": NOW - 70 * H},
+    )
     db.commit()
-    db.refresh(trip)
-    assert (trip.ends_at, trip.returned_at) == (NOW + 2 * H, NOW + 3 * H)
-    assert heard[-1].kind == "rental.returned"
-    assert heard[-1].data["late"] is True
+    assert cal.who_has(db, things["saw"], NOW) == []
+    assert cal.last_holder(db, things["saw"], NOW).member.id == ana.id
 
 
-def test_a_space_is_free_again_at_its_end(db, things, ana):
-    b = rent(db, ana, things["theatre"], 0, 2)
-    assert cal.who_has(db, things["theatre"], NOW + H) == [b]
-    assert cal.who_has(db, things["theatre"], NOW + 3 * H) == []
+def test_who_had_it_last(db, things, ana, bob):
+    saw = things["saw"]
+    assert cal.last_holder(db, saw, NOW) is None
+    rent(db, ana, saw, 0, 1)
+    cal.cancel(db, bob, rent(db, bob, saw, 2, 3), now=NOW)
+    db.commit()
+    assert cal.last_holder(db, saw, NOW + 30 * timedelta(minutes=1)) is None  # Ana has it now
+    assert cal.last_holder(db, saw, NOW + 4 * H).member.id == ana.id  # Bob cancelled
+    early = rent(db, bob, saw, 5, 7)
+    cal.return_item(db, bob, early, now=NOW + 6 * H)
+    db.commit()
+    assert cal.last_holder(db, saw, NOW + 8 * H).member.id == bob.id
 
 
-def test_early_return_and_return_of_an_open_rental_free_the_thing(db, things, ana, bob):
+# --- giving back early -----------------------------------------------------------
+
+
+def test_giving_back_early_frees_the_thing_at_once(db, things, ana, bob, heard):
     saw = things["saw"]
     b = rent(db, ana, saw, 0)
     cal.return_item(db, ana, b, now=NOW + timedelta(minutes=30))
-    assert (b.ends_at, b.blocks_until) == (None, NOW + timedelta(minutes=30))
+    assert (b.ends_at, b.returned_at, b.blocks_until) == (
+        NOW + 2 * H,
+        NOW + timedelta(minutes=30),
+        NOW + timedelta(minutes=30),
+    )
+    assert cal.who_has(db, saw, NOW + H) == []
     rent(db, bob, saw, 1, 2)
     db.commit()
+    assert heard[-2].kind == "rental.returned"
+    assert "late" not in heard[-2].data
 
 
-def test_return_rules(db, things, ana, bob):
+def test_who_may_give_back(db, things, ana, bob, ada):
     future = rent(db, ana, things["saw"], 5, 6)
     with pytest.raises(cal.RentalError, match="hasn't started"):
         cal.return_item(db, ana, future, now=NOW)
     now_b = rent(db, ana, things["car"], 0, 2)
     with pytest.raises(cal.NotAllowed):
         cal.return_item(db, bob, now_b, now=NOW + H)
+    with pytest.raises(cal.NotAllowed):
+        cal.return_item(db, ada, now_b, now=NOW + H)  # an admin neither: it is Ana's
+    with pytest.raises(cal.RentalError, match="already ended"):
+        cal.return_item(db, ana, now_b, now=NOW + 2 * H)
     cal.return_item(db, ana, now_b, now=NOW + H)
     with pytest.raises(cal.RentalError, match="already given back"):
         cal.return_item(db, ana, now_b, now=NOW + H)
+
+
+def test_who_may_extend(db, things, ana, bob, ada, log_signer):
+    b = rent(db, ana, things["car"], 0, 2)
+    db.commit()
+    with pytest.raises(cal.NotAllowed):
+        cal.change(db, bob, b, ends_at=NOW + 3 * H, now=NOW + H)
+    cal.change(db, ana, b, ends_at=NOW + 3 * H, now=NOW + H)
+    cal.change(db, ada, b, ends_at=NOW + 4 * H, signer=log_signer, now=NOW + H)
+    db.commit()
+    assert b.blocks_until == NOW + 4 * H
+    # Once it has ended, nobody extends it: it is rented again instead.
+    for who, signer in ((ana, None), (ada, log_signer)):
+        with pytest.raises(cal.RentalError, match="already ended"):
+            cal.change(db, who, b, ends_at=NOW + 6 * H, signer=signer, now=NOW + 4 * H)
 
 
 # --- what a rental asks ------------------------------------------------------------
@@ -348,10 +378,10 @@ def test_member_extends_shortens_and_removes_the_end(db, things, ana, bob, heard
     assert heard[-1].data["old"]["ends_at"] == (NOW + 4 * H).isoformat()
 
 
-def test_removing_the_end_blocks_for_the_window_from_the_start(db, things, ana):
+def test_removing_the_end_gives_the_rental_length_from_the_start(db, things, ana):
     b = rent(db, ana, things["saw"], 1, 5)
     cal.change(db, ana, b, ends_at=None, now=NOW)
-    assert (b.ends_at, b.blocks_until) == (None, NOW + 3 * H)
+    assert (b.ends_at, b.blocks_until) == (NOW + 3 * H, NOW + 3 * H)
 
 
 def test_a_started_rental_keeps_its_start_and_no_change_is_quiet(db, things, ana, heard):
@@ -436,7 +466,7 @@ def test_rentals_are_never_deleted_and_who_rented_what_stays(db, things, ana, bo
     db.commit()
     for sql, match in [
         ("DELETE FROM rental", "never deleted"),
-        ("TRUNCATE rental", "never deleted"),
+        ("TRUNCATE rental CASCADE", "never deleted"),
         ("UPDATE rental SET user_id = :bob", "can't change"),
         ("UPDATE rental SET rentable_id = :saw", "can't change"),
     ]:
@@ -523,7 +553,7 @@ def test_every_rental_and_change_gets_a_room_line(db, things, ana, bob, ada, log
     later = NOW + 5 * H
     cal.rent(db, ana, things["saw"], later, later + H, channel="web", now=later)
     db.commit()
-    cal.return_item(db, bob, saw, now=later + 2 * H)
+    cal.return_item(db, bob, saw, now=NOW + H)
     db.commit()
     lines = feed_lines(db)
     assert lines[0] == (
@@ -531,8 +561,8 @@ def test_every_rental_and_change_gets_a_room_line(db, things, ana, bob, ada, log
     )
     assert lines[1].startswith("Ana changed the rental of Car: now Tue 10 Nov 2026, 14:00-17:00")
     assert lines[2].startswith("Ada changed Ana's rental of Car: now")
-    assert lines[3] == "Bob rented Saw: from Tue 10 Nov 2026, 13:00"
-    assert lines[4].endswith("; Bob still has it")
+    assert lines[3] == "Bob rented Saw: Tue 10 Nov 2026, 13:00-15:00"
+    assert lines[4] == "Ana rented Saw: Tue 10 Nov 2026, 18:00-19:00"
     assert lines[5] == "Bob gave back Saw"
 
 

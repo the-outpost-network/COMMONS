@@ -15,7 +15,7 @@
     {% if error and not bad %}<div class="alert-box" role="alert"><span aria-hidden="true">!</span><span>{{ error }}{% if clash %} <a href="{{ clash.href }}">{{ clash.text }}</a>{% endif %}</span></div>{% endif %}
     <dl class="facts">
       <dt>{{ en.CAL_RENTED_BY }}</dt><dd>{{ who(b.member) }}</dd>
-      <dt>{{ en.CAL_WHEN }}</dt><dd>{{ when }}{% if not b.ends_at %} ({{ en.CAL_OPEN_END }}){% endif %}</dd>
+      <dt>{{ en.CAL_WHEN }}</dt><dd>{{ when }}</dd>
       {% if b.rentable.location %}<dt>{{ en.RENTABLE_FIELDS.location[0] }}</dt><dd>{{ b.rentable.location }}</dd>{% endif %}
       {% if b.destination %}<dt>{{ en.CAL_FIELDS.destination[0] }}</dt><dd>{{ b.destination }}</dd>{% endif %}
       {% if b.note %}<dt>{{ en.CAL_FIELDS.note[0] }}</dt><dd>{{ b.note }}</dd>{% endif %}
@@ -25,8 +25,10 @@
       <p class="state-line off" {% if done %}role="status"{% endif %}>{% if b.cancel_reason %}{{ en.CAL_STATUS_CANCELLED_REASON.format(when=loc(b.cancelled_at), reason=b.cancel_reason) }}{% else %}{{ en.CAL_STATUS_CANCELLED.format(when=loc(b.cancelled_at)) }}{% endif %}</p>
     {% elif b.returned_at %}
       <p class="state-line off">{{ en.CAL_STATUS_RETURNED.format(when=loc(b.returned_at)) }}</p>
-    {% elif holding %}
-      <p class="state-line{{ ' late' if late }}">{{ en.CAL_WITH_SINCE.format(name=b.rentable.name, who=who(b.member), since=loc(b.starts_at)) }}{% if late %}, {{ en.CAL_LATE.format(when=loc(b.ends_at)) }}{% endif %}</p>
+    {% elif out_now %}
+      <p class="state-line">{{ en.CAL_WITH_UNTIL.format(name=b.rentable.name, who=who(b.member), until=loc(b.blocks_until)) }}</p>
+    {% elif over %}
+      <p class="state-line off">{{ en.CAL_STATUS_ENDED.format(when=loc(b.blocks_until)) }}</p>
     {% endif %}
     {% if can_return or can_cancel %}
       <div class="actions">

@@ -164,8 +164,6 @@ a.back::before { content: "←"; margin-right: 6px; text-decoration: none; displ
 /* A rental's state on its page: a sentence with a dot, which wraps. */
 .state-line { display: flex; align-items: baseline; gap: var(--s-2); }
 .state-line::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c-brand); flex: none; transform: translateY(-1px); }
-.state-line.late { color: var(--c-error-ink); font-weight: 600; }
-.state-line.late::before { background: var(--c-alert); }
 .state-line.off { color: var(--c-ink-muted); }
 .state-line.off::before { background: var(--c-ink-faint); }
 .status { display: inline-flex; align-items: center; gap: 7px; font-size: var(--fs-sm); color: var(--c-ink-muted); white-space: nowrap; }
@@ -412,10 +410,6 @@ ul.plain li:last-child { border-bottom: none; padding-bottom: 0; }
 .cal-item .sep { display: none; }
 .cal-item .t { color: var(--c-ink-muted); margin-right: 2px; }
 .cal-item .dest, .cal-item .note { color: var(--c-ink-muted); }
-.cal-item .st { flex: none; padding: 0 6px; font-size: 13px; }
-/* A month cell is too narrow for "open end" next to the destination; the week
-   view, the phone list and the rental page still say it. "late" stays. */
-@media (min-width: 641px) { .cal-day .cal-item .st.open { display: none; } }
 /* Week */
 /* Empty past days fold away (a note says how many), on every screen; the days
    left share the width. */
@@ -435,7 +429,6 @@ ul.plain li:last-child { border-bottom: none; padding-bottom: 0; }
 .cal-wday .cal-item .t, .cal-wday .cal-item b { display: block; overflow: hidden; text-overflow: ellipsis; }
 .cal-wday .cal-item .l2 { display: block; }
 .cal-wday .cal-item .note { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cal-wday .cal-item .st { display: inline-flex; margin: 4px 0 0; }
 .cal-day .none { display: none; }
 .cal-month-empty { color: var(--c-ink-muted); }
 /* Desktop month cells show the first few rentals and "+n more". */
@@ -460,7 +453,6 @@ dl.facts dd { margin: 0; }
   .cal-wday.empty .wday-h .btn { order: 2; }
   .cal-wday .cal-item .t, .cal-wday .cal-item b { display: inline; }
   .cal-wday .cal-item .l2 { display: flex; }
-  .cal-wday .cal-item .st { margin: 0; }
   dl.facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   dl.facts dd { margin-bottom: var(--s-2); }
   .seg a { min-height: var(--tap); }

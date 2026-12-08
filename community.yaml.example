@@ -62,11 +62,9 @@ rentable:                    # DRAFT
   - {name: Car, type: vehicle, location: the barn}
   - {name: Saw, type: tool, location: the workshop}
 
-# How rentals behave. Every rental can have an end, but it is only a hint.
+# How rentals behave. Every rental ends at its end time.
 rentals:
-  open_rental_hours: 2            # a rental without an end blocks the thing this long
-  reminder_every_hours: 2         # remind the holder this often once due
-  reminders_stop_after_hours: 24  # then stop and tell the admins
+  open_rental_hours: 2            # a rental without an end lasts this long
   quiet_hours_start: "22:00"      # no messages from COMMONS at night (in quotes)
   quiet_hours_end: "08:00"
 

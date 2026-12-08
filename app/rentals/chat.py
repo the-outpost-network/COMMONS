@@ -2,7 +2,7 @@
 
 Rental, changing, giving back and cancelling, always as the sender; a rental
 the model had to guess at is offered first ("Shall I rent ...?"). The current
-state says who has what and what is rented.
+state says who has what, who had it last, and what is rented.
 """
 
 from __future__ import annotations
@@ -76,12 +76,16 @@ def rental_request_from_model(data: dict[str, Any]) -> RentalRequest:
 
 
 def _things(db: Session, now: datetime, tz: ZoneInfo) -> str:
-    """Who has what and what is rented; everything else on one line."""
+    """Who has what, who had it last, and what is rented; everything else on one line."""
     lines, free = [], []
     for thing in rentables.list_active(db):
         where = f", kept in {thing.location}" if thing.location else ""
-        about = f"{thing.name} ({thing.type}{where})"
         holders = cal.who_has(db, thing, now)
+        had_last = None if holders else cal.last_holder(db, thing, now)
+        if had_last is not None:
+            until = when_range(had_last.blocks_until, None, tz).removeprefix("from ")
+            where += f", last with {members.member_name(had_last.member)} until {until}"
+        about = f"{thing.name} ({thing.type}{where})"
         ahead = [
             b for b in cal.overlapping(db, thing, now, now + RENTALS_AHEAD) if b.starts_at > now
         ]

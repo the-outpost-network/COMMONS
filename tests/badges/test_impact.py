@@ -123,31 +123,36 @@ def test_streak_restarts_after_a_gap(db, world, nora):
     assert moments == [base, base + D, base + 7 * D]  # best run reached 3 on the 3rd day in a row
 
 
-def test_honoured_rentals(db, world, nora):
+def test_every_rental_that_took_place_counts(db, world, nora):
     now = utcnow()
     past = now - 3 * D
     space_done = cal.rent(db, nora, world["theatre"], past, past + H, channel="web", now=past - H)
     space_now = cal.rent(
         db, nora, world["theatre"], now - H, now + H, channel="web", now=now - 2 * H
     )
-    on_time = cal.rent(db, nora, world["saw"], past, past + 2 * H, channel="web", now=past - H)
-    cal.return_item(db, nora, on_time, now=past + H)
-    late = cal.rent(db, nora, world["saw"], past + D, past + D + H, channel="web", now=past)
-    cal.return_item(db, nora, late, now=past + D + 3 * H)
-    kept = cal.rent(
-        db, nora, world["saw"], now - 5 * H, now - 4 * H, channel="web", now=now - 6 * H
+    early = cal.rent(db, nora, world["saw"], past, past + 2 * H, channel="web", now=past - H)
+    cal.return_item(db, nora, early, now=past + H)
+    never_given_back = cal.rent(
+        db, nora, world["saw"], now - 5 * H, None, channel="web", now=now - 6 * H
     )
     cancelled = cal.rent(db, nora, world["theatre"], now + D, now + D + H, channel="web", now=now)
     cal.cancel(db, nora, cancelled, now=now)
     db.commit()
-    assert rental_contributions.honoured(space_done, now) == past + H
-    assert rental_contributions.honoured(space_now, now) is None  # not over yet
-    assert rental_contributions.honoured(on_time, now) == past + H
-    assert (
-        rental_contributions.honoured(late, now) is None
-    )  # back after its end: no badge, no penalty
-    assert rental_contributions.honoured(kept, now) is None  # still out, not given back
-    assert rental_contributions.honoured(cancelled, now) is None
+    assert rental_contributions.took_place(space_done, now) == past + H
+    assert rental_contributions.took_place(space_now, now) is None  # not over yet
+    assert rental_contributions.took_place(early, now) == past + H  # given back early
+    assert rental_contributions.took_place(never_given_back, now) == now - 3 * H
+    assert rental_contributions.took_place(cancelled, now) is None
+    assert rental_contributions.rentals(db, nora, now).count == 3
+
+
+def test_good_borrower_for_a_rental_nobody_gave_back(db, world, nora):
+    rule(db, "good-borrower", "rentals_honoured", 1)
+    now = utcnow()
+    cal.rent(db, nora, world["saw"], now - 5 * H, None, channel="web", now=now - 6 * H)
+    db.commit()
+    [view] = impact.sync(db, nora, now=now)
+    assert view.earned_at == now - 3 * H
 
 
 # --- awarding --------------------------------------------------------------------
@@ -321,7 +326,7 @@ def test_page_shows_my_badges_entries_and_rentals(app, client, db, world, fake_m
     assert "1 of the 1 water entries in the last 30 days were yours." in html
     assert "Theatre" in html
     assert "rehearsal" in html
-    assert "1 rentals, 1 kept as agreed" in html
+    assert "1 rentals so far" in html
     assert db.scalar(select(func.count()).select_from(MemberBadge)) == 1
 
 

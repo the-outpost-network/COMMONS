@@ -4,10 +4,9 @@ Pure reading; the page (app/calendar/calendar_page.py) renders it. All days are 
 the community's time zone, so a rental from 23:00 to 01:00 shows on both days,
 and the daylight-saving switches don't shift anything.
 
-A rental shows from its start until it was given back, or its end, or (no end
-and still out) until now at the earliest; cancelled rentals don't show. There
-are no private rentals: everyone sees the thing, the member, the note and, for
-vehicles, where to.
+A rental shows from its start until its end, or until it was given back early;
+cancelled rentals don't show. There are no private rentals: everyone sees the
+thing, the member, the note and, for vehicles, where to.
 """
 
 from __future__ import annotations
@@ -16,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.base.models import utcnow
@@ -36,9 +35,7 @@ class Item:
     starts_today: bool
     ends_today: bool
     start: datetime  # local
-    end: datetime  # local, what is shown (see shown_end)
-    holding: bool  # started, not given back, no end or past its end: "with Ana since …"
-    late: bool  # past its end and not given back (vehicles, tools)
+    end: datetime  # local: the end, or when it was given back early
 
 
 @dataclass
@@ -83,60 +80,27 @@ def make_filter(db: Session, type_: str | None, thing: str | None) -> Filter:
     return Filter()
 
 
-def shown_end(b: Rental, now: datetime) -> datetime:
-    """Given back: then. An end: the end, or now if it is past and the thing is still out
-    (vehicles, tools). No end: the blocked window, or now if it is still out after that."""
-    if b.returned_at is not None:
-        return b.returned_at
-    out = b.starts_at <= now
-    if b.ends_at is not None:
-        if out and b.ends_at < now and b.rentable.type != "space":
-            return now
-        return b.ends_at
-    return max(b.blocks_until, now) if out else b.blocks_until
-
-
-def is_holding(b: Rental, now: datetime) -> bool:
-    """Someone has it now with no end, or after their end: "with Ana since 14:00"."""
-    if b.returned_at is not None or b.cancelled_at is not None or b.starts_at > now:
-        return False
-    if b.ends_at is None:
-        return True
-    return b.ends_at <= now and b.rentable.type != "space"
-
-
-def is_late(b: Rental, now: datetime) -> bool:
-    return is_holding(b, now) and b.ends_at is not None
-
-
 def local_range(first: date, last: date, tz: ZoneInfo) -> tuple[datetime, datetime]:
     """[first 00:00, last+1 00:00) in local time, as UTC."""
     return cal.day_range(first, last, tz)
 
 
-def rentals_between(
-    db: Session, start: datetime, end: datetime, flt: Filter, now: datetime
-) -> list[Rental]:
+def rentals_between(db: Session, start: datetime, end: datetime, flt: Filter) -> list[Rental]:
     """Rentals that show somewhere in [start, end): not cancelled, overlapping."""
     q = (
         select(Rental)
         .join(Rental.rentable)
-        .where(Rental.cancelled_at.is_(None), Rental.starts_at < end)
         .where(
-            or_(
-                Rental.blocks_until > start,
-                Rental.ends_at > start,
-                # Still out: shows up to now.
-                Rental.returned_at.is_(None) & (Rental.starts_at <= now),
-            )
+            Rental.cancelled_at.is_(None),
+            Rental.starts_at < end,
+            Rental.blocks_until > start,
         )
     )
     if flt.thing is not None:
         q = q.where(Rental.rentable_id == flt.thing.id)
     elif flt.type is not None:
         q = q.where(Rentable.type == flt.type)
-    found = db.scalars(q.order_by(Rental.starts_at, Rental.id)).unique()
-    return [b for b in found if shown_end(b, now) > start]
+    return list(db.scalars(q.order_by(Rental.starts_at, Rental.id)).unique())
 
 
 def days(first: date, last: date, month: int | None, today: date) -> list[Day]:
@@ -147,12 +111,12 @@ def days(first: date, last: date, month: int | None, today: date) -> list[Day]:
     return out
 
 
-def place(days_: list[Day], found: list[Rental], tz: ZoneInfo, now: datetime) -> None:
+def place(days_: list[Day], found: list[Rental], tz: ZoneInfo) -> None:
     """Put each rental on every day it touches."""
     by_day = {d.day: d for d in days_}
     for b in found:
         start = b.starts_at.astimezone(tz)
-        end = shown_end(b, now).astimezone(tz)
+        end = b.blocks_until.astimezone(tz)
         last = (end - timedelta(microseconds=1)).date() if end > start else start.date()
         d = start.date()
         while d <= last:
@@ -164,8 +128,6 @@ def place(days_: list[Day], found: list[Rental], tz: ZoneInfo, now: datetime) ->
                         ends_today=d == last,
                         start=start,
                         end=end,
-                        holding=is_holding(b, now),
-                        late=is_late(b, now),
                     )
                 )
             d += timedelta(days=1)
@@ -182,6 +144,7 @@ class View:
     next: date
     flt: Filter
     holders: list[Rental]  # who has what right now
+    had_last: Rental | None  # one thing shown and free now: who had it last
 
     @property
     def title_month(self) -> str:
@@ -215,16 +178,18 @@ def build(
         nxt = next_month
     all_days = days(first, last, month, today)
     start, end = local_range(first, last, tz)
-    place(all_days, rentals_between(db, start, end, flt, now), tz, now)
+    place(all_days, rentals_between(db, start, end, flt), tz)
     weeks = [all_days[i : i + 7] for i in range(0, len(all_days), 7)]
     holders = [
         b
         for t in rentables.list_active(db)
         if (flt.thing is None or t.id == flt.thing.id) and (flt.type in (None, t.type))
         for b in cal.who_has(db, t, now)
-        if is_holding(b, now)
     ]
-    return View(kind, anchor, first, last, weeks, prev, nxt, flt, holders)
+    had_last = None
+    if flt.thing is not None and not holders:
+        had_last = cal.last_holder(db, flt.thing, now)
+    return View(kind, anchor, first, last, weeks, prev, nxt, flt, holders, had_last)
 
 
 def parse_day(raw: str | None, today: date) -> date:

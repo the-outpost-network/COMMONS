@@ -15,9 +15,9 @@ from app.rentals import (
     chat,
     community_file,
     contributions,
+    end_messages,
     feed_lines,
     permissions,
-    reminders,
     rentables,
 )
 
@@ -28,7 +28,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     task = None
     if settings.reminder_check_seconds > 0:
         task = asyncio.create_task(
-            reminders.run_forever(app.state.sessionmaker, settings.reminder_check_seconds)
+            end_messages.run_forever(app.state.sessionmaker, settings.reminder_check_seconds)
         )
     try:
         yield
@@ -47,6 +47,7 @@ FEATURE = Feature(
     parts={
         "permissions": permissions.PERMISSIONS,
         "feed_lines": feed_lines.LINES,
+        "outbox": end_messages.pending,
         "thing_names": rentables.names,
         "quiet_hours_end": lambda db: rentables.settings(db).quiet_hours_end,
         "contributions": contributions.section,

@@ -469,7 +469,7 @@ def settings(tmp_path: Path, clean_db) -> Settings:
         matrix_admin_client_id=ADMIN_CLIENT_ID,
         matrix_admin_api_url=ADMIN_API,
         events_stream_seconds=0.2,  # streams end quickly, so a plain GET returns
-        reminder_check_seconds=0,  # tests call app.rentals.reminders themselves
+        reminder_check_seconds=0,  # tests call app.rentals.end_messages themselves
         forecast_check_seconds=0,  # tests call app.forecast.forecast themselves
         anchor_check_seconds=0,  # tests call app.base.anchors themselves
     )
