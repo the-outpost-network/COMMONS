@@ -56,10 +56,7 @@ class AssistantRequest(BaseModel):
     direct: bool = False
     # The chat before this message, oldest first, as the bot read it from the room.
     history: list[ChatLine] = Field(default_factory=list, max_length=20)
-    # The message this one replies to, if any: naming an option in reply to a vote
-    # message in a direct chat is a ballot.
-    reply_to: str | None = Field(default=None, max_length=255, pattern=r"^\$[^\s]+$")
-    # What that message says, for the model.
+    # What the message this one replies to says, for the model.
     quoted: str = Field(default="", max_length=4_000)
 
 
@@ -84,7 +81,6 @@ async def assistant(
         history,
         # The COMMONS room is shared, however few are in it: never a private chat.
         direct=body.direct and not community_room.is_shared_room(db, body.room_id),
-        reply_to=body.reply_to,
         quoted=body.quoted,
     )
     return AssistantReply(reply=reply)

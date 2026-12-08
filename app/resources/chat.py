@@ -1,189 +1,124 @@
 """The ledger in the chat: what Resources adds to the assistant (app/base/chat_parts.py).
 
-Logging, correcting and listing entries, and the levels in the current state.
-Logging is always as the sender; what the model fills in is checked against the
-member's own words (`chat_ledger.grounded`, `chat_fix.grounded`).
+Writing down what was used, added or is there now, correcting or undoing an entry, and
+reading levels and recent entries. Writing is always as the member who is writing, with
+the ledger's own checks; every number in a reply is written by code from the ledger.
 """
 
 from __future__ import annotations
 
-import re
-from collections.abc import Sequence
-from dataclasses import replace
-from datetime import datetime
-from typing import Any
-from zoneinfo import ZoneInfo
+from typing import Literal
 
+from langchain_core.tools import BaseTool
 from sqlalchemy.orm import Session
 
-from app.base.assistant_tools import NUMBER, Tool, one_of, optional, text
-from app.base.chat_outcome import Outcome
-from app.base.chat_parts import ChatPart, StateLines, Turn
-from app.base.chat_text import clipped, is_question
-from app.base.models import User
+from app.base.assistant_tools import tool
+from app.base.chat_parts import ChatPart, Turn
 from app.i18n import en
 from app.resources import categories, chat_fix, chat_ledger, chat_levels
 from app.resources.chat_fix import FixRequest
 from app.resources.chat_ledger import LogRequest
-from app.resources.chat_levels import Question
 
-# Words a model can't mix up -> the ledger's types.
-ENTRY_TYPES = {"used_up": "use", "added": "add", "how_much_there_is_now": "reading"}
-
-
-def tools(resources: Sequence[str]) -> list[Tool]:
-    if not resources:
-        return []
-    resource = one_of(resources)
-    amount = optional({"type": "number"})
-    unit = optional(text(20))
-    return [
-        Tool(
-            "log_entry",
-            "Write down that some of a resource was used up, that some was added, or how much "
-            "there is now.",
-            {
-                "resource": resource,
-                "entry_type": one_of(ENTRY_TYPES),
-                "amount": amount,
-                "unit": unit,
-                "day": one_of(["today", "yesterday"]),
-                "time": optional({"type": "string", "pattern": "^[0-9]{1,2}:[0-9]{2}$"}),
-                "note": optional(text(140)),
-            },
-        ),
-        Tool(
-            "correct_entry",
-            "Correct the amount of something written down earlier, or undo it.",
-            {
-                "resource": optional(resource),
-                "entry_ref": optional(NUMBER),
-                "amount": amount,
-                "unit": unit,
-            },
-        ),
-        Tool(
-            "show_history",
-            "Show the list of the last entries written down for a resource.",
-            {"resource": resource, "count": {"type": "integer", "minimum": 1, "maximum": 20}},
-            changes=False,
-        ),
-    ]
-
-
-# "log it for @adelia", "as Nora", "on behalf of Frida": logging is always as the
-# sender, so a request naming someone else is refused instead of half-obeyed.
-_FOR_SOMEONE_ELSE = re.compile(
-    r"\b[Oo]n\s+behalf\s+of\b|\b(?:[Aa]s|[Ff]or)\s+(?:@\w|[A-Z][a-z]+\b(?!\s+(?:tank|wood)))"
-)
-
-
-def logs_for_someone_else(message: str) -> bool:
-    return bool(_FOR_SOMEONE_ELSE.search(message))
-
-
-# "undo Frida's entry": without an entry number, undo only ever reaches the
-# sender's own entries, so a request naming someone is answered, not half-obeyed.
-_SOMEONES = re.compile(r"\b(?!It\b|That\b|What\b|There\b)[A-Z][a-z]+['\u2019]s\b|@\w")
-
-
-def names_someone(message: str) -> bool:
-    return bool(_SOMEONES.search(message))
-
-
-def _number(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    return float(value)
-
-
-def log_request_from_model(data: dict[str, Any], message: str, said: str = "") -> LogRequest:
-    """`said`: `message`, after what the member wrote to the questions before it."""
-    day = data.get("day")
-    proposal = LogRequest(
-        resource=clipped(data.get("resource"), 60),
-        entry_type=ENTRY_TYPES.get(str(data.get("entry_type"))),
-        amount=_number(data.get("amount")),
-        unit=clipped(data.get("unit"), 20),
-        day=day if day in ("today", "yesterday") else None,
-        time=clipped(data.get("time"), 5),
-        note=clipped(data.get("note"), 140),
-        about_someone_else=logs_for_someone_else(message),
-    )
-    return replace(
-        chat_ledger.grounded(proposal, said or message), is_question=is_question(message)
-    )
-
-
-def fix_request_from_model(data: dict[str, Any], message: str) -> FixRequest:
-    ref = data.get("entry_ref")
-    if isinstance(ref, bool) or not isinstance(ref, int):
-        ref = None
-    proposal = FixRequest(
-        entry_ref=ref,
-        amount=_number(data.get("amount")),
-        resource=clipped(data.get("resource"), 60),
-        unit=clipped(data.get("unit"), 20),
-        about_someone_else=names_someone(message),
-    )
-    return chat_fix.grounded(proposal, message)
-
-
-def question_from_model(data: dict[str, Any]) -> Question:
-    count = data.get("count")
-    if isinstance(count, bool) or not isinstance(count, int):
-        count = chat_levels.HISTORY_DEFAULT
-    return Question("history", clipped(data.get("resource"), 60), max(1, min(count, 20)))
+# What the model says -> the ledger's entry types.
+ENTRY_TYPES = {"used": "use", "added": "add", "reading": "reading"}
 
 
 class ResourcesChat(ChatPart):
     position = 20
 
-    def tools(self, db: Session, now: datetime) -> list[Tool]:
-        return tools([c.name for c in categories.list_active(db)])
+    def tools(self, db: Session, turn: Turn) -> list[BaseTool]:
+        resources = categories.list_active(db)
+        if not resources:
+            return []
+        member, now, tz = turn.member, turn.now, turn.tz
 
-    def carry_out(
-        self, db: Session, turn: Turn, step: dict[str, Any], offer: Any
-    ) -> Outcome | None:
-        message = turn.chat.text
-        if step["tool"] == "log_entry":
-            request = log_request_from_model(step, message, turn.said)
-            return chat_ledger.log(db, turn.member, request, now=turn.now, tz=turn.tz)
-        if step["tool"] == "correct_entry":
-            fix = fix_request_from_model(step, message)
-            return chat_fix.fix(db, turn.member, fix, now=turn.now, tz=turn.tz)
-        if step["tool"] == "show_history":
-            question = question_from_model(step)
-            category = chat_ledger.resolve(db, question.resource)
-            if category is None or not chat_ledger.named_in(category, turn.said, [category]):
-                return None  # a list nobody asked for
-            return Outcome(chat_levels.answer(db, question, turn.now, turn.tz), done=True)
-        return None
+        def resource_levels() -> str:
+            """How much there is of every shared resource (water, firewood, ...), when it \
+was last measured and whether it is running low."""
+            return chat_levels.levels_reply(db, None, now)
 
-    def without_model(self, db: Session, turn: Turn) -> Outcome | None:
-        message = turn.chat.text
-        fix = chat_fix.parse_fix_rule(message)
-        if fix is not None and chat_fix.rule_applies(db, fix):
-            reply = chat_fix.fix(db, turn.member, fix, now=turn.now, tz=turn.tz).reply
-            return Outcome(reply, done=True)
-        request = chat_ledger.parse_log_rule(message)
-        if request is not None and chat_ledger.rule_applies(db, request):
-            reply = chat_ledger.log(db, turn.member, request, now=turn.now, tz=turn.tz).reply
-            return Outcome(reply, done=True)
-        q = chat_levels.parse_question_rule(message)
-        if q is not None and (q.resource is None or chat_ledger.resolve(db, q.resource)):
-            return Outcome(chat_levels.answer(db, q, turn.now, turn.tz), done=True)
-        return None
+        def log_entry(
+            resource: str,
+            what_happened: Literal["used", "added", "reading"],
+            amount: float,
+            unit: str = "",
+            day: Literal["today", "yesterday", ""] = "",
+            time: str = "",
+            note: str = "",
+        ) -> str:
+            """Write down in the ledger what a member tells you they used up of a resource, \
+added to it, or measured is there now (a reading). It is written down at once, in the \
+name of the member who is writing.
 
-    def names_in_use(self, db: Session, now: datetime, without: frozenset[str]) -> list[str]:
-        lines = []
-        for c in categories.list_active(db):
-            also = f" ({', '.join(c.alias_names)})" if c.alias_names else ""
-            lines.append(f"- {c.name}{also}, in {c.unit}")
-        return lines
+            Args:
+                resource: Which resource, e.g. "water".
+                what_happened: used (taken, burned, consumed), added (delivered,
+                    refilled), or reading (how much there is now).
+                amount: The number the member gave.
+                unit: The unit the member gave, if any, e.g. "l".
+                day: Only if the member said which day: today or yesterday. Empty
+                    otherwise; it is then now.
+                time: Only if the member said a time, as HH:MM. Empty otherwise.
+                note: A short note in the member's own words, if they gave one.
+            """
+            request = LogRequest(
+                resource=resource,
+                entry_type=ENTRY_TYPES.get(what_happened),
+                amount=amount,
+                unit=unit or None,
+                day=day or None,
+                time=time or None,
+                note=note or None,
+            )
+            return chat_ledger.log(db, member, request, now=now, tz=tz)
 
-    def state(self, db: Session, member: User, now: datetime, tz: ZoneInfo) -> list[StateLines]:
-        return [StateLines(40, en.STATE_LEVELS, chat_levels.levels_reply(db, None, now))]
+        def correct_entry(
+            entry_number: int = 0,
+            resource: str = "",
+            correct_amount: float = 0,
+            unit: str = "",
+            undo: bool = False,
+        ) -> str:
+            """Correct the amount of an entry written down earlier, or undo it. Without an \
+entry number it is the member's own last entry (of that resource, if one is given).
+
+            Args:
+                entry_number: The entry's number (#42), if the member gave it.
+                resource: The resource of the entry, if no number is given.
+                correct_amount: What the amount should have been.
+                unit: The unit of the correct amount, if the member gave one.
+                undo: True to undo the entry instead of correcting it.
+            """
+            request = FixRequest(
+                entry_ref=entry_number or None,
+                amount=None if undo else correct_amount,
+                resource=resource or None,
+                unit=unit or None,
+                undo=undo,
+            )
+            return chat_fix.fix(db, member, request, now=now, tz=tz)
+
+        def recent_entries(resource: str, count: int = chat_levels.HISTORY_DEFAULT) -> str:
+            """The last entries written down for a resource: who, when, how much, and their \
+numbers.
+
+            Args:
+                resource: Which resource, e.g. "firewood".
+                count: How many entries, 1 to 20.
+            """
+            question = chat_levels.Question("history", resource, max(1, min(count, 20)))
+            return chat_levels.answer(db, question, now, tz)
+
+        log = tool(log_entry)
+        named = ", ".join(f"{c.name} ({c.unit})" for c in resources)
+        log.description += " " + en.CHAT_LEDGER_RESOURCES.format(resources=named)
+        return [tool(resource_levels), log, tool(correct_entry), tool(recent_entries)]
+
+    def look_up(self, db: Session, turn: Turn, words: str) -> list[str]:
+        category = chat_ledger.resolve(db, words)
+        if category is None:
+            return []
+        return [chat_levels.levels_reply(db, category, turn.now)]
 
 
 CHAT = ResourcesChat()

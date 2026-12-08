@@ -12,14 +12,12 @@ from sqlalchemy import func, select
 from tests.conftest import INTERNAL_TOKEN, SERVER, VOTING
 
 from app.base import members
-from app.base.assistant import intent_from_model
 from app.base.community import Voting
 from app.base.llm import LLMError
-from app.base.models import ConfigKV, DecisionLog, utcnow
+from app.base.models import ConfigKV, DecisionLog
 from app.notifications import outbox as chat_outbox
 from app.notifications.models import ChatNotification
 from app.voting import governance, vote_chat
-from app.voting.chat import command
 from app.voting.models import Proposal, Vote
 from bot.notify import MAX_TRIES, Notifier
 
@@ -58,16 +56,6 @@ def open_vote(db, signer, member, question="Buy a new pump?", **kw):
     return p
 
 
-def say(client, text, sender=BEN, direct=True) -> str:
-    r = client.post(
-        "/internal/assistant",
-        json={"sender": sender, "room_id": ROOM, "text": text, "direct": direct},
-        headers=AUTH,
-    )
-    assert r.status_code == 200, r.text
-    return r.json()["reply"]
-
-
 def ballots(db, member=None):
     query = select(Vote).where(Vote.superseded_at.is_(None))
     if member is not None:
@@ -82,239 +70,23 @@ def outbox(client):
     return r.json()["items"]
 
 
-# --- understanding messages ----------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "text",
-    ["votes", "/votes", "Which votes are open?", "what votes are there", "vote",
-     "show me the open votes", "commons, which votes are open?",
-     "what can I vote on?", "are there any votes?"],
-)  # fmt: skip
-def test_list_phrasings(text):
-    assert command(text).name == "show_votes"
-
-
-@pytest.mark.parametrize(
-    "text", ["vote 12 1", "vote yes", "I vote yes on 12", "vote #12 abstain", "vote for option 2"]
-)
-def test_ballot_phrasings(text):
-    assert command(text).name == "cast_vote"
-
-
-@pytest.mark.parametrize("text", ["we used 2 m³ of firewood", "the vote was fun", "voters"])
-def test_other_messages_are_not_votes(text):
-    assert vote_chat.parse(text) is None
-
-
-def test_the_model_cannot_cast_a_vote():
-    data = {"intent": "cast_vote", "about": "me", "display_name": None, "reply": None}
-    assert intent_from_model(data) is None
-
-
-# --- listing -------------------------------------------------------------------
-
-
-def test_list_shows_options_and_my_choice_only_in_a_direct_chat(client, db, log_signer, people):
-    p = open_vote(db, log_signer, people["anna"])
-    assert "Yes" in say(client, f"vote {p.id} yes")
-    direct = say(client, "which votes are open?")
-    assert f"Vote #{p.id}: Buy a new pump?" in direct
-    assert "1\ufe0f\u20e3 Yes" in direct
-    assert "2\ufe0f\u20e3 No" in direct
-    assert "Your vote: Yes" in direct
-    group = say(client, "votes", direct=False)
-    assert "Buy a new pump?" in group
-    assert "Your vote" not in group
-
-
-def test_no_open_votes(client, db, people):
-    assert say(client, "votes") == "There are no open votes right now."
-
-
-# --- ballots -------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("template", "position"),
-    [("vote {id} 1", 1), ("vote #{id} no", 2), ("I vote yes on {id}", 1), ("vote 2", 2),
-     ("vote yes", 1), ("vote option 2", 2), ("vote yes on the pump", 1)],
-)  # fmt: skip
-def test_vote_is_recorded_like_on_the_web(client, db, log_signer, people, template, position):
-    p = open_vote(db, log_signer, people["anna"])
-    label = p.options[position - 1].label
-    reply = say(client, template.format(id=p.id))
-    assert f"Recorded your vote: {label} on “Buy a new pump?”." in reply
-    (ballot,) = ballots(db, people["ben"])
-    assert ballot.channel == "matrix"
-    assert ballot.option_id == p.options[position - 1].id
-    entry = db.scalar(select(DecisionLog).where(DecisionLog.kind == "vote.cast"))
-    assert entry.payload_json["channel"] == "matrix"
-    assert label not in str(entry.payload_json)
-    assert "option" not in str(entry.payload_json)
-
-
-def test_vote_can_be_changed_and_abstained(client, db, log_signer, people):
-    p = open_vote(db, log_signer, people["anna"])
-    say(client, f"vote {p.id} 1")
-    say(client, f"vote {p.id} abstain")
-    (ballot,) = ballots(db, people["ben"])
-    assert ballot.option_id is None
-    assert db.scalar(select(func.count()).select_from(Vote)) == 2
-
-
-def test_no_ballot_in_a_group_room(client, db, log_signer, people):
-    p = open_vote(db, log_signer, people["anna"])
-    assert "direct chat" in say(client, f"vote {p.id} 1", direct=False)
-    assert ballots(db) == []
-
-
-def test_direct_defaults_to_false(client, db, log_signer, people):
-    p = open_vote(db, log_signer, people["anna"])
-    body = {"sender": BEN, "room_id": ROOM, "text": f"vote {p.id} 1"}
-    assert client.post("/internal/assistant", json=body, headers=AUTH).status_code == 200
-    assert ballots(db) == []
-
-
-@pytest.mark.parametrize("text", ["vote maybe", "vote 9", "vote 1 maybe"])
-def test_unclear_ballot_records_nothing(client, db, log_signer, people, text):
-    open_vote(db, log_signer, people["anna"])
-    assert "recorded nothing" in say(client, text)
-    assert ballots(db) == []
-
-
-def test_several_open_votes_need_a_reference(client, db, log_signer, people):
-    open_vote(db, log_signer, people["anna"])
-    second = open_vote(db, log_signer, people["anna"], question="Paint the barn?")
-    assert "which vote" in say(client, "vote yes")
-    assert ballots(db) == []
-    assert "Paint the barn?" in say(client, "vote yes on barn")
-    assert ballots(db, people["ben"])[0].proposal_id == second.id
-
-
-def test_deactivated_member_cannot_vote(client, db, log_signer, people):
-    p = open_vote(db, log_signer, people["anna"])
-    people["ben"].deactivated_at = utcnow()
-    db.commit()
-    say(client, f"vote {p.id} 1")
-    assert ballots(db) == []
-
-
-def test_ballots_never_reach_the_model_but_vote_messages_do(
-    client, db, fake_llm, log_signer, people
-):
-    open_vote(db, log_signer, people["anna"])
-    history = [
-        {"role": "user", "text": "vote 1 yes"},
-        {"role": "assistant", "text": "Recorded your vote on it: Yes."},
-        {"role": "assistant", "text": "\U0001f5f3\ufe0f New vote #1\nBuy a new pump?"},
-        {"role": "user", "text": "hello there"},
-    ]
-    r = client.post(
-        "/internal/assistant",
-        json={"sender": BEN, "room_id": ROOM, "text": "how are you?", "history": history},
-        headers=AUTH,
-    )
-    assert r.status_code == 200, r.text
-    system, *chat = fake_llm.calls[-1]
-    assert "hello there" in str(chat)
-    assert "Buy a new pump?" in str(chat)  # what a vote is about is no secret
-    assert "Buy a new pump?" not in system["content"]  # member text: never the system turn
-    for private in ("vote 1 yes", "Recorded your vote"):
-        assert private not in str(chat)
-
-
-def test_vote_commands_do_not_wait_for_the_model(client, db, fake_llm, log_signer, people):
-    p = open_vote(db, log_signer, people["anna"])
-    say(client, f"vote {p.id} 1")
-    assert fake_llm.calls == []
-
-
-def test_last_vote_closes_and_says_so(client, db, log_signer, people):
-    p = open_vote(db, log_signer, people["anna"])
-    say(client, f"vote {p.id} 1", sender=ANNA)
-    say(client, f"vote {p.id} 1", sender=BEN)
-    assert "now closed" in say(client, f"vote {p.id} 2", sender=CARA)
-
-
-# --- cancelling ------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ("cancel vote 12 because It is a duplicate", (12, "It is a duplicate")),
-        ("Cancel vote #12: wrong amount", (12, "wrong amount")),
-        ("please cancel the vote 12 - wrong amount", (12, "wrong amount")),
-        ("commons, cancel proposal 12 reason: asked twice", (12, "asked twice")),
-        ("call off vote 12 since nobody needs it", (12, "nobody needs it")),
-        ("cancel vote 12", (12, "")),
-        ("cancel the vote", (None, "")),
-        ("cancel vote 12 please", (12, "")),
-    ],
-)
-def test_cancel_phrasings(text, expected):
-    request = vote_chat.parse_cancel(text)
-    assert (request.proposal_id, request.reason) == expected
-
-
-@pytest.mark.parametrize("text", ["cancel my booking", "vote 12 1", "the vote was cancelled"])
-def test_other_messages_are_not_cancellations(text):
-    assert vote_chat.parse_cancel(text) is None
-
-
-def test_the_model_cannot_cancel_a_vote():
-    data = {"intent": "cancel_vote", "about": "me", "display_name": None, "reply": None}
-    assert intent_from_model(data) is None
-
-
 def board_member(db, log_signer, member):
     members.grant_role(db, member, "board", None, signer=log_signer, channel="web")
     db.commit()
 
 
-def test_board_member_cancels_with_a_reason(client, db, log_signer, people):
-    p = open_vote(db, log_signer, people["anna"])
-    board_member(db, log_signer, people["cara"])
-    reply = say(client, f"cancel vote {p.id} because It is a duplicate", sender=CARA)
-    assert f"Cancelled vote #{p.id}" in reply
-    assert "It is a duplicate" in reply
-    db.expire_all()
-    assert db.get(Proposal, p.id).status == "cancelled"
-    assert db.get(Proposal, p.id).cancel_reason == "It is a duplicate"
-    entry = db.scalar(select(DecisionLog).where(DecisionLog.kind == "proposal.cancelled"))
-    assert entry.actor_user_id == people["cara"].id
-    assert entry.payload_json["channel"] == "matrix"
-    assert entry.payload_json["reason"] == "It is a duplicate"
-    (item,) = outbox(client)
-    assert f"Vote #{p.id} cancelled" in item["text"]
+def cast(db, log_signer, member, p, position):
+    choice = governance.ABSTAIN if position is None else p.options[position - 1].id
+    governance.cast_vote(db, member, p.id, choice, signer=log_signer, channel="matrix")
+    db.commit()
 
 
-@pytest.mark.parametrize(
-    "template", ["cancel vote {id}", "cancel the vote", "cancel vote {id} now"]
-)
-def test_cancelling_needs_a_number_and_a_reason(client, db, log_signer, people, template):
-    p = open_vote(db, log_signer, people["anna"])
-    board_member(db, log_signer, people["cara"])
-    assert "nothing was cancelled" in say(client, template.format(id=p.id), sender=CARA)
-    db.expire_all()
-    assert db.get(Proposal, p.id).status == "open"
+def cancel(db, log_signer, member, p, reason):
+    governance.cancel_proposal(db, member, p.id, reason, signer=log_signer, channel="matrix")
+    db.commit()
 
 
-def test_ordinary_member_cannot_cancel_even_their_own_vote(client, db, log_signer, people):
-    p = open_vote(db, log_signer, people["anna"])
-    reply = say(client, f"cancel vote {p.id} because I changed my mind", sender=ANNA)
-    assert "Only board members and admins" in reply
-    db.expire_all()
-    assert db.get(Proposal, p.id).status == "open"
-
-
-def test_cancelling_an_unknown_or_ended_vote_is_refused(client, db, log_signer, people):
-    p = open_vote(db, log_signer, people["anna"])
-    board_member(db, log_signer, people["cara"])
-    assert "no vote #999" in say(client, "cancel vote 999 because gone", sender=CARA)
-    say(client, f"cancel vote {p.id} because first", sender=CARA)
-    assert "already cancelled" in say(client, f"cancel vote {p.id} because again", sender=CARA)
+# --- cancelling ------------------------------------------------------------------
 
 
 def test_reason_is_reworded_for_members_but_logged_as_written(
@@ -322,7 +94,7 @@ def test_reason_is_reworded_for_members_but_logged_as_written(
 ):
     p = open_vote(db, log_signer, people["anna"])
     board_member(db, log_signer, people["cara"])
-    say(client, f"cancel vote {p.id} because test", sender=CARA)
+    cancel(db, log_signer, people["cara"], p, "test")
     fake_llm.replies[:] = [{"intro": "A vote on the pump is off."}, {"reason": "This was a test."}]
     (item,) = outbox(client)
     assert "Reason: This was a test." in item["text"]
@@ -336,7 +108,7 @@ def test_reason_is_reworded_for_members_but_logged_as_written(
 def test_unusable_rewording_keeps_the_members_words(client, db, fake_llm, log_signer, people):
     p = open_vote(db, log_signer, people["anna"])
     board_member(db, log_signer, people["cara"])
-    say(client, f"cancel vote {p.id} because too expensive", sender=CARA)
+    cancel(db, log_signer, people["cara"], p, "too expensive")
     fake_llm.replies[:] = [{"intro": "A vote on the pump is off."}, {"reason": "Costs 500 now."}]
     (item,) = outbox(client)
     assert "Reason: too expensive" in item["text"]
@@ -392,9 +164,9 @@ def test_delivered_messages_are_not_sent_again(client, db, log_signer, people):
 
 def test_result_message_comes_from_the_signed_log(client, db, log_signer, people):
     p = open_vote(db, log_signer, people["anna"])
-    say(client, f"vote {p.id} 1", sender=ANNA)
-    say(client, f"vote {p.id} 1", sender=BEN)
-    say(client, f"vote {p.id} abstain", sender=CARA)
+    cast(db, log_signer, people["anna"], p, 1)
+    cast(db, log_signer, people["ben"], p, 1)
+    cast(db, log_signer, people["cara"], p, None)
     items = outbox(client)
     assert len(items) == 1  # the invitation to a finished vote is dropped
     text = items[0]["text"]
@@ -435,7 +207,7 @@ def test_reminders_at_9_and_18_on_the_closing_day_for_non_voters(
     app, client, db, fake_llm, log_signer, people
 ):
     p = open_vote(db, log_signer, people["anna"])
-    say(client, f"vote {p.id} 1")
+    cast(db, log_signer, people["ben"], p, 1)
     make = app.state.sessionmaker
     assert governance.queue_reminders(make, closing_day(p, 8, 59), TZ) == 0
 
@@ -448,7 +220,7 @@ def test_reminders_at_9_and_18_on_the_closing_day_for_non_voters(
     chat_outbox.mark_delivered(db, first["id"], morning)
     db.commit()
 
-    say(client, f"vote {p.id} 2", sender=ANNA)
+    cast(db, log_signer, people["anna"], p, 2)
     assert governance.queue_reminders(make, closing_day(p, 17, 59), TZ) == 0
     evening = closing_day(p, 18)
     assert governance.queue_reminders(make, evening, TZ) == 1

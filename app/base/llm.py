@@ -1,7 +1,9 @@
-"""Client for the local llama.cpp `llama-server` (OpenAI-compatible API).
+"""Clients for the local llama.cpp `llama-server` (OpenAI-compatible API).
 
-Only ever talks to the server on the internal Docker network. Message text is
-personal data, so nothing here logs it.
+`chat_model` is what the assistant's agent loop talks to; `LLMClient` asks for one
+short JSON answer (the opening lines of vote messages). Both only ever talk to the
+server on the internal Docker network. Message text is personal data, so nothing here
+logs it.
 """
 
 from __future__ import annotations
@@ -11,9 +13,32 @@ import re
 from typing import Any
 
 import httpx
+from langchain_openai import ChatOpenAI
 
 # SmolLM3 can emit an (empty) reasoning block even in /no_think mode.
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
+
+
+# Low: the same message in the same chat should lead to the same steps.
+TEMPERATURE = 0.1
+MAX_TOKENS = 400
+TIMEOUT_S = 180.0
+
+
+def chat_model(http: httpx.AsyncClient, base_url: str, api_key: str) -> ChatOpenAI:
+    """The model for the agent loop. llama-server serves one model, whatever the name."""
+    return ChatOpenAI(
+        model="local",
+        base_url=base_url.rstrip("/") + "/v1",
+        # The OpenAI client wants a key; llama-server started without one ignores it.
+        # Never empty, so no OPENAI_API_KEY from the environment is picked up instead.
+        api_key=api_key or "none",
+        http_async_client=http,
+        temperature=TEMPERATURE,
+        max_tokens=MAX_TOKENS,
+        timeout=TIMEOUT_S,
+        max_retries=0,
+    )
 
 
 class LLMError(Exception):
@@ -27,8 +52,8 @@ class LLMClient:
         base_url: str,
         api_key: str,
         *,
-        max_tokens: int = 400,
-        timeout_s: float = 180.0,
+        max_tokens: int = MAX_TOKENS,
+        timeout_s: float = TIMEOUT_S,
     ) -> None:
         self._http = http
         self._url = base_url.rstrip("/") + "/v1/chat/completions"
@@ -67,8 +92,7 @@ class LLMClient:
         body = {
             "messages": messages,
             "max_tokens": self._max_tokens,
-            # Low: the same message in the same chat should lead to the same step.
-            "temperature": 0.1,
+            "temperature": TEMPERATURE,
             "top_p": 0.95,
             "stream": False,
             **extra,

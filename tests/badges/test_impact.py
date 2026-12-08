@@ -18,15 +18,13 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text
-from tests.conftest import INTERNAL_TOKEN, SERVER, sign_in
+from tests.conftest import INTERNAL_TOKEN, SERVER, calls, says, sign_in
 
 from app.badges import impact
 from app.badges.models import BadgeRule, MemberBadge
 from app.base import community, members
-from app.base.assistant import parse_rules
 from app.base.db import upgrade_database
 from app.base.models import utcnow
-from app.i18n import en
 from app.rentals import contributions as rental_contributions
 from app.rentals import rentables
 from app.rentals import rentals as cal
@@ -408,32 +406,21 @@ AUTH = {"Authorization": f"Bearer {INTERNAL_TOKEN}"}
 NORA = f"@nora:{SERVER}"
 
 
-def say(client, text_: str) -> str:
+def profile(client, fake_model) -> str:
+    """What the my_profile tool tells the model for Nora."""
+    fake_model.take(calls("my_profile"), says("Here you go."))
     r = client.post(
         "/internal/assistant",
-        json={"sender": NORA, "room_id": f"!dm:{SERVER}", "text": text_},
+        json={"sender": NORA, "room_id": f"!dm:{SERVER}", "text": "my badges"},
         headers=AUTH,
     )
     assert r.status_code == 200, r.text
-    return r.json()["reply"]
+    return fake_model.tool_results()[-1]
 
 
-@pytest.mark.parametrize(
-    ("text_", "intent"),
-    [
-        ("my badges", "my_contributions"),
-        ("Show me my contributions!", "my_contributions"),
-        ("what have I contributed?", "my_contributions"),
-        ("what badges do I have", "my_contributions"),
-        ("my badges are shiny, log 2 m3 wood", None),
-    ],
-)
-def test_rules_understand_contribution_questions(text_, intent):
-    got = parse_rules(text_)
-    assert (got.name if got else None) == intent
-
-
-def test_chat_summary_is_about_the_sender(client, db, world, nora, fake_llm, log_signer):
+def test_the_profile_tool_has_the_senders_contributions_only(
+    client, db, world, nora, fake_model, log_signer
+):
     rule(db, "first-log", "ledger_entries", 1, name="First log")
     rule(db, "regular", "ledger_entries", 5, position=1, name="Regular")
     rule(db, "voter", "votes", 5, position=2, name="Voter")
@@ -443,15 +430,8 @@ def test_chat_summary_is_about_the_sender(client, db, world, nora, fake_llm, log
     log(db, nora, world["water"], utcnow() - 2 * H)
     log(db, nora, world["wood"], utcnow() - 2 * H)
     db.commit()
-    text_ = say(client, "my badges")  # model down: the rules answer
-    assert text_.startswith("You logged 2 entries (1 water, 1 firewood)")
-    assert "First log ✓, Regular 2/5, Voter (not counted yet)" in text_
-    assert text_.rstrip().endswith("/me")
-
-
-def test_the_model_only_gets_the_senders_contributions(client, db, world, nora, fake_llm):
-    fake_llm.says("I only know what you did yourself.")
-    say(client, "what has Frida contributed?")
-    state = fake_llm.answer_calls[0][1]["content"]
-    assert state.count(en.STATE_CONTRIBUTIONS) == 1
-    assert state.split(en.STATE_CONTRIBUTIONS)[1].strip().startswith("You")
+    result = profile(client, fake_model)
+    assert "You logged 2 entries (1 water, 1 firewood)" in result
+    assert "First log ✓, Regular 2/5, Voter (not counted yet)" in result
+    assert "Frida" not in result
+    assert result.rstrip().endswith("/me")

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
-from tests.conftest import INTERNAL_TOKEN, MODEL_ENTRY_TYPES, SERVER, sign_in
+from tests.conftest import INTERNAL_TOKEN, SERVER, calls, says, sign_in
 
 from app.base import features, members
 from app.base.models import ConfigKV
@@ -80,26 +80,16 @@ def test_nothing_goes_out_to_the_chat(admin, method, path):
     assert admin.request(method, path, headers=AUTH).status_code == 404
 
 
-def test_the_chat_logs_but_offers_no_rentals_or_votes(admin, db, fake_llm):
-    fake_llm.picks(
-        "log_entry",
-        resource="Water",
-        entry_type=MODEL_ENTRY_TYPES["reading"],
-        amount=900,
-        unit="l",
-        day="today",
-        time=None,
-        note=None,
-    )
-    reply = say(admin, "the water tank is at 900 l")
-    assert reply.startswith("Logged: Water reading 900 l")
+def test_the_chat_logs_but_offers_no_rentals_or_votes(admin, db, fake_model):
+    fake_model.take(
+        calls("log_entry", resource="Water", what_happened="reading", amount=900,
+              unit="l"),
+        says("Logged."),
+    )  # fmt: skip
+    assert say(admin, "the water tank is at 900 l") == "Logged."
+    assert fake_model.tool_results()[0].startswith("Logged: Water reading 900 l")
     assert [e.amount for e in db.query(ResourceEntry)] == [900]
-    tools = fake_llm.calls[0][0]["content"]
-    assert "- log_entry:" in tools
-    for tool in ("rent", "vote_on_open_proposal", "create_new_proposal"):
-        assert f"- {tool}:" not in tools
-
-
-def test_the_chat_answers_no_requests_of_features_that_are_off(admin):
-    # The model is down, so only fixed phrasings answer; none of them for votes.
-    assert "vote" not in say(admin, "which votes are open?").lower()
+    offered = fake_model.tools[0]
+    assert "log_entry" in offered
+    for tool in ("rent", "votes", "vote", "start_vote", "my_rentals"):
+        assert tool not in offered

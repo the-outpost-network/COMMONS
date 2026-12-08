@@ -177,7 +177,6 @@ class CommonsBot:
                     content.body,
                     history,
                     direct=joined <= 2,
-                    reply_to=str(reply_to) if reply_to else None,
                     quoted=quoted,
                 )
             except AppError as e:

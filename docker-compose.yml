@@ -213,10 +213,10 @@ services:
       - 0.0.0.0
       - --port
       - "8080"
-      # For all slots below together. The longest prompt is an answer: the community
-      # guide (~2k) + the current state (~1.5k) + the chat so far (~1.5k) + the answer.
-      # The KV cache is kept in 8 bits (flash attention needed for that), which keeps the
-      # container under its 3 GB limit.
+      # For all slots below together. The longest prompt is one turn of the assistant:
+      # the instructions and tool descriptions (~3k), the chat so far (~1.5k), what its
+      # tools returned and its answer. The KV cache is kept in 8 bits (flash attention
+      # needed for that), which keeps the container under its 3 GB limit.
       - --ctx-size
       - "12288"
       - --kv-unified
@@ -226,9 +226,8 @@ services:
       - q8_0
       - --cache-type-v
       - q8_0
-      # A slot each for understanding a message, answering it and checking the answer, so
-      # each keeps its own instructions in the cache. On a CPU that saves seconds per
-      # message.
+      # Three chats at once. Each step of a turn reuses its slot's cache for everything
+      # before the newest tool result; on a CPU that saves seconds per step.
       - --parallel
       - "3"
       # Keeps old prompts in RAM, by default up to 8 GB: far over this container's
@@ -238,6 +237,9 @@ services:
       - --threads
       - "${COMMONS_LLM_THREADS:-4}"
       - --jinja
+      # SmolLM3's own template with tool calls as llama-server passes them (see the file).
+      - --chat-template-file
+      - /config/smollm3.jinja
       - --no-webui
       - --offline
       - --api-key-file
@@ -246,6 +248,7 @@ services:
       HF_HUB_OFFLINE: "1"
     volumes:
       - ./models:/models:ro
+      - ./deploy/llm/smollm3.jinja:/config/smollm3.jinja:ro
     secrets: [llm_api_key]
     mem_limit: 3g
     networks: [internal]

@@ -18,12 +18,15 @@ import anyio
 import httpx
 import pytest
 import yaml
+from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.outputs import LLMResult
 from tests.conftest import SERVER, VOTING
 
 from app.base import community, members
 from app.base.assistant import Assistant
-from app.base.llm import LLMClient
+from app.base.llm import chat_model
 from app.base.models import ConfigKV, utcnow
+from app.base.written_calls import written_calls
 from app.rentals import rentables
 from app.rentals import rentals as cal
 from app.resources import categories, ledger
@@ -115,16 +118,25 @@ def world(db, log_signer):
     return {"vote": vote, "signer": log_signer}
 
 
-class Watched(LLMClient):
-    """The real model, remembering what it picked."""
+# The tools that change something; the others only look things up.
+ACTIONS = {
+    "log_entry", "correct_entry", "rent", "change_rental", "end_rental",
+    "vote", "start_vote", "cancel_vote", "change_my_name",
+}  # fmt: skip
 
-    steps: list[dict]
 
-    async def complete_json(self, messages, schema):
-        step = await super().complete_json(messages, schema)
-        if "tool" in step:
-            self.steps.append(step)
-        return step
+class Watched(BaseCallbackHandler):
+    """Remembers the tools the real model called, in order, also those it wrote as text
+    (app/base/written_calls.py)."""
+
+    def __init__(self) -> None:
+        self.called: list[dict] = []
+
+    def on_llm_end(self, response: LLMResult, **kwargs) -> None:
+        for generations in response.generations:
+            for g in generations:
+                message = g.message
+                self.called += message.tool_calls or written_calls(message.text, ACTIONS)
 
 
 def turns(case: dict, vote_id: int) -> list[dict[str, str]]:
@@ -150,21 +162,26 @@ def test_conversation(db, settings, log_signer, world, case):
         governance.close_if_due(db, world["vote"].id, signer=log_signer, now=ended)
         db.commit()
 
-    async def talk() -> tuple[str, dict]:
+    async def talk() -> tuple[str, list[dict]]:
         async with httpx.AsyncClient() as http:
-            llm = Watched(http, LLM_URL, os.environ.get("COMMONS_TEST_LLM_KEY", ""))
-            llm.steps = []
-            assistant = Assistant(settings, llm, None, signer=log_signer)
+            watched = Watched()
+            model = chat_model(http, LLM_URL, os.environ.get("COMMONS_TEST_LLM_KEY", ""))
+            model.callbacks = [watched]
+            assistant = Assistant(settings, model, None, signer=log_signer)
             history = turns(case, world["vote"].id)
             answer = await assistant.handle(
                 db, f"@adrian:{SERVER}", "!dm:x", case["text"], history, direct=True
             )
-            return answer, llm.steps[-1] if llm.steps else {"tool": "none"}
+            return answer, watched.called
 
-    answer, step = anyio.run(talk)
-    print(f"\n  Adrian:  {case['text']}\n  means:   {step.get('meaning')}")
-    print(f"  tool:    {step}\n  COMMONS: {answer}")
-    assert step["tool"] in case["does"], answer
+    answer, called = anyio.run(talk)
+    print(f"\n  Adrian:  {case['text']}")
+    for call in called:
+        print(f"  tool:    {call['name']} {call['args']}")
+    print(f"  COMMONS: {answer}")
+    done = {call["name"] for call in called} & ACTIONS
+    assert done <= set(case["does"]), answer
+    assert done or "reply" in case["does"], answer
     said = answer.lower().replace("\u2019", "'")
     if "says" in case:
         assert any(word in said for word in case["says"]), answer

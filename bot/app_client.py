@@ -40,7 +40,6 @@ class AppClient:
         history: list[dict[str, str]] | None = None,
         *,
         direct: bool = False,
-        reply_to: str | None = None,
         quoted: str = "",
     ) -> str:
         body: dict[str, Any] = {
@@ -51,8 +50,6 @@ class AppClient:
         }
         if direct:
             body["direct"] = True
-        if reply_to:
-            body["reply_to"] = reply_to
         if quoted:
             body["quoted"] = quoted
         try:
