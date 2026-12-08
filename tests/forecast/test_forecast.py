@@ -266,6 +266,10 @@ def test_members_see_the_forecast_when_they_ask_about_levels(db, nora, water):
     reply = chat_levels.levels_reply(db, water, NOW)
     assert "Forecast: likely below 1,000 l around" in reply
     assert "based on 18 full days of logs" in reply
+    # The overview of all resources stays one short line each, without the forecast.
+    overview = chat_levels.levels_reply(db, None, NOW)
+    assert overview.startswith("Water: ")
+    assert "Forecast:" not in overview
 
 
 def test_members_are_told_why_there_is_no_forecast(db, nora, water):

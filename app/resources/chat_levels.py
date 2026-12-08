@@ -77,9 +77,12 @@ def _with_notes(db: Session, lv: ledger.Level, now: datetime) -> str:
 
 
 def levels_reply(db: Session, category: ResourceCategory | None, now: datetime) -> str:
+    """One resource in full, with what the features add (Forecast: when it runs out);
+    all of them as one short line each, so that an overview stays short to read and to
+    pass on."""
     if category is not None:
         return _with_notes(db, ledger.level(db, category, now), now)
-    lines = [_with_notes(db, lv, now) for lv in ledger.levels(db, now)]
+    lines = [level_line(lv, now) for lv in ledger.levels(db, now)]
     return "\n".join(lines) if lines else en.LOG_NO_RESOURCES
 
 

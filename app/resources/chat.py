@@ -32,10 +32,15 @@ class ResourcesChat(ChatPart):
             return []
         member, now, tz = turn.member, turn.now, turn.tz
 
-        def resource_levels() -> str:
-            """How much there is of every shared resource (water, firewood, ...), when it \
-was last measured and whether it is running low."""
-            return chat_levels.levels_reply(db, None, now)
+        def resource_levels(resource: str = "") -> str:
+            """How much there is of a shared resource, when it was last measured, whether \
+it is running low and when it may run out. Without a resource, one short line for each.
+
+            Args:
+                resource: The resource the member asks about, e.g. "firewood". Empty for all.
+            """
+            question = chat_levels.Question("levels", resource or None)
+            return chat_levels.answer(db, question, now, tz)
 
         def log_entry(
             resource: str,
