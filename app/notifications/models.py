@@ -38,17 +38,29 @@ class EventFeed(Base):
 
 
 class ChatNotification(Base):
-    """A vote message for the Matrix bot to send (outbox, migration 0006)."""
+    """A private message for the Matrix bot to send (outbox, migration 0006): about a
+    vote, a welcome to a new member, or the end of a rental (migration 0021)."""
 
     __tablename__ = "chat_notification"
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('opened', 'reminder', 'closed', 'cancelled', 'welcome')",
+            "kind IN ('opened', 'reminder', 'closed', 'cancelled', 'welcome', 'rental_end')",
             name="ck_chat_notification_kind",
         ),
         CheckConstraint(
             "(kind = 'welcome') = (user_id IS NOT NULL AND proposal_id IS NULL)",
             name="ck_chat_notification_subject",
+        ),
+        CheckConstraint(
+            "(kind = 'rental_end') = (rental_id IS NOT NULL AND proposal_id IS NULL "
+            "AND user_id IS NULL)",
+            name="ck_chat_notification_rental",
+        ),
+        Index(
+            "uq_chat_notification_rental_end",
+            "rental_id",
+            unique=True,
+            postgresql_where=text("kind = 'rental_end'"),
         ),
         Index(
             "uq_chat_notification_welcome",
@@ -67,9 +79,11 @@ class ChatNotification(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    # A vote message names its vote; a welcome (migration 0016) names the member.
+    # A vote message names its vote; a welcome (migration 0016) names the member; the
+    # end of a rental names the rental.
     proposal_id: Mapped[int | None] = mapped_column(ForeignKey("proposal.id"))
     user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+    rental_id: Mapped[int | None] = mapped_column(ForeignKey("rental.id"))
     kind: Mapped[str] = mapped_column(String(10))
     # Reminders: local time as minutes after midnight (540 = 09:00). 0 for other kinds.
     reminder_minute: Mapped[int] = mapped_column(Integer, default=0, server_default="0")

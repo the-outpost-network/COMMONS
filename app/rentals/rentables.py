@@ -23,7 +23,7 @@ import re
 import unicodedata
 from typing import Any
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import delete as sql_delete
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -35,6 +35,7 @@ from app.rentals.models import THING_TYPES, Rentable
 
 SLUG_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
 SETTINGS_KEY = "rentals"
+OLD_REMINDER_SETTINGS = ("reminder_every_hours", "reminders_stop_after_hours")
 HHMM_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -104,7 +105,7 @@ class RentalSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    # A rental without an end blocks the thing this long from its start.
+    # A rental without an end lasts this long from its start.
     open_rental_hours: int = Field(
         default=2,
         ge=1,
@@ -112,13 +113,18 @@ class RentalSettings(BaseModel):
         # Files written before rentals had their name say open_booking_hours.
         validation_alias=AliasChoices("open_rental_hours", "open_booking_hours"),
     )
-    # Remind the holder this often: after the start (no end) or after the end.
-    reminder_every_hours: int = Field(default=2, ge=1, le=24)
-    # Stop reminding after this long and tell the admins instead.
-    reminders_stop_after_hours: int = Field(default=24, ge=1, le=24 * 14)
     # No messages from COMMONS between these times (community time zone).
     quiet_hours_start: str = "22:00"
     quiet_hours_end: str = "08:00"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _without_reminder_settings(cls, v: Any) -> Any:
+        """Files and stored settings from before rentals ended at their end time
+        still have the reminder to give a thing back; it is gone, so its settings are."""
+        if isinstance(v, dict):
+            return {k: x for k, x in v.items() if k not in OLD_REMINDER_SETTINGS}
+        return v
 
     @field_validator("quiet_hours_start", "quiet_hours_end", mode="before")
     @classmethod

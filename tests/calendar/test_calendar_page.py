@@ -29,6 +29,7 @@ from app.rentals.models import Rental
 
 STOCKHOLM = ZoneInfo("Europe/Stockholm")
 H = timedelta(hours=1)
+MIN = timedelta(minutes=1)
 
 
 def csrf(client) -> str:
@@ -167,22 +168,34 @@ def test_filter_by_type_and_thing(db, things, ana):
     assert shown(calendar_view.make_filter(db, "boat", "nope")) == ["car", "saw", "theatre"]
 
 
-def test_open_rental_shows_who_has_it_until_now(db, things, ana):
-    """The saw someone took this morning: still shown with them, hours after the window."""
-    now = utcnow()
-    took = now - 5 * H
-    b = Rental(
-        rentable=things["saw"], user_id=ana.member.id, starts_at=took, ends_at=None,
-        blocks_until=took + 2 * H, channel="matrix", created_at=took,
-    )  # fmt: skip
-    db.add(b)
+@pytest.mark.parametrize("ends_at", ["given", None])
+def test_a_rental_nobody_gave_back_is_gone_one_minute_after_its_end(db, things, ana, ends_at):
+    """Out right now until its end, then not; on its own days only, never later ones."""
+    took = datetime(2026, 11, 10, 9, tzinfo=UTC)
+    end = took + 2 * H
+    b = cal.rent(db, ana.member, things["saw"], took, end if ends_at else None,
+                 channel="matrix", now=took)  # fmt: skip
     db.commit()
-    v = calendar_view.build(db, "week", now.astimezone(STOCKHOLM).date(), calendar_view.Filter(),
-                            STOCKHOLM, now=now)  # fmt: skip
-    assert [h.id for h in v.holders] == [b.id]
-    today = next(d for d in v.weeks[0] if d.is_today)
-    assert today.items[0].holding
-    assert calendar_view.shown_end(b, now) == now
+    assert b.blocks_until == end
+
+    def view(now):
+        return calendar_view.build(db, "week", (took + 3 * 24 * H).date(), calendar_view.Filter(),
+                                   STOCKHOLM, now=now)  # fmt: skip
+
+    assert [h.id for h in view(end - MIN).holders] == [b.id]
+    after = view(end + MIN)
+    assert after.holders == []
+    assert [d.day for w in after.weeks for d in w if d.items] == [took.date()]
+    days_later = view(took + 3 * 24 * H)
+    assert [d.day for w in days_later.weeks for d in w if d.items] == [took.date()]
+
+
+def test_the_calendar_says_who_had_a_thing_last(db, things, ana, bob):
+    took = utcnow() - 5 * H
+    cal.rent(db, ana.member, things["saw"], took, took + H, channel="matrix", now=took)
+    db.commit()
+    assert "ana had Saw last, until" in bob.get("/calendar?thing=saw").text
+    assert "had Saw last" not in bob.get("/calendar").text
 
 
 # --- the calendar page ---------------------------------------------------------------
@@ -210,7 +223,7 @@ def test_month_view_and_filters_render(ana, things):
 def test_who_has_what_now_is_shown(db, things, ana, bob):
     rent(db, ana.member, things["saw"], utcnow())
     page = bob.get("/calendar").text
-    assert "Saw is with ana since" in page
+    assert "Saw is with ana until" in page
 
 
 def test_notes_are_escaped(db, things, ana):
@@ -246,14 +259,14 @@ def test_empty_start_means_now_and_no_end_holds_it(db, things, ana):
     assert r.status_code == 303
     (b,) = db.scalars(select(Rental)).all()
     assert abs((b.starts_at - utcnow()).total_seconds()) < 60
-    assert b.ends_at is None
+    assert b.ends_at == b.starts_at + 2 * H
 
 
 def test_a_clash_says_who_has_it_and_keeps_the_form(db, things, ana, bob):
     rent(db, ana.member, things["saw"], utcnow())
     r = post(bob, "/calendar/rentals", {"thing": "saw", "note": "fence"})
     assert r.status_code == 409
-    assert "Saw is with ana since" in r.text
+    assert re.search(r"Saw is already rented then, by ana: .*\d\d:\d\d", r.text)
     assert re.search(r'<a href="/calendar\?view=week&amp;day=[0-9-]+&amp;thing=saw">See ', r.text)
     assert 'value="fence"' in r.text
     assert len(db.scalars(select(Rental)).all()) == 1

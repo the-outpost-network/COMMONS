@@ -4,23 +4,20 @@ The web calendar and chat call these functions, with the same checks, as the
 member who rents. Callers commit; events go out after the commit
 (`app.base.events`), and the COMMONS room gets a line for each (`app.notifications.feed`).
 
-Think of a library. A member rents a thing now or for later; the end is
-optional and only a hint, because COMMONS can't make anyone give a thing back,
-it reminds them instead. A rental without an end blocks the thing for the
-community's open-rental window (2 hours by default) from its start; after
-that the rental stays open, but others can rent the thing, and the event
-says who still has it so COMMONS can tell them it is needed.
+A member rents a thing now or for later. Every rental ends at its end, a
+space, a vehicle or a tool alike: after that it is in no list of what is out
+and the thing is free. A rental without an end lasts the community's rental
+length (2 hours by default) and gets that end at once, so the member is told
+it. Nobody has to tell COMMONS that something is back; at the end the member
+gets a private message (`app.rentals.end_messages`). Giving a thing back
+before its end frees it at once.
 
 Overlaps are rejected by the database (`ex_rental_overlap` on
 [starts_at, blocks_until)), also when two members rent at the same moment: one
-gets the rental, the other a `Conflict` naming who has it.
+gets the rental, the other a `Conflict` with the rentals in the way.
 
-COMMONS informs, people decide: a late return is never extended or decided
-automatically. A vehicle or tool whose end has passed counts as still with the
-member (`who_has`) until they give it back; a space is free again at its end.
-
-Members change, extend, shorten, give back and cancel their own rentals;
-admins can change and cancel anyone's, which goes into the decision log.
+Members change, extend, shorten, give back and cancel their own rentals until
+they end; admins can change and cancel anyone's, which goes into the decision log.
 """
 
 from __future__ import annotations
@@ -29,16 +26,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.base import decision_log
-from app.base.community import timezone
 from app.base.events import Event, publish
-from app.base.members import member_name
 from app.base.models import User, utcnow
-from app.base.textfmt import when_range
 from app.i18n import en
 from app.rentals import rentables
 from app.rentals.models import OVERLAP_CONSTRAINT, RENTAL_CHANNELS, Rentable, Rental
@@ -140,7 +134,8 @@ def _check_times(
             raise RentalError(en.RENTAL_END_IN_THE_PAST)
 
 
-def _blocks_until(db: Session, starts_at: datetime, ends_at: datetime | None) -> datetime:
+def end_for(db: Session, starts_at: datetime, ends_at: datetime | None) -> datetime:
+    """`ends_at`, or for a rental without an end its start plus the community's rental length."""
     if ends_at is not None:
         return ends_at
     return starts_at + timedelta(hours=rentables.settings(db).open_rental_hours)
@@ -153,6 +148,12 @@ def _still_open(rental: Rental) -> None:
         raise RentalError(en.RENTAL_RETURNED)
 
 
+def _not_over(rental: Rental, now: datetime) -> None:
+    _still_open(rental)
+    if rental.blocks_until <= now:
+        raise RentalError(en.RENTAL_ENDED)
+
+
 def _is_admin(member: User) -> bool:
     """May change, return or cancel anyone's rental (admins, unless the community changed that)."""
     return member.may(CHANGE_OTHERS_RENTALS)
@@ -162,9 +163,6 @@ def _own(rental: Rental, member: User) -> None:
     _check_member(member)
     if rental.user_id != member.id:
         raise NotAllowed(en.RENTAL_ONLY_YOURS)
-
-
-_tz = timezone
 
 
 # --- reading -------------------------------------------------------------------
@@ -183,18 +181,17 @@ def overlapping(
 
 
 def who_has(db: Session, thing: Rentable, at: datetime | None = None) -> list[Rental]:
-    """Who has `thing` at `at`: started, not given back, and not over.
-
-    A rental without an end lasts until it is given back. A vehicle or tool
-    past its end is still with the member until they give it back; a space is
-    free again at its end. Usually one rental or none; two when someone still
-    has it and the next rental has started, and both should hear about it.
-    """
+    """Who has `thing` at `at`: a rental that has started and not ended (one or none)."""
     at = at or utcnow()
-    q = _active(thing).where(Rental.starts_at <= at, Rental.returned_at.is_(None))
-    if thing.type == "space":
-        q = q.where(or_(Rental.ends_at.is_(None), Rental.ends_at > at))
+    q = _active(thing).where(Rental.starts_at <= at, Rental.blocks_until > at)
     return list(db.scalars(q.order_by(Rental.starts_at, Rental.id)))
+
+
+def last_holder(db: Session, thing: Rentable, at: datetime | None = None) -> Rental | None:
+    """Who had `thing` last before `at`: if it is not where it belongs, whom to ask."""
+    at = at or utcnow()
+    q = _active(thing).where(Rental.blocks_until <= at)
+    return db.scalars(q.order_by(Rental.blocks_until.desc(), Rental.id.desc()).limit(1)).first()
 
 
 def availability(
@@ -204,7 +201,7 @@ def availability(
     _aware(starts_at, ends_at)
     if ends_at is not None and ends_at <= starts_at:
         raise RentalError(en.RENTAL_END_BEFORE_START)
-    blocks = _blocks_until(db, starts_at, ends_at)
+    blocks = end_for(db, starts_at, ends_at)
     return Availability(
         rentals=overlapping(db, thing, starts_at, blocks),
         holders=who_has(db, thing, starts_at),
@@ -259,13 +256,7 @@ def _event(kind: str, rental: Rental, **extra) -> Event:
 def _conflict(db: Session, thing: Rentable, starts_at: datetime, blocks_until: datetime, own_id):
     with db.no_autoflush:  # the refused change must not be written again by the query
         blocking = [b for b in overlapping(db, thing, starts_at, blocks_until) if b.id != own_id]
-    first = blocking[0] if blocking else None
-    if first is not None and first.ends_at is None:
-        since = when_range(first.starts_at, None, _tz(db)).removeprefix("from ")
-        message = en.RENTAL_WITH.format(name=thing.name, who=member_name(first.member), since=since)
-    else:
-        message = en.RENTAL_CONFLICT.format(name=thing.name)
-    return Conflict(message, blocking)
+    return Conflict(en.RENTAL_CONFLICT.format(name=thing.name), blocking)
 
 
 def _write(db: Session, rental: Rental, apply, starts_at, blocks_until) -> None:
@@ -284,15 +275,6 @@ def _write(db: Session, rental: Rental, apply, starts_at, blocks_until) -> None:
         raise _conflict(db, rental.rentable, starts_at, blocks_until, rental.id) from None
 
 
-def _still_with(db: Session, rental: Rental, now: datetime) -> list[int]:
-    """Who has the thing now with no end, or past their end, so COMMONS can tell them."""
-    return [
-        b.id
-        for b in who_has(db, rental.rentable, now)
-        if b.id != rental.id and (b.ends_at is None or b.ends_at <= now)
-    ]
-
-
 def rent(
     db: Session,
     member: User,
@@ -305,18 +287,19 @@ def rent(
     destination: str | None = None,
     now: datetime | None = None,
 ) -> Rental:
-    """Rent `thing` as `member` from `starts_at`, until `ends_at` (a hint) or with no end."""
+    """Rent `thing` as `member` from `starts_at` until `ends_at`, or for the rental length."""
     now = now or utcnow()
     _check_member(member)
     _check_channel(channel)
     _check_thing(thing)
     _check_times(starts_at, ends_at, now)
+    ends_at = end_for(db, starts_at, ends_at)
     rental = Rental(
         rentable=thing,
         user_id=member.id,
         starts_at=starts_at,
         ends_at=ends_at,
-        blocks_until=_blocks_until(db, starts_at, ends_at),
+        blocks_until=ends_at,
         note=_text(note, NOTE_MAX, "note"),
         destination=_destination(thing, destination),
         channel=channel,
@@ -329,7 +312,6 @@ def rent(
         _event(
             "rental.created",
             rental,
-            still_with=_still_with(db, rental, now),
             next_rental_id=following.id if following else None,
         ),
     )
@@ -357,10 +339,12 @@ def change(
     signer: decision_log.Signer | None = None,
     now: datetime | None = None,
 ) -> Rental:
-    """Change a rental: the member's own, or anyone's by an admin (logged, with `signer`).
+    """Change a rental before it ends: the member's own, or anyone's by an admin (logged,
+    with `signer`).
 
     Only what is passed changes. An end can move later too, while nobody else
-    has rented that time; `ends_at=None` removes it. A started rental keeps its start.
+    has rented that time; `ends_at=None` gives it the rental length from its
+    start. A started rental keeps its start.
     """
     now = now or utcnow()
     _check_member(actor)
@@ -369,7 +353,7 @@ def change(
         raise NotAllowed(en.RENTAL_ONLY_YOURS)
     if by_admin and signer is None:
         raise decision_log.DecisionLogError("an admin change needs the decision-log signer")
-    _still_open(rental)
+    _not_over(rental, now)
     thing = rental.rentable
     old = _details(rental)
 
@@ -378,6 +362,7 @@ def change(
     started = rental.starts_at <= now
     if started and new_start != rental.starts_at:
         raise RentalError(en.RENTAL_START_FIXED)
+    new_end = end_for(db, new_start, new_end)
     _check_times(new_start, new_end, now, check_start=not started)
     new_note = rental.note if note is _UNSET else _text(note, NOTE_MAX, "note")
     new_destination = (
@@ -390,16 +375,13 @@ def change(
         rental.destination,
     ):
         return rental
-    blocks = rental.blocks_until
-    if (new_start, new_end) != (rental.starts_at, rental.ends_at):
-        blocks = _blocks_until(db, new_start, new_end)
 
     def apply() -> None:
-        rental.starts_at, rental.ends_at, rental.blocks_until = new_start, new_end, blocks
+        rental.starts_at, rental.ends_at, rental.blocks_until = new_start, new_end, new_end
         rental.note, rental.destination = new_note, new_destination
         rental.updated_at, rental.updated_by = now, actor.id
 
-    _write(db, rental, apply, new_start, blocks)
+    _write(db, rental, apply, new_start, new_end)
     new = _details(rental)
     if by_admin:
         decision_log.append(
@@ -423,7 +405,6 @@ def change(
             by_admin=by_admin,
             changed_by=actor.id,
             old=old,
-            still_with=_still_with(db, rental, now),
         ),
     )
     return rental
@@ -432,22 +413,17 @@ def change(
 def return_item(
     db: Session, member: User, rental: Rental, *, now: datetime | None = None
 ) -> Rental:
-    """Give back `member`'s own started rental.
+    """Give back `member`'s own rental before its end; the thing is free from now on.
 
-    `returned_at` says when it came back; the end the member gave stays as it
-    was (a hint), and the thing is free for others from now on.
+    `returned_at` says when; the end the member gave stays as it was.
     """
     now = now or utcnow()
     _own(rental, member)
-    _still_open(rental)
+    _not_over(rental, now)
     if rental.starts_at > now:
         raise RentalError(en.RENTAL_NOT_STARTED)
-    late = rental.ends_at is not None and rental.ends_at < now
     rental.returned_at = now
-    # The end stays what the member said; the thing is free again from now.
-    rental.blocks_until = min(
-        rental.blocks_until, max(now, rental.starts_at + timedelta(seconds=1))
-    )
+    rental.blocks_until = max(now, rental.starts_at + timedelta(seconds=1))
     db.flush()
     following = next_rental(db, rental.rentable, now)
     publish(
@@ -455,7 +431,6 @@ def return_item(
         _event(
             "rental.returned",
             rental,
-            late=late,
             returned_at=_iso(now),
             next_rental_id=following.id if following else None,
         ),

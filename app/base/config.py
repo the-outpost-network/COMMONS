@@ -103,7 +103,7 @@ class Settings:
     # The bot's event stream (/internal/events) ends after this long; the bot
     # reconnects and resumes, so no connection lives forever.
     events_stream_seconds: float = 600.0
-    # How often the app looks for things kept past their end (0: never, e.g. in tests).
+    # How often the app looks for rentals that have ended, to tell their members (0: never).
     reminder_check_seconds: float = 60.0
     # How often the forecasts check for new logs (and rerun daily); 0 = off.
     forecast_check_seconds: float = 900.0

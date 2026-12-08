@@ -1,8 +1,7 @@
 """What a member rented, for their contribution page, chat and export.
 
-A rental counts as honoured when it was kept as agreed: a space whose time is
-over, or a vehicle or tool given back by its end (or with no end). Cancelling
-or bringing something back late doesn't count; it doesn't take anything away either.
+Every rental that took place counts: it was not cancelled and its time is over
+(at its end, or when it was given back early).
 """
 
 from __future__ import annotations
@@ -23,31 +22,25 @@ from app.rentals.models import Rental
 RECENT = 10
 
 
-def honoured(rental: Rental, now: datetime) -> datetime | None:
-    """When the rental was kept as agreed, or None (not yet, cancelled, or back late)."""
-    if rental.cancelled_at is not None:
+def took_place(rental: Rental, now: datetime) -> datetime | None:
+    """When the rental was over, if it took place; None if cancelled or not over yet."""
+    if rental.cancelled_at is not None or rental.blocks_until > now:
         return None
-    if rental.rentable.type == "space":
-        return rental.blocks_until if rental.blocks_until <= now else None
-    if rental.returned_at is None:
-        return None
-    if rental.ends_at is not None and rental.returned_at > rental.ends_at:
-        return None
-    return rental.returned_at
+    return rental.blocks_until
 
 
-def honoured_moments(db: Session, member: User, tz: ZoneInfo, now: datetime) -> list[datetime]:
+def rented_moments(db: Session, member: User, tz: ZoneInfo, now: datetime) -> list[datetime]:
     rentals = db.scalars(select(Rental).where(Rental.user_id == member.id))
-    return sorted(t for b in rentals if (t := honoured(b, now)) is not None)
+    return sorted(t for b in rentals if (t := took_place(b, now)) is not None)
 
 
-COUNTERS = {"rentals_honoured": honoured_moments}
+# The counter keeps its name: badge rules in community files refer to it.
+COUNTERS = {"rentals_honoured": rented_moments}
 
 
 @dataclass(frozen=True)
 class Rentals:
-    count: int  # not cancelled
-    honoured: int
+    count: int  # took place
     recent: list[Rental]
 
 
@@ -59,20 +52,15 @@ def rentals(db: Session, member: User, now: datetime) -> Rentals:
             .order_by(Rental.starts_at.desc(), Rental.id.desc())
         )
     )
-    kept = [b for b in rentals if b.cancelled_at is None]
     return Rentals(
-        count=len(kept),
-        honoured=sum(1 for b in kept if honoured(b, now) is not None),
+        count=sum(1 for b in rentals if took_place(b, now) is not None),
         recent=rentals[:RECENT],
     )
 
 
 def section(db: Session, member: User, now: datetime) -> Section:
     data = rentals(db, member, now)
-    if data.count:
-        chat = en.CHAT_ME_RENTALS.format(kept=data.honoured, count=data.count)
-    else:
-        chat = en.CHAT_ME_RENTALS_NONE
+    chat = en.CHAT_ME_RENTALS.format(count=data.count) if data.count else en.CHAT_ME_RENTALS_NONE
     return Section("me_rentals.html", data, chat)
 
 

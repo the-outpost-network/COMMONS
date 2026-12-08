@@ -50,17 +50,18 @@ class Rentable(Base):
 
 
 class Rental(Base):
-    """Who has a rentable thing from when, and (as a hint) until when.
+    """Who has a rentable thing from when until when.
 
-    `ends_at` is optional and only a hint: COMMONS can't make anyone give a
-    thing back, it reminds them. It stays what the member said; `returned_at`
-    is when the thing really came back. `blocks_until` is the end the overlap
-    check uses: `ends_at`, or for a rental without an end its start plus the
-    community's open-rental window (2 hours by default); a return moves it to
-    the return time if that is earlier, so the rest is free again. The PostgreSQL
-    exclusion constraint `ex_rental_overlap` rejects two rentals of one thing
-    whose [starts_at, blocks_until) overlap unless one is cancelled, also when
-    two members rent at the same moment.
+    A rental ends at its end. `ends_at` is the end the member gave, or for a
+    rental without one its start plus the community's rental length (2 hours
+    by default); only rentals made before that rule can have none. `returned_at`
+    is when the member gave the thing back before its end. `blocks_until` is
+    when the rental really ends: `ends_at`, or the moment it was given back,
+    or for an old rental without an end its start plus the rental length. Every
+    list of what is out and the calendar use it. The PostgreSQL exclusion
+    constraint `ex_rental_overlap` rejects two rentals of one thing whose
+    [starts_at, blocks_until) overlap unless one is cancelled, also when two
+    members rent at the same moment.
 
     Never deleted. A trigger (migration 0005_rentals) allows changing the
     times, the note and the destination while the rental is neither cancelled

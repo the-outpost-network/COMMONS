@@ -144,11 +144,8 @@ def _clash(db, current: CurrentSession, e: cal.Conflict) -> tuple[str, dict | No
     b = e.blocking[0]
     tz = community.timezone(db)
     who = en.CAL_YOU if b.user_id == current.member.id else members.member_name(b.member)
-    if b.ends_at is None:  # someone has it with no end: "Saw is with ana since 14:00"
-        text = _sentence(str(e))
-    else:
-        when = when_range(b.starts_at, b.ends_at, tz)
-        text = en.CAL_CONFLICT.format(name=b.rentable.name, who=who, when=when)
+    when = when_range(b.starts_at, b.blocks_until, tz)
+    text = en.CAL_CONFLICT.format(name=b.rentable.name, who=who, when=when)
     day = b.starts_at.astimezone(tz).date()
     link = {
         "href": f"/calendar?view=week&day={day.isoformat()}&thing={quote(b.rentable.slug)}",
@@ -258,6 +255,7 @@ def _rental_page(
     is_admin = _is_admin(current)
     open_ = rental.cancelled_at is None and rental.returned_at is None
     started = rental.starts_at <= now
+    over = rental.blocks_until <= now
     if form is None:
         form = {
             "start": _local(rental.starts_at, tz),
@@ -279,13 +277,13 @@ def _rental_page(
         bad=_error_field(error) if error else None,
         done=en.CAL_DONE.get(done or ""),
         when=when_range(rental.starts_at, rental.ends_at, tz),
-        can_change=open_ and (own or is_admin),
-        can_return=open_ and own and started,
+        can_change=open_ and not over and (own or is_admin),
+        can_return=open_ and own and started and not over,
         can_cancel=open_ and own and not started,
         can_admin_cancel=open_ and is_admin and not own,
         started=started,
-        holding=calendar_view.is_holding(rental, now),
-        late=calendar_view.is_late(rental, now),
+        out_now=open_ and started and not over,
+        over=open_ and over,
         tz=tz,
         open_hours=rentables.settings(db).open_rental_hours,
     )

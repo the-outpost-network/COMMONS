@@ -3,11 +3,12 @@
 Everything the web calendar can do with a member's own rentals works here too,
 for spaces, vehicles and tools alike:
 
-- rent a thing now or later, with an optional end, a note and, for a vehicle,
-  where to ("I'm taking the saw", "car tomorrow 9:00 to 13:00 to town"),
-- ask whether a thing is free, who has it and where it is,
+- rent a thing now or later, until an end or for the community's rental length,
+  with a note and, for a vehicle, where to ("I'm taking the saw", "car tomorrow
+  9:00 to 13:00 to town"),
+- ask whether a thing is free, who has it or had it last, and where it is,
 - list the things that can be rented and one's own rentals,
-- give a thing back, extend or shorten one's rental, cancel it.
+- give a thing back early, extend or shorten one's rental, cancel it.
 
 As with logging, the rules here catch the common phrasings and the model is
 only asked for the rest. Either way the proposal is just words: which action,
@@ -34,7 +35,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 
 from app.base import community, members
@@ -75,7 +76,7 @@ class RentalRequest:
     rental_ref: int | None = None  # "rental #12"
     about_someone_else: bool = False
     from_model: bool = False
-    # COMMONS' last message in this chat ("You said you'd give back the Saw …"):
+    # COMMONS' last message in this chat ("Your rental of the saw has ended."):
     # "it" means the one thing it names.
     last_reply: str = ""
 
@@ -567,6 +568,14 @@ def _when(b: Rental, tz: ZoneInfo) -> str:
     return when_range(b.starts_at, b.ends_at, tz)
 
 
+def _at(t: datetime, now: datetime, tz: ZoneInfo) -> str:
+    """ "16:00" today, else "Wed 9 Dec 2026, 16:00"."""
+    local = t.astimezone(tz)
+    if local.date() == now.astimezone(tz).date():
+        return f"{local:%H:%M}"
+    return when_range(t, None, tz).removeprefix("from ")
+
+
 def _details(note: str | None, destination: str | None) -> str:
     out = ""
     if destination:
@@ -607,15 +616,13 @@ def _resolve(db: Session, req: RentalRequest, text: str) -> Found:
 
 
 def open_rentals(db: Session, member: User, now: datetime) -> list[Rental]:
-    """The sender's rentals that aren't over: upcoming, running, or a thing still with them."""
+    """The sender's rentals that haven't ended: upcoming or running."""
     q = (
         select(Rental)
-        .join(Rentable)
         .where(
             Rental.user_id == member.id,
             Rental.cancelled_at.is_(None),
-            Rental.returned_at.is_(None),
-            or_(Rental.ends_at.is_(None), Rental.ends_at > now, Rentable.type != "space"),
+            Rental.blocks_until > now,
         )
         .order_by(Rental.starts_at, Rental.id)
     )
@@ -640,7 +647,7 @@ def next_free(
 ) -> tuple[datetime, datetime | None] | None:
     """The nearest time from `starts_at` on when `thing` is free for as long as asked."""
     tz = community.timezone(db)
-    blocks = cal._blocks_until(db, starts_at, ends_at)
+    blocks = cal.end_for(db, starts_at, ends_at)
     length = blocks - starts_at
     whole_days = (
         ends_at is not None
@@ -666,9 +673,6 @@ def _busy_line(db: Session, thing: Rentable, blocking: list[Rental], tz: ZoneInf
     first = blocking[0] if blocking else None
     if first is None:
         return en.RENTAL_CONFLICT.format(name=thing.name)
-    if first.ends_at is None:
-        since = when_range(first.starts_at, None, tz).removeprefix("from ")
-        return en.RENTAL_WITH.format(name=thing.name, who=_who(first), since=since)
     return en.CHAT_RENT_BUSY.format(name=thing.name, who=_who(first), when=_when(first, tz))
 
 
@@ -731,14 +735,14 @@ def _rent_now(
         db.rollback()
         return Outcome(en.CHAT_RENT_REFUSED.format(reason=str(e)))
     db.commit()
-    hint = en.CHAT_RENT_UNDO_HINT
-    if rental.ends_at is None or rental.starts_at <= now:
-        hint = en.CHAT_RENT_RETURN_HINT.format(name=thing.name.lower())
-    reply = en.CHAT_RENT_DONE.format(
-        name=thing.name,
-        when=_when(rental, tz),
-        details=_details(rental.note, rental.destination),
-    )
+    hint = en.CHAT_RENT_LONGER_HINT if rental.starts_at <= now else en.CHAT_RENT_UNDO_HINT
+    details = _details(rental.note, rental.destination)
+    if ends_at is None and rental.starts_at <= now:
+        # No end given: say at once when the community's rental length ends it.
+        until = _at(rental.ends_at, now, tz)
+        reply = en.CHAT_RENT_DONE_UNTIL.format(name=thing.name, until=until, details=details)
+    else:
+        reply = en.CHAT_RENT_DONE.format(name=thing.name, when=_when(rental, tz), details=details)
     return Outcome(f"{reply} {hint}", done=True)
 
 
@@ -923,6 +927,10 @@ def _availability_of(
             reply = " ".join(lines)
         else:
             reply = en.CHAT_RENT_FREE_NOW.format(name=thing.name, where=where)
+            had_last = cal.last_holder(db, thing, now)
+            if had_last is not None:
+                when = _at(had_last.blocks_until, now, tz)
+                reply += " " + en.CHAT_RENT_LAST.format(who=_who(had_last), when=when)
         following = cal.next_rental(db, thing, now)
         if following is not None:
             reply += " " + en.CHAT_RENT_NEXT.format(who=_who(following), when=_when(following, tz))

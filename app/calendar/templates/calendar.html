@@ -10,25 +10,19 @@
   {# Your own rentals say "you" where the renter's name goes. #}
   {% set mine = b.user_id == current.member.id %}
   {% set renter = en.CAL_YOU if mine else who(b.member) %}
-  {# A real end only: given back, or an end that isn't overdue. An open rental's
-     hold window (blocks_until) is not a return time, so it never shows as one. #}
-  {% set has_end = not i.holding and (b.returned_at or b.ends_at) %}
   {% set s, e = i.start.strftime("%H:%M"), i.end.strftime("%H:%M") %}
   {% set time -%}
     {%- if i.starts_today -%}
       {%- if not full -%}{{ s }}
-      {%- elif has_end and i.ends_today -%}{{ s }}–{{ e }}
+      {%- elif i.ends_today -%}{{ s }}–{{ e }}
       {%- else -%}{{ en.CAL_FROM.format(time=s) }}{%- endif -%}
-    {%- elif has_end and i.ends_today -%}{{ en.CAL_UNTIL.format(time=e) }}
+    {%- elif i.ends_today -%}{{ en.CAL_UNTIL.format(time=e) }}
     {%- else -%}{{ en.CAL_ALL_DAY }}{%- endif -%}
   {%- endset %}
-  {# The grids get a short tag; the full sentence is in the label and on the rental page. #}
-  {% set status %}{% if i.holding %}{% if i.late %}{{ en.CAL_LATE.format(when=loc(b.ends_at)) }}{% else %}{{ en.CAL_OPEN_END }}{% endif %}{% endif %}{% endset %}
-  {% set tag %}{% if i.holding %}{% if i.late %}{{ en.CAL_LATE_SHORT }}{% else %}{{ en.CAL_OPEN_END }}{% endif %}{% endif %}{% endset %}
-  {% set label %}{{ time }} {{ b.rentable.name }}, {{ renter }}{% if b.destination %} → {{ b.destination }}{% endif %}{% if full and b.note %}, {{ b.note }}{% endif %}{% if status %} ({{ status }}){% endif %}{% endset %}
-  <a class="cal-item {{ b.rentable.type }}{{ ' holding' if i.holding }}{{ ' late' if i.late }}{{ ' mine' if mine }}" href="/calendar/rentals/{{ b.id }}" title="{{ label }}" aria-label="{{ label }}">
+  {% set label %}{{ time }} {{ b.rentable.name }}, {{ renter }}{% if b.destination %} → {{ b.destination }}{% endif %}{% if full and b.note %}, {{ b.note }}{% endif %}{% endset %}
+  <a class="cal-item {{ b.rentable.type }}{{ ' mine' if mine }}" href="/calendar/rentals/{{ b.id }}" title="{{ label }}" aria-label="{{ label }}">
     <span class="l1"><span class="t">{{ time }}</span> <b>{{ b.rentable.name }}</b></span>
-    <span class="l2"><span class="by"><span class="who"><span class="sep" aria-hidden="true">· </span>{{ renter }}</span>{% if b.destination %} <span class="dest">→ {{ b.destination }}</span>{% endif %}</span>{% if tag %}<span class="st {{ 'warn' if i.late else 'open' }}" aria-hidden="true">{{ tag }}</span>{% endif %}</span>
+    <span class="l2"><span class="by"><span class="who"><span class="sep" aria-hidden="true">· </span>{{ renter }}</span>{% if b.destination %} <span class="dest">→ {{ b.destination }}</span>{% endif %}</span></span>
     {% if full and b.note %}<span class="note">{{ b.note }}</span>{% endif %}
   </a>
 {%- endmacro %}
@@ -49,12 +43,13 @@
     <h2 class="h3">{{ en.CAL_NOW }}</h2>
     <ul class="now-list">
       {% for b in v.holders %}
-        <li><a href="/calendar/rentals/{{ b.id }}">{{ en.CAL_WITH_SINCE.format(name=b.rentable.name, who=who(b.member), since=loc(b.starts_at)) }}</a>
-          {% if b.destination %}<span class="muted">→ {{ b.destination }}</span>{% endif %}
-          {% if b.ends_at and b.ends_at < now %}<span class="st warn">{{ en.CAL_LATE.format(when=loc(b.ends_at)) }}</span>{% endif %}</li>
+        <li><a href="/calendar/rentals/{{ b.id }}">{{ en.CAL_WITH_UNTIL.format(name=b.rentable.name, who=who(b.member), until=loc(b.blocks_until)) }}</a>
+          {% if b.destination %}<span class="muted">→ {{ b.destination }}</span>{% endif %}</li>
       {% endfor %}
     </ul>
   </section>
+  {% elif v.had_last %}
+  <p class="muted"><a href="/calendar/rentals/{{ v.had_last.id }}">{{ en.CAL_LAST_WITH.format(who=who(v.had_last.member), name=v.had_last.rentable.name, until=loc(v.had_last.blocks_until)) }}</a></p>
   {% endif %}
 
   <section class="card tight" aria-label="{{ en.CAL_TITLE }}">

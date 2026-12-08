@@ -228,11 +228,9 @@ CAL_VIEW = "View"
 CAL_EARLIER_EMPTY = "Nothing was rented on the {n} earlier days of this week."
 CAL_SUBMIT = "Rent it"
 CAL_NOW = "Out right now"
-CAL_WITH_SINCE = "{name} is with {who} since {since}"
-CAL_LATE = "was due {when}"
-CAL_OPEN_END = "open end"
+CAL_WITH_UNTIL = "{name} is with {who} until {until}"
 CAL_YOU = "you"  # your own rental, in place of the renter's name
-CAL_LATE_SHORT = "late"  # the tag on a rental in the month and week grids
+CAL_LAST_WITH = "{who} had {name} last, until {until}."
 # The time on a rental in the grids, other than a start and end on the same day.
 CAL_FROM = "from {time}"
 CAL_UNTIL = "until {time}"
@@ -253,8 +251,8 @@ CAL_FIELDS = {
     "start": ("Start", "Leave empty to start now."),
     "end": (
         "Until",
-        "Optional, and only a hint. Without an end, it stays reserved for {hours} hours "
-        "from the start; after that others can rent it too.",
+        "Optional. Without an end, the rental lasts {hours} hours from the start. "
+        "It ends then by itself; you get a message.",
     ),
     "note": ("Note", "Optional, e.g. cutting firewood. Everyone sees it."),
     "destination": (
@@ -266,7 +264,8 @@ CAL_FIELDS = {
 CAL_RENTAL_TITLE = "Rental: {name}"
 CAL_RENTED_BY = "Rented by"
 CAL_WHEN = "When"
-CAL_STATUS_RETURNED = "Given back {when}."
+CAL_STATUS_RETURNED = "Given back early, {when}."
+CAL_STATUS_ENDED = "Ended {when}."
 CAL_STATUS_CANCELLED = "Cancelled {when}."
 CAL_STATUS_CANCELLED_REASON = "Cancelled {when} by an admin: {reason}"
 CAL_CHANGE = "Change"
@@ -326,7 +325,6 @@ PHONE_DONE = {
 }
 ICS_CALENDAR_NAME = "Commons: my rentals"
 ICS_GOING_TO = " → {destination}"
-ICS_OPEN = " (open end)"
 ICS_RENTED_IN = "Rented in Commons."
 
 # --- Admin: rentable things (app/rentals/admin_rentable.py) ----------------------------
@@ -736,12 +734,12 @@ RENTAL_TOO_FAR = "rentals can be made at most two years ahead"
 RENTAL_TEXT_TOO_LONG = "the {what} can be at most {max} characters"
 RENTAL_ONE_LINE = "the {what} must be one line of text"
 RENTAL_CONFLICT = "{name} is already rented then"
-RENTAL_WITH = "{name} is with {who} since {since}"
 RENTAL_ONLY_YOURS = "only the member who rented it can do that"
 RENTAL_ADMINS_ONLY = "only an admin can cancel someone else's rental"
 RENTAL_NEEDS_REASON = "please give a reason"
 RENTAL_CANCELLED = "that rental was cancelled"
 RENTAL_RETURNED = "that was already given back"
+RENTAL_ENDED = "that rental has already ended"
 RENTAL_NOT_STARTED = "that rental hasn't started yet; cancel it instead"
 RENTAL_STARTED = "that rental has already started; give it back instead"
 RENTAL_LAST_BEFORE_FIRST = "the last day can't be before the first"
@@ -750,19 +748,13 @@ RENTAL_LAST_BEFORE_FIRST = "the last day can't be before the first"
 FEED_RENTED = "{who} rented {name}: {when}{details}"
 FEED_GOING_TO = ", going to {destination}"
 FEED_NOTE = " ({note})"
-FEED_STILL_WITH = "; {who} still has it"
 FEED_RENTAL_CHANGED = "{who} changed the rental of {name}: now {when}{details}"
 FEED_RENTAL_CHANGED_ADMIN = "{admin} changed {who}'s rental of {name}: now {when}{details}"
 FEED_RETURNED = "{who} gave back {name}"
-FEED_RETURNED_LATE = "{who} gave back {name} (was due {when})"
 FEED_RENTAL_CANCELLED = "{who} cancelled the rental of {name}: {when}"
 FEED_RENTAL_CANCELLED_ADMIN = "{admin} cancelled {who}'s rental of {name}: {when} ({reason})"
-# A private message to the member (app/rentals/reminders.py), never in the community room.
-REMINDER_OVERDUE = (
-    "You said you'd give back the {name} by {due}. Do you still need it?{next} "
-    "Tell me when it's back, or how long you still need it."
-)
-REMINDER_NEXT = " {who} has rented it from {when}."
+# A private message to the member at the end of their rental (app/rentals/end_messages.py).
+RENTAL_ENDED_MESSAGE = "Your rental of the {lower} has ended."
 
 # Failed nightly backup: a private message to each admin.
 BACKUP_FAILED = (
@@ -800,7 +792,9 @@ CHAT_RENT_ONLY_YOU = (
 )
 CHAT_RENT_DONE = "Rented for you: {name}, {when}{details}."
 CHAT_RENT_UNDO_HINT = "If you don't need it after all, just tell me."
-CHAT_RENT_RETURN_HINT = "Tell me when it's back."
+CHAT_RENT_LONGER_HINT = "Tell me if you need it longer."
+CHAT_RENT_DONE_UNTIL = "Rented for you: {name}, until {until}{details}."
+CHAT_RENT_LAST = "{who} had it last, until {when}."
 CHAT_RENT_REFUSED = "I didn't change anything: {reason}."
 CHAT_RENT_CONFIRM = "Shall I rent {name}, {when}{details} for you? (yes/no)"
 CHAT_RENT_BUSY = "{name} is rented by {who} then ({when})"
@@ -1400,7 +1394,7 @@ ME_NO_ENTRIES = (
     'Nothing logged yet. Tell the COMMONS bot something like "water tank reading 800 l".'
 )
 ME_RENTALS = "Your rentals"
-ME_RENTALS_TOTAL = "{count} rentals, {kept} kept as agreed"
+ME_RENTALS_TOTAL = "{count} rentals so far"
 ME_NO_RENTALS = "No rentals yet."
 ME_RENTAL_CANCELLED = "cancelled"
 ME_RENTAL_RETURNED = "given back {when}"
@@ -1415,7 +1409,7 @@ ME_ENTRY_TYPES = {"reading": "reading", "use": "used", "add": "added"}
 CHAT_ME = "{contributions}Badges: {badges}.\nEverything, and your data to download: {url}"
 CHAT_ME_ENTRIES = "You logged {count} entries ({parts})"
 CHAT_ME_ENTRIES_NONE = "You haven't logged anything yet"
-CHAT_ME_RENTALS = "{kept} of your {count} rentals were kept as agreed"
+CHAT_ME_RENTALS = "{count} rentals so far"
 CHAT_ME_RENTALS_NONE = "no rentals yet"
 CHAT_ME_BADGE_EARNED = "{name} ✓"
 CHAT_ME_BADGE_PROGRESS = "{name} {value}/{target}"

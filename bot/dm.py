@@ -1,7 +1,7 @@
-"""Private messages from COMMONS to one member: "you said you'd give back the saw".
+"""Private messages from COMMONS to one member that come through the feed.
 
-The app decides who gets what and writes the text (app/rentals/reminders.py); the
-bot only delivers it. A feed item of a kind in `DM_KINDS` names the member in
+The app decides who gets what and writes the text (app/notifications/backup_alert.py);
+the bot only delivers it. A feed item of a kind in `DM_KINDS` names the member in
 `to` and is sent to them alone, never to the community room.
 
 The message goes to the member's existing 1:1 room with the bot (where they
@@ -20,6 +20,8 @@ from typing import Any, Protocol
 
 log = logging.getLogger("commons.bot.dm")
 
+# "rental.overdue" is the reminder to give a thing back, which is gone; one still in
+# the feed after an update must never reach the community room when it is replayed.
 DM_KINDS = ("rental.overdue", "backup.failed")
 
 

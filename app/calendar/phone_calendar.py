@@ -20,7 +20,7 @@ import re
 import secrets
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.base.auth import hash_token
@@ -107,21 +107,12 @@ def _utc(t: datetime) -> str:
     return t.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
-def _shown_end(b: Rental, now: datetime) -> datetime:
-    """The end a phone shows: given back, else the end, else open: until now at the earliest."""
-    if b.returned_at is not None:
-        return b.returned_at
-    if b.ends_at is not None:
-        return b.ends_at
-    return max(b.blocks_until, now)
-
-
 def rentals_for(db: Session, member: User, now: datetime) -> list[Rental]:
-    """The member's rentals in the feed: not cancelled, from 30 days ago on, or still out."""
+    """The member's rentals in the feed: not cancelled, ended 30 days ago or later."""
     q = select(Rental).where(
         Rental.user_id == member.id,
         Rental.cancelled_at.is_(None),
-        or_(Rental.blocks_until >= now - PAST, Rental.returned_at.is_(None)),
+        Rental.blocks_until >= now - PAST,
     )
     return list(db.scalars(q.order_by(Rental.starts_at, Rental.id)))
 
@@ -144,8 +135,6 @@ def ics(db: Session, member: User, host: str, *, now: datetime | None = None) ->
         summary = thing.name
         if b.destination:
             summary += en.ICS_GOING_TO.format(destination=b.destination)
-        if b.ends_at is None and b.returned_at is None:
-            summary += en.ICS_OPEN
         description = [b.note] if b.note else []
         description.append(en.ICS_RENTED_IN)
         changed = b.updated_at or b.created_at
@@ -156,7 +145,7 @@ def ics(db: Session, member: User, host: str, *, now: datetime | None = None) ->
             f"DTSTAMP:{_utc(now)}",
             f"LAST-MODIFIED:{_utc(changed)}",
             f"DTSTART:{_utc(b.starts_at)}",
-            f"DTEND:{_utc(_shown_end(b, now))}",
+            f"DTEND:{_utc(b.blocks_until)}",
             f"SUMMARY:{_escape(summary)}",
             f"DESCRIPTION:{_escape(chr(10).join(description))}",
         ]

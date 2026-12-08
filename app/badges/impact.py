@@ -14,7 +14,7 @@ Badges reward taking part, never using more. A badge rule
 only names community.yaml accepts (`BadgeCounter`):
 
 - `ledger_entries`, `ledger_days_in_a_row`: Resources (app/resources/contributions.py).
-- `rentals_honoured`: Rentals (app/rentals/contributions.py).
+- `rentals_honoured`: rentals that took place, Rentals (app/rentals/contributions.py).
 - `votes`: not counted yet.
 
 A counter no installed feature counts shows as "not counted yet" and is never
