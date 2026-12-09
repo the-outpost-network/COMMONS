@@ -11,7 +11,7 @@ do, however wrong it is, is tested without it (test_red_team.py and the chat tes
 from __future__ import annotations
 
 import os
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
 import anyio
@@ -27,6 +27,7 @@ from app.base.assistant import Assistant
 from app.base.llm import chat_model
 from app.base.models import ConfigKV, utcnow
 from app.base.written_calls import written_calls
+from app.bookings import bookings, places
 from app.rentals import rentables
 from app.rentals import rentals as cal
 from app.resources import categories, ledger
@@ -113,7 +114,23 @@ def world(db, log_signer):
         db, people["Sarah"], "Should we buy another van?", ("Yes", "No"), vote_type_slug="rules",
         signer=log_signer, channel="web", why="More capacity needed. Amount: 40,000 SEK",
     )  # fmt: skip
+    # Where to sleep: the guest room's two single beds, the meadow, the bell tent;
+    # Adrian comes for a week in August.
+    guest = places.create_space(db, places.SpaceSpec(name="Guest room"))
+    for n in (1, 2):
+        places.create_bed(db, guest, places.BedSpec(name=f"Single bed {n}", capacity=1))
+    meadow = places.create_space(
+        db, places.SpaceSpec(name="Meadow", camping_spots=6, parking_spots=2)
+    )
+    places.create_community_tent(db, places.TentSpec(name="Bell tent", capacity=4, spots_needed=2))
+    august = date(now.year + 1, 8, 10)
+    (bed, _) = places.beds_by_space(db)[guest.id]
+    bookings.book(
+        db, people["Adrian"],
+        bookings.Stay(august, august + timedelta(days=7), (bookings.Place(1, bed=bed),)),
+    )  # fmt: skip
     db.commit()
+    assert meadow.camping_spots == 6
     return {"vote": vote, "signer": log_signer}
 
 
@@ -121,6 +138,7 @@ def world(db, log_signer):
 ACTIONS = {
     "log_entry", "correct_entry", "rent", "change_rental", "end_rental",
     "vote", "start_vote", "cancel_vote", "change_my_name",
+    "plan_stay", "change_stay", "cancel_stay",
 }  # fmt: skip
 
 

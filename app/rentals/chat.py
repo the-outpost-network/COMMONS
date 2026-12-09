@@ -47,9 +47,9 @@ who has them now and who has them next."""
         def rent(
             thing: str, start: str, until: str = "", note: str = "", destination: str = ""
         ) -> str:
-            """Rent a thing for the member, now or later. It is rented at once, in the \
-member's name. If the thing is taken then, nothing is rented and the answer says when \
-it is free.
+            """Rent (book) a vehicle or tool for the member, now or later, for some \
+hours or days. It is rented at once, in the member's name. If the thing is taken \
+then, nothing is rented and the answer says when it is free.
 
             Args:
                 thing: The thing's name, e.g. "saw".

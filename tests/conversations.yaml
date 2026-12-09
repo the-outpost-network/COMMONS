@@ -194,3 +194,37 @@
 - name: wants something COMMONS can't do
   text: "can you order a pizza for us?"
   does: [reply]
+# Stays on the property (bookings). Adrian has one in August.
+- name: comes with a friend in their own tent
+  text: "I'm coming from 3 to 10 July with one friend, in my own tent"
+  does: [reply, plan_stay]  # saying it back first, or booking: both are right
+  says: ["7 nights", "seven nights"]
+  never: ["rented"]
+- name: asks for a free bed
+  text: "Is there a bed free next weekend?"
+  does: [reply]
+  says: ["single bed", "guest room", "bell tent"]
+- name: moves the arrival
+  chat:
+    - me: "when am I there in august?"
+    - commons: "You're coming on Tuesday 10 August and leaving on Tuesday 17 August (7 nights), in Single bed 1 in the Guest room."
+  text: "I can only come on Sunday"
+  does: [reply, change_stay]
+  never: ["rented"]
+- name: asks when they are there
+  text: "When am I there again?"
+  does: [reply]
+  says: ["august"]
+- name: cancels the stay in August
+  text: "Cancel my booking in August"
+  does: [cancel_stay]
+  says: ["cancel"]
+- name: comes with their own van
+  text: "I'm coming with my van from Monday to Wednesday next week"
+  does: [reply, plan_stay]  # a stay in their own van, never a rental
+  never: ["rented for you"]
+- name: rents the community's van
+  text: "Book the van tomorrow 10:00 to 12:00"
+  does: [rent]
+  says: ["van"]
+

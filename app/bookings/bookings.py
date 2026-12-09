@@ -120,6 +120,28 @@ def get(db: Session, booking_id: int) -> Booking | None:
     return db.get(Booking, booking_id)
 
 
+def of_member(db: Session, member: User) -> list[Booking]:
+    """The member's bookings, the latest stay first."""
+    return list(
+        db.scalars(
+            select(Booking)
+            .where(Booking.user_id == member.id)
+            .order_by(Booking.arrives_on.desc(), Booking.id.desc())
+        )
+    )
+
+
+def place_name(place: BookingPlace) -> str:
+    """Where some of a booking's people sleep: "Bunk 1 in the Guest room"."""
+    space = place.space_of
+    if place.bed is not None:
+        return en.BOOKING_BED_NAME.format(bed=place.bed.name, space=space.name)
+    sleeps_in = place.tent or place.van
+    if sleeps_in is None:
+        return space.name
+    return en.BOOKING_ON_SPACE.format(name=sleeps_in.name, space=space.name)
+
+
 def _holding(first: date, last_exclusive: date):
     """Bookings that hold places on any night from `first` up to `last_exclusive`."""
     return (

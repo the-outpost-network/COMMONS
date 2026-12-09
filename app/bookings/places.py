@@ -1,9 +1,11 @@
-"""Places to sleep: spaces with their spots, the beds in them and the community's tents.
+"""Places to sleep: spaces with their spots, the beds in them, the community's tents,
+and the tents and vans members bring.
 
-The one place their rules live; the settings page (app/bookings/admin_places.py) goes
-through here. Names are unique where people choose between them: a space among the
-active spaces, a bed among the active beds of its space, a tent among the
-community's active tents.
+The one place their rules live; the settings page (app/bookings/admin_places.py) and
+booking on the web and in chat go through here. Names are unique where people choose
+between them: a space among the active spaces, a bed among the active beds of its
+space, a tent among the community's active tents, a member's own tent or van among
+theirs.
 """
 
 from __future__ import annotations
@@ -19,8 +21,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.base import community
-from app.base.models import Space, utcnow
-from app.bookings.models import MOST_PEOPLE, MOST_SPOTS, Bed, Tent
+from app.base.models import Space, User, utcnow
+from app.bookings.models import MOST_PEOPLE, MOST_SPOTS, Bed, Tent, Van
+from app.bookings.permissions import BOOK
 from app.i18n import en
 
 SLUG_RE = re.compile(r"^[a-z][a-z0-9-]{1,39}$")
@@ -65,6 +68,15 @@ class TentSpec(Spec):
     spots_needed: Annotated[int, Field(ge=1, le=MOST_SPOTS)] = 1
 
 
+class OwnSpec(Spec):
+    """A member's own tent or van; a van takes one parking spot."""
+
+    kind: Annotated[str, Field(pattern="^(tent|van)$")]
+    name: Name
+    capacity: People
+    spots_needed: Annotated[int, Field(ge=1, le=MOST_SPOTS)] = 1
+
+
 # --- reading -------------------------------------------------------------------
 
 
@@ -92,6 +104,33 @@ def community_tents(db: Session) -> list[Tent]:
             .order_by(Tent.archived_at.is_not(None), Tent.name)
         )
     )
+
+
+def own_tents(db: Session, member: User) -> list[Tent]:
+    return list(
+        db.scalars(
+            select(Tent)
+            .where(Tent.owner_id == member.id, Tent.archived_at.is_(None))
+            .order_by(Tent.id)
+        )
+    )
+
+
+def own_vans(db: Session, member: User) -> list[Van]:
+    return list(
+        db.scalars(
+            select(Van).where(Van.owner_id == member.id, Van.archived_at.is_(None)).order_by(Van.id)
+        )
+    )
+
+
+def camping_spaces(db: Session) -> list[Space]:
+    """Active spaces with room for tents or vans."""
+    return [
+        s
+        for s in spaces(db)
+        if s.archived_at is None and (s.camping_spots > 0 or s.parking_spots > 0)
+    ]
 
 
 def get_space(db: Session, space_id: int) -> Space | None:
@@ -310,3 +349,28 @@ def _delete(db: Session, table: type[Bed] | type[Tent], row_id: int, name: str) 
     except IntegrityError as e:
         raise HasHistory(en.PLACES_HAS_HISTORY.format(name=name)) from e
     db.expire_all()
+
+
+# --- what members bring ---------------------------------------------------------------
+
+
+def add_own(db: Session, member: User, spec: OwnSpec) -> Tent | Van:
+    """A tent or van the member brings, to book now and again next time."""
+    if not member.may(BOOK):
+        raise PlacesError(en.BOOKING_NOT_ALLOWED)
+    mine = own_tents(db, member) if spec.kind == "tent" else own_vans(db, member)
+    if any(o.name.casefold() == spec.name.casefold() for o in mine):
+        raise PlacesError(en.BOOKING_OWN_NAME_TAKEN.format(name=spec.name), "name")
+    if spec.kind == "tent":
+        brought: Tent | Van = Tent(
+            property_id=community.main_property(db).id,
+            owner_id=member.id,
+            name=spec.name,
+            capacity=spec.capacity,
+            spots_needed=spec.spots_needed,
+        )
+    else:
+        brought = Van(owner_id=member.id, name=spec.name, capacity=spec.capacity)
+    db.add(brought)
+    db.flush()
+    return brought

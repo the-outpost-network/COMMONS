@@ -16,6 +16,7 @@ from app.badges.models import MemberBadge
 from app.base import community, decision_log
 from app.base.db import make_engine, make_sessionmaker, upgrade_database
 from app.base.models import ConfigKV, User
+from app.bookings import places
 from app.notifications.models import Notification
 from app.rentals.models import Rentable, Rental
 from app.resources import categories, ledger
@@ -391,3 +392,13 @@ def test_makefile_only_ever_drops_the_demo_database():
     drops = [line for line in makefile.splitlines() if "DROP DATABASE" in line]
     assert len(drops) == 1
     assert "DROP DATABASE IF EXISTS commons_demo;" in drops[0]
+
+
+def test_there_are_beds_a_meadow_and_a_tent_to_book(seeded):
+    with make_sessionmaker(seeded)() as db:
+        beds = [b.name for row in places.beds_by_space(db).values() for b in row]
+        meadow = [(s.name, s.camping_spots) for s in places.camping_spaces(db)]
+        tents = [t.name for t in places.community_tents(db)]
+    assert beds == ["Single bed 1", "Single bed 2"]
+    assert meadow == [("Meadow", 8)]
+    assert tents == ["Bell tent"]

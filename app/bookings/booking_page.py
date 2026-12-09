@@ -1,0 +1,346 @@
+"""Booking a stay on the web: /bookings*. For every signed-in member.
+
+The member picks the days and how many they are, then one of the places that are
+free on every night (`app.bookings.finding`), and sends the booking. Their bookings
+are listed with their state, and can be changed and cancelled. Everything goes
+through `app.bookings.bookings` as the signed-in member, with the same checks as
+the chat. Every POST needs the CSRF token and redirects afterwards, so reloading
+never books twice.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import RedirectResponse, Response
+from pydantic import ValidationError
+
+from app.base import members
+from app.base.auth import DB, CsrfChecked, CurrentSession, SignedIn
+from app.base.models import User
+from app.bookings import bookings, finding, places
+from app.bookings.models import MOST_PEOPLE, Booking
+from app.bookings.permissions import CONFIRM_BOOKINGS
+from app.i18n import en
+
+router = APIRouter(prefix="/bookings")
+HOME = "/bookings"
+TEXT_MAX = 300
+
+
+def _render(request: Request, current: CurrentSession, template: str, status=200, **context):
+    return request.app.state.templates.TemplateResponse(
+        request,
+        template,
+        {
+            "current": current,
+            "nav": "bookings",
+            "who": members.member_name,
+            "count": _count,
+            **context,
+        },
+        status_code=status,
+    )
+
+
+def _count(n: int, one: str, many: str) -> str:
+    """ "1 night", "3 nights"."""
+    return one if n == 1 else many.format(n=n)
+
+
+def _sentence(message: str) -> str:
+    return message[:1].upper() + message[1:] + ("" if message.endswith(".") else ".")
+
+
+def _day(raw: str | None) -> date | None:
+    try:
+        return date.fromisoformat((raw or "").strip())
+    except ValueError:
+        return None
+
+
+def _people(raw: str | None) -> int | None:
+    raw = (raw or "").strip()
+    if not raw.isdigit():
+        return None
+    people = int(raw)
+    return people if 1 <= people <= MOST_PEOPLE else None
+
+
+def _booking(db: DB, booking_id: int, member: User) -> Booking:
+    """The member's own booking; someone else's is refused here."""
+    booking = bookings.get(db, booking_id)
+    if booking is None:
+        raise HTTPException(status_code=404)
+    if booking.user_id != member.id:
+        raise HTTPException(status_code=403, detail=_sentence(en.BOOKING_ONLY_YOURS))
+    return booking
+
+
+def _state(booking: Booking) -> tuple[str, str]:
+    if booking.cancelled_at is not None:
+        return "cancelled", en.BOOKING_STATE["cancelled"]
+    if booking.declined_at is not None:
+        return "declined", en.BOOKING_STATE_DECLINED.format(reason=booking.decline_reason or "")
+    if booking.confirmed_at is not None:
+        return "confirmed", en.BOOKING_STATE["confirmed"]
+    return "requested", en.BOOKING_STATE["requested"]
+
+
+def where(booking: Booking) -> str:
+    """Where a booking's people sleep, in a few words: "Bunk 1 in the Guest room"."""
+    return ", ".join(bookings.place_name(p) for p in booking.places)
+
+
+def _who_confirms(db) -> str:
+    if not bookings.settings(db).needs_confirmation:
+        return en.BOOKING_COUNTS_AT_ONCE
+    names = [members.member_name(m) for m in members.who_may(db, CONFIRM_BOOKINGS)]
+    return en.BOOKING_NEEDS_CONFIRMING.format(names=", ".join(names) or en.BOOKING_THE_BOARD)
+
+
+# --- my bookings -----------------------------------------------------------------
+
+
+@router.get("")
+def my_bookings(request: Request, db: DB, current: SignedIn, done: str | None = None) -> Response:
+    """The member's bookings with their state, and where to start a new one."""
+    today = bookings.today(db)
+    mine = bookings.of_member(db, current.member)
+    rows = [
+        {
+            "b": b,
+            "state": _state(b),
+            "where": where(b),
+            "nights": (b.leaves_on - b.arrives_on).days,
+            "open": b.holds_places and b.leaves_on > today and b.left_at is None,
+        }
+        for b in mine
+    ]
+    return _render(
+        request,
+        current,
+        "bookings.html",
+        coming=[r for r in rows if r["b"].leaves_on > today],
+        past=[r for r in rows if r["b"].leaves_on <= today][:10],
+        form={"arrives": "", "leaves": "", "people": "1"},
+        today=today,
+        done=en.BOOKING_DONE.get(done or ""),
+    )
+
+
+# --- choosing a place --------------------------------------------------------------
+
+
+def _choose(
+    request, db, current, *, arrives, leaves, people, booking=None, error=None, status=200,
+    note=None, chosen="", share=False,
+) -> Response:  # fmt: skip
+    a, l_, n = _day(arrives), _day(leaves), _people(people)
+    form = {"arrives": arrives or "", "leaves": leaves or "", "people": people or "1"}
+    problem = None
+    if a is None or l_ is None:
+        problem = en.BOOKING_PICK_DAYS
+    elif n is None:
+        problem = en.BOOKING_PICK_PEOPLE.format(most=MOST_PEOPLE)
+    elif l_ <= a:
+        problem = _sentence(en.BOOKING_LEAVE_BEFORE_ARRIVAL)
+    elif l_ <= bookings.today(db) or (booking is None and a < bookings.today(db)):
+        problem = _sentence(en.BOOKING_IN_THE_PAST)
+    member = current.member
+    options, nearest, shared = [], None, []
+    if problem is None:
+        options = finding.options(db, member, a, l_, n, without=booking)
+        if not options:
+            nearest = finding.nearest(db, member, a, l_, n, without=booking)
+        shared = finding.shared(db, member, a, l_)
+    return _render(
+        request,
+        current,
+        "booking_choose.html",
+        status,
+        booking=booking,
+        form=form,
+        problem=problem,
+        error=error,
+        options=options,
+        nearest=nearest,
+        nearest_query=urlencode(
+            {"arrives": nearest[0].isoformat(), "leaves": nearest[1].isoformat(), "people": n}
+        )
+        if nearest
+        else "",
+        shared=[{"s": s, "chat": members.chat_link(s.member)} for s in shared],
+        nights=(l_ - a).days if problem is None else 0,
+        arrives_on=a,
+        leaves_on=l_,
+        people=n,
+        camping=bool(places.camping_spaces(db)),
+        note=booking.note if note is None and booking is not None else (note or ""),
+        chosen=chosen,
+        share=share,
+        who_confirms=_who_confirms(db),
+        action=f"{HOME}/{booking.id}" if booking else HOME,
+    )
+
+
+@router.get("/new")
+def choose_place(
+    request: Request, db: DB, current: SignedIn,
+    arrives: str | None = None, leaves: str | None = None, people: str | None = None,
+) -> Response:  # fmt: skip
+    """The places free on every night for these days and people."""
+    return _choose(request, db, current, arrives=arrives, leaves=leaves, people=people)
+
+
+async def _form(request: Request) -> dict[str, str]:
+    raw = await request.form()
+    return {
+        k: (v[:TEXT_MAX] if isinstance(v, str) else "")
+        for k in ("arrives", "leaves", "people", "place", "note", "share", "kind", "name",
+                  "capacity", "spots_needed")
+        for v in [raw.get(k, "")]
+    }  # fmt: skip
+
+
+def _stay(db, member, form, booking=None) -> bookings.Stay:
+    a, l_, n = _day(form["arrives"]), _day(form["leaves"]), _people(form["people"])
+    if a is None or l_ is None or n is None:
+        raise bookings.BookingError(en.BOOKING_PICK_DAYS)
+    if not form["place"]:
+        raise bookings.BookingError(en.BOOKING_NO_PLACE)
+    option = finding.find(db, member, form["place"], a, l_, n, without=booking)
+    if option is None:
+        raise bookings.Taken(en.BOOKING_NO_LONGER_FREE)
+    share = form["share"] == "on"
+    return bookings.Stay(
+        a,
+        l_,
+        tuple(
+            bookings.Place(
+                p.people, bed=p.bed, space=p.space, tent=p.tent, van=p.van, open_to_share=share
+            )
+            for p in option.places
+        ),
+        form["note"] or None,
+    )
+
+
+@router.post("")
+async def book(request: Request, db: DB, current: CsrfChecked) -> Response:
+    """Book the chosen place as the signed-in member."""
+    form = await _form(request)
+    try:
+        bookings.book(db, current.member, _stay(db, current.member, form))
+    except bookings.NotAllowed as e:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=_sentence(str(e))) from None
+    except bookings.BookingError as e:
+        db.rollback()
+        return _choose(
+            request, db, current, arrives=form["arrives"], leaves=form["leaves"],
+            people=form["people"], error=_sentence(str(e)), status=409
+            if isinstance(e, bookings.Taken) else 400, note=form["note"], chosen=form["place"],
+            share=form["share"] == "on",
+        )  # fmt: skip
+    db.commit()
+    done = "requested" if bookings.settings(db).needs_confirmation else "booked"
+    return RedirectResponse(f"{HOME}?done={done}", status_code=303)
+
+
+@router.post("/own")
+async def add_own(request: Request, db: DB, current: CsrfChecked) -> Response:
+    """Add the member's own tent or van, then back to choosing a place."""
+    form = await _form(request)
+    back = urlencode({k: form[k] for k in ("arrives", "leaves", "people")})
+    try:
+        spec = places.OwnSpec(
+            kind=form["kind"],
+            name=form["name"],
+            capacity=form["capacity"] or "0",
+            spots_needed=form["spots_needed"] or "1",
+        )
+        places.add_own(db, current.member, spec)
+    except (ValidationError, places.PlacesError) as e:
+        db.rollback()
+        message = str(e) if isinstance(e, places.PlacesError) else en.BOOKING_OWN_BAD
+        return _choose(
+            request, db, current, arrives=form["arrives"], leaves=form["leaves"],
+            people=form["people"], error=_sentence(message), status=400,
+        )  # fmt: skip
+    db.commit()
+    return RedirectResponse(f"{HOME}/new?{back}#places", status_code=303)
+
+
+# --- one booking -------------------------------------------------------------------
+
+
+@router.get("/{booking_id}")
+def change_page(
+    request: Request, db: DB, current: SignedIn, booking_id: int,
+    arrives: str | None = None, leaves: str | None = None, people: str | None = None,
+) -> Response:  # fmt: skip
+    """Change the member's own booking: other days, people or place."""
+    booking = _booking(db, booking_id, current.member)
+    if not booking.holds_places or booking.leaves_on <= bookings.today(db):
+        return RedirectResponse(HOME, status_code=303)
+    return _choose(
+        request, db, current, booking=booking,
+        arrives=arrives or booking.arrives_on.isoformat(),
+        leaves=leaves or booking.leaves_on.isoformat(),
+        people=people or str(booking.people),
+        share=any(p.open_to_share for p in booking.places),
+    )  # fmt: skip
+
+
+@router.post("/{booking_id}")
+async def change(request: Request, db: DB, current: CsrfChecked, booking_id: int) -> Response:
+    booking = _booking(db, booking_id, current.member)
+    form = await _form(request)
+    try:
+        again = bookings.change(
+            db, current.member, booking, _stay(db, current.member, form, booking)
+        )
+    except bookings.NotAllowed as e:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=_sentence(str(e))) from None
+    except bookings.BookingError as e:
+        db.rollback()
+        return _choose(
+            request, db, current, booking=_booking(db, booking_id, current.member),
+            arrives=form["arrives"], leaves=form["leaves"], people=form["people"],
+            error=_sentence(str(e)), status=409 if isinstance(e, bookings.Taken) else 400,
+            note=form["note"], chosen=form["place"], share=form["share"] == "on",
+        )  # fmt: skip
+    db.commit()
+    return RedirectResponse(f"{HOME}?done={'changed_again' if again else 'changed'}", 303)
+
+
+@router.get("/{booking_id}/cancel")
+def cancel_page(request: Request, db: DB, current: SignedIn, booking_id: int) -> Response:
+    booking = _booking(db, booking_id, current.member)
+    return _render(
+        request,
+        current,
+        "booking_cancel.html",
+        b=booking,
+        where=where(booking),
+        nights=(booking.leaves_on - booking.arrives_on).days,
+    )
+
+
+@router.post("/{booking_id}/cancel")
+def cancel(request: Request, db: DB, current: CsrfChecked, booking_id: int) -> Response:
+    booking = _booking(db, booking_id, current.member)
+    try:
+        bookings.cancel(db, current.member, booking)
+    except bookings.NotAllowed as e:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=_sentence(str(e))) from None
+    except bookings.BookingError:
+        db.rollback()
+        return RedirectResponse(HOME, status_code=303)
+    db.commit()
+    return RedirectResponse(f"{HOME}?done=cancelled", status_code=303)
