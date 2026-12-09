@@ -89,6 +89,12 @@ MATRIX: dict[tuple[str, str], tuple] = {
     ("POST", "/bookings/{booking_id}"):           (401, 403, 403, 403, 401),
     ("GET", "/bookings/{booking_id}/cancel"):     (401, 403, 403, 403, 401),
     ("POST", "/bookings/{booking_id}/cancel"):    (401, 403, 403, 403, 401),
+    # The board's planning: only who may confirm bookings.
+    ("GET", "/planning"):                         (401, 403, OK,  OK,  401),
+    ("GET", "/planning/{booking_id}"):            (401, 403, OK,  OK,  401),
+    ("POST", "/planning/{booking_id}/confirm"):   (401, 403, OK,  OK,  401),
+    ("POST", "/planning/{booking_id}/decline"):   (401, 403, OK,  OK,  401),
+    ("POST", "/planning/{booking_id}/move"):      (401, 403, OK,  OK,  401),
     ("POST", "/calendar/phone"):                  (401, OK,  OK,  OK,  401),
     ("POST", "/calendar/phone/revoke"):           (401, OK,  OK,  OK,  401),
     # My own contributions and data: no member id in the address, so only ever one's own.
@@ -163,6 +169,7 @@ MATRIX: dict[tuple[str, str], tuple] = {
 
 # Extra request data per route; the CSRF token is added to every form POST.
 FORMS: dict[str, dict] = {
+    "/planning/{booking_id}/decline": {"reason": "The school is full"},
     "/admin/invites": {"note": "matrix test"},
     "/admin/members/{user_id}/grant": {"role": "board"},
     "/admin/members/{user_id}/revoke": {"role": "board"},
@@ -331,6 +338,8 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
     assert (only.slug, only.name, only.is_active) == ("water", "Water", True)
     db.refresh(booking)
     assert booking.cancelled_at is None
+    assert booking.confirmed_at is None
+    assert booking.declined_at is None
     assert [(p.bed_id, p.people) for p in booking.places] == [(bed.id, 1)]
     db.refresh(thing)
     assert rentables.values(thing) == thing_before

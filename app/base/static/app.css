@@ -626,3 +626,32 @@ textarea.inp { max-width: none; font-family: inherit; resize: vertical; }
 .history-rows td:last-child { white-space: normal; min-width: 12ch; }
 /* A list of choices, one per line (places to sleep). */
 .choices.stacked { flex-direction: column; align-items: flex-start; border: 0; padding: 0; margin: 0; }
+
+/* The board's planning (/planning): a week of nights; one night at a time on a phone. */
+.plan-requests { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.plan-requests > li { display: flex; flex-direction: column; gap: var(--s-1); padding: var(--s-3) 0; border-bottom: 1px solid var(--c-line); }
+.plan-requests > li:last-child { border-bottom: none; }
+details.decline > summary { list-style: none; }
+details.decline > summary::-webkit-details-marker { display: none; }
+details.decline[open] { flex-basis: 100%; }
+details.decline .form { margin-top: var(--s-2); }
+.plan-grid table { min-width: 720px; }
+.plan-grid th, .plan-grid td { border-left: 1px solid var(--c-line); vertical-align: top; }
+.plan-grid th:first-child { border-left: none; min-width: 11ch; white-space: normal; }
+.plan-grid th.today { color: var(--c-ink); background: var(--c-accent); }
+.plan-grid tr.people td { background: var(--c-surface-soft); }
+.plan-grid tr.group th { padding-top: var(--s-4); color: var(--c-ink); font-size: var(--fs-md); border-left: none; }
+.plan-grid tr.spots td { color: var(--c-ink-muted); font-size: var(--fs-sm); }
+.stayer { display: block; text-decoration: none; padding: 2px 6px; margin: 1px 0; border-radius: var(--r); background: var(--c-brand-soft); font-size: var(--fs-sm); }
+.stayer.asking { background: var(--c-surface); border: 1.5px dashed var(--c-accent-edge); }
+.full { color: var(--c-error-ink); font-weight: 600; }
+.plan-day { display: none; flex-direction: column; gap: var(--s-3); }
+.plan-day nav { justify-content: space-between; flex-wrap: nowrap; }
+.plan-day h4 { margin: var(--s-2) 0 0; font-size: var(--fs-md); }
+.plan-day ul { list-style: none; margin: 0; padding: 0; }
+.plan-day li { display: flex; justify-content: space-between; gap: var(--s-3); padding: var(--s-2) 0; border-bottom: 1px solid var(--c-line); }
+.plan-day li > span:last-child { text-align: right; }
+@media (max-width: 640px) {
+  .plan-grid, .plan-week-nav { display: none; }
+  .plan-day { display: flex; }
+}

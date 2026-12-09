@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% macro stayer(s) %}<a class="stayer{{ ' asking' if s.requested }}" href="/planning/{{ s.booking_id }}">{{ s.name }}{% if s.people > 1 %} ×{{ s.people }}{% endif %}{% if s.where %} <span class="small muted">{{ s.where }}</span>{% endif %}{% if s.requested %} <span class="sr">{{ en.PLAN_REQUEST_MARK }}</span>{% endif %}</a>{% endmacro %}
+{% macro cell(row, night) %}
+  {% if row.kind == "spots" %}
+    {% set used = row.used[night] %}<span class="{{ 'full' if used >= row.spots }}">{{ en.PLAN_SPOTS_USED.format(used=used, spots=row.spots) }}</span>
+  {% else %}
+    {% for s in row.cells.get(night, []) %}{{ stayer(s) }}{% else %}<span class="faint">{{ en.PLAN_FREE }}</span>{% endfor %}
+  {% endif %}
+{% endmacro %}
+{% block content %}
+  <section class="page-head"><div>
+    <h1 class="page-title">{{ en.PLAN_TITLE }}</h1>
+    <p class="intro">{{ en.PLAN_INTRO }}</p>
+  </div></section>
+  {% if done %}<div class="ok-box" role="status">{{ done }}</div>{% endif %}
+
+  <section class="card" aria-labelledby="h-requests">
+    <div class="sect-h"><h2 id="h-requests">{{ en.PLAN_REQUESTS }}</h2></div>
+    {% if requests %}
+    <ul class="plan-requests">
+    {% for r in requests %}
+      <li>
+        <div><strong>{{ who(r.b.member) if r.b.member else en.PLAN_SOMEONE }}</strong> ·
+          {{ en.BOOKINGS_DAYS.format(arrives=r.b.arrives_on, leaves=r.b.leaves_on) }}
+          <span class="small muted">{{ count(r.nights, en.BOOKINGS_ONE_NIGHT, en.BOOKINGS_N_NIGHTS) }} · {{ count(r.b.people, en.BOOKINGS_ONE_PERSON, en.BOOKINGS_N_PEOPLE) }}</span></div>
+        <div>{{ r.where }}{% if r.b.note %} <span class="small muted">“{{ r.b.note }}”</span>{% endif %}</div>
+        <div class="actions">
+          <form method="post" action="/planning/{{ r.b.id }}/confirm">
+            <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+            <button class="btn sm" type="submit">{{ en.PLAN_CONFIRM }}</button>
+          </form>
+          <details class="decline">
+            <summary class="btn sm secondary">{{ en.PLAN_DECLINE }}</summary>
+            <form class="form" method="post" action="/planning/{{ r.b.id }}/decline">
+              <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+              <div class="field"><label for="reason-{{ r.b.id }}">{{ en.PLAN_REASON }}</label>
+                <input class="inp" id="reason-{{ r.b.id }}" name="reason" maxlength="200" required autocomplete="off">
+                <span class="hint">{{ en.PLAN_REASON_HINT }}</span></div>
+              <div class="actions"><button class="btn sm danger" type="submit">{{ en.PLAN_DECLINE }}</button></div>
+            </form>
+          </details>
+          <a class="small" href="/planning/{{ r.b.id }}">{{ en.PLAN_OPEN }}</a>
+        </div>
+      </li>
+    {% endfor %}
+    </ul>
+    {% else %}<span class="empty">{{ en.PLAN_NO_REQUESTS }}</span>{% endif %}
+  </section>
+
+  <section class="card" aria-labelledby="h-week">
+    <div class="sect-h">
+      <h2 id="h-week">{{ en.PLAN_WEEK.format(first=first) }}</h2>
+      <nav class="actions plan-week-nav" aria-label="{{ en.PLAN_WEEK.format(first=first) }}">
+        <a class="btn sm secondary" href="/planning?start={{ before }}">{{ en.PLAN_EARLIER }}</a>
+        {% if first != today %}<a class="btn sm secondary" href="/planning">{{ en.PLAN_TODAY }}</a>{% endif %}
+        <a class="btn sm secondary" href="/planning?start={{ after }}">{{ en.PLAN_LATER }}</a>
+      </nav>
+    </div>
+    {% if not plan.groups %}<span class="empty">{{ en.PLAN_NO_PLACES }}</span>{% else %}
+
+    <div class="table-wrap plan-grid"><table>
+      <thead>
+        <tr><th scope="col">{{ en.PLAN_PLACE }}</th>
+        {% for n in plan.nights %}<th scope="col" class="{{ 'today' if n.night == today }}">{{ n.night.strftime("%a %-d") }}</th>{% endfor %}</tr>
+        <tr class="people"><th scope="row">{{ en.PLAN_PEOPLE }}</th>
+        {% for n in plan.nights %}<td><strong>{{ n.confirmed }}</strong>{% if n.requested %} <span class="small muted">{{ en.PLAN_ASKING.format(n=n.requested) }}</span>{% endif %}</td>{% endfor %}</tr>
+      </thead>
+      {% for g in plan.groups %}
+      <tbody>
+        <tr class="group"><th scope="rowgroup" colspan="{{ plan.nights|length + 1 }}">{{ g.title }}</th></tr>
+        {% for row in g.rows %}
+        <tr class="{{ row.kind }}"><th scope="row">{{ row.label }}{% if row.detail %} <span class="small muted">{{ row.detail }}</span>{% endif %}</th>
+          {% for n in plan.nights %}<td>{{ cell(row, n.night) }}</td>{% endfor %}</tr>
+        {% endfor %}
+      </tbody>
+      {% endfor %}
+    </table></div>
+
+    {% set night = plan.nights[0] %}
+    <div class="plan-day">
+      <nav class="actions" aria-label="{{ en.PLAN_NIGHT.format(night=night.night) }}">
+        <a class="btn sm secondary" href="/planning?start={{ day_before }}" aria-label="{{ en.PLAN_EARLIER }}">←</a>
+        <h3 class="h3">{{ en.PLAN_NIGHT.format(night=night.night) }}</h3>
+        <a class="btn sm secondary" href="/planning?start={{ day_after }}" aria-label="{{ en.PLAN_LATER }}">→</a>
+      </nav>
+      <p>{{ en.PLAN_PEOPLE }}: <strong>{{ night.confirmed }}</strong>{% if night.requested %} <span class="muted">{{ en.PLAN_ASKING.format(n=night.requested) }}</span>{% endif %}</p>
+      {% for g in plan.groups %}
+        <h4>{{ g.title }}</h4>
+        <ul>
+        {% for row in g.rows %}
+          <li><span>{{ row.label }}</span> <span>{{ cell(row, night.night) }}</span></li>
+        {% endfor %}
+        </ul>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </section>
+
+  {% if members %}
+  <section class="card" aria-labelledby="h-for">
+    <div class="sect-h"><h2 id="h-for">{{ en.PLAN_BOOK_FOR }}</h2></div>
+    <p class="muted">{{ en.PLAN_BOOK_FOR_INTRO }}</p>
+    <form class="form" method="get" action="/bookings/new" novalidate>
+      <div class="form-grid">
+        <label for="p-member">{{ en.PLAN_MEMBER }}</label>
+        <div class="field"><select class="inp" id="p-member" name="member" required>
+          {% for m in members %}<option value="{{ m.id }}">{{ who(m) }}</option>{% endfor %}
+        </select></div>
+        <label for="p-arrives">{{ en.BOOKINGS_ARRIVES }}</label>
+        <div class="field"><input class="inp" type="date" id="p-arrives" name="arrives" required></div>
+        <label for="p-leaves">{{ en.BOOKINGS_LEAVES }}</label>
+        <div class="field"><input class="inp" type="date" id="p-leaves" name="leaves" required></div>
+        <label for="p-people">{{ en.BOOKINGS_PEOPLE }}</label>
+        <div class="field"><input class="inp" type="number" inputmode="numeric" min="1" max="{{ most_people }}" id="p-people" name="people" value="1" required></div>
+      </div>
+      <div class="actions"><button class="btn secondary" type="submit">{{ en.BOOKINGS_FIND }}</button></div>
+    </form>
+  </section>
+  {% endif %}
+{% endblock %}

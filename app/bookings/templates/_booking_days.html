@@ -1,5 +1,6 @@
 {# The days and people of a stay, for the start page and "Other days". #}
 <form class="form" method="get" action="/bookings/new" novalidate>
+  {% if for_other %}<input type="hidden" name="member" value="{{ member.id }}">{% endif %}
   <div class="form-grid">
     <label for="f-arrives">{{ en.BOOKINGS_ARRIVES }}</label>
     <div class="field"><input class="inp" type="date" id="f-arrives" name="arrives" value="{{ form.arrives }}" required></div>

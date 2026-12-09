@@ -14,7 +14,8 @@ from `arrives_on` up to the night before `leaves_on`.
   places. Declining needs a reason. Declining or cancelling frees the places.
 - Changing the days, a place or adding people makes a confirmed booking a request
   again; fewer people or leaving earlier does not.
-- The board can book for another member.
+- The board can book for another member, and move a booking to another place for
+  the same days; the member is told.
 
 Two bookings at the same moment: the database refuses a member's second booking at
 the same time (`ex_booking_overlap`), and every place a booking takes is locked
@@ -50,8 +51,10 @@ from app.bookings.models import (
 )
 from app.bookings.permissions import BOOK, BOOK_FOR_OTHERS, CONFIRM_BOOKINGS
 from app.i18n import en
+from app.notifications import outbox
 
 SETTINGS_KEY = "bookings"
+MOVED = "booking.moved"
 MAX_AHEAD = timedelta(days=2 * 366)
 
 
@@ -486,6 +489,43 @@ def change(
 
     _write(db, booking, stay, apply)
     return again and not confirm_at_once
+
+
+def move(
+    db: Session,
+    actor: User,
+    booking: Booking,
+    new_places: tuple[Place, ...],
+    *,
+    now: datetime | None = None,
+) -> None:
+    """The board puts a booking's people somewhere else, for the same days.
+
+    It stays confirmed or a request, as it was: the board decided the new place.
+    Someone else's booking: they are told, with where they slept before.
+    """
+    now = now or utcnow()
+    _check_actor(actor, BOOK_FOR_OTHERS, en.BOOKING_NOT_FOR_OTHERS)
+    _still_holds(db, booking, now)
+    if booking.arrives_on < today(db, now):
+        raise BookingError(en.BOOKING_MOVE_STARTED)
+    stay = Stay(booking.arrives_on, booking.leaves_on, new_places, booking.note)
+    _check_stay(db, stay, booking.member)
+    before = ", ".join(place_name(p) for p in booking.places)
+
+    def apply() -> None:
+        booking.places = _place_rows(stay)
+
+    _write(db, booking, stay, apply)
+    if booking.user_id is not None and booking.user_id != actor.id:
+        outbox.queue(
+            db,
+            MOVED,
+            user=booking.user_id,
+            subject=("booking", booking.id),
+            details={"before": before, "by": actor.id},
+            now=now,
+        )
 
 
 def confirm(db: Session, actor: User, booking: Booking, *, now: datetime | None = None) -> None:

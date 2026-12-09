@@ -1,8 +1,13 @@
 {% extends "base.html" %}
 {% block content %}
   <section class="page-head">
+    {% if for_other %}
+    <div><a class="back" href="/planning">{{ en.PLAN_TITLE }}</a>
+      <h1 class="page-title">{{ en.BOOKING_FOR_TITLE.format(name=who(member)) }}</h1></div>
+    {% else %}
     <div><a class="back" href="/bookings">{{ en.BOOKINGS_TITLE }}</a>
       <h1 class="page-title">{{ en.BOOKING_CHANGE_TITLE if booking else en.BOOKING_CHOOSE_TITLE }}</h1></div>
+    {% endif %}
   </section>
   {% if problem %}
     <section class="card" aria-label="{{ en.BOOKING_OTHER_DAYS }}">
@@ -42,6 +47,7 @@
       <input type="hidden" name="arrives" value="{{ form.arrives }}">
       <input type="hidden" name="leaves" value="{{ form.leaves }}">
       <input type="hidden" name="people" value="{{ form.people }}">
+      {% if for_other %}<input type="hidden" name="member" value="{{ member.id }}">{% endif %}
       <fieldset class="choices stacked">
         <legend class="sr-only">{{ en.BOOKING_CHOOSE_TITLE }}</legend>
         {% for o in options %}
@@ -57,14 +63,14 @@
       <p class="subtle-box">{{ who_confirms }}</p>
       <div class="actions">
         <button class="btn" type="submit">{{ en.BOOKING_SAVE if booking else en.BOOKING_SEND }}</button>
-        <a class="btn secondary" href="/bookings">{{ en.BOOKING_CANCEL_NO if booking else en.BOOKINGS_CANCEL }}</a>
+        <a class="btn secondary" href="{{ '/planning' if for_other else '/bookings' }}">{{ en.BOOKING_CANCEL_NO if booking else en.BOOKINGS_CANCEL }}</a>
       </div>
     </form>
     {% else %}
       <p>{{ en.BOOKING_NOTHING_FREE }}</p>
       {% if nearest %}
         <p>{{ en.BOOKING_NEAREST.format(days=en.BOOKINGS_DAYS.format(arrives=nearest[0], leaves=nearest[1])) }}</p>
-        <a class="btn secondary" href="{{ '/bookings/' ~ booking.id if booking else '/bookings/new' }}?{{ nearest_query }}#places">{{ en.BOOKING_TRY_THOSE }}</a>
+        <a class="btn secondary" href="{{ '/bookings/' ~ booking.id if booking else '/bookings/new' }}?{{ nearest_query }}{{ '&member=' ~ member.id if for_other }}#places">{{ en.BOOKING_TRY_THOSE }}</a>
       {% else %}
         <p class="muted">{{ en.BOOKING_NOTHING_NEAR }}</p>
       {% endif %}
