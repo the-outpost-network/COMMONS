@@ -174,9 +174,7 @@ def test_an_empty_box_reports_nothing_rather_than_failing(report_module, clean_d
 def without_governance(engine):
     """A box from before the votes migrations."""
     with engine.begin() as connection:
-        connection.exec_driver_sql(
-            "DROP TABLE chat_notification, vote, proposal_option, proposal CASCADE"
-        )
+        connection.exec_driver_sql("DROP TABLE vote, proposal_option, proposal CASCADE")
 
 
 def test_governance_is_not_shown_as_zero_before_it_exists(report_module, box):

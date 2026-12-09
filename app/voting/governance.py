@@ -50,7 +50,6 @@ from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 from sqlalchemy import func, select, update
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.base import anchors, community, decision_log, features
@@ -58,7 +57,8 @@ from app.base.chain_verify import NO_DECISION, Result, tally  # noqa: F401  (re-
 from app.base.config import Settings
 from app.base.events import Event, publish
 from app.base.models import User, utcnow
-from app.notifications.models import ChatNotification
+from app.notifications import outbox
+from app.notifications.models import Notification
 from app.voting.models import (
     MAX_OPTIONS,
     MAX_THRESHOLD_PCT,
@@ -325,8 +325,10 @@ def closing_time(opens_at: datetime, days: int, tz: ZoneInfo) -> datetime:
 
 
 def _notify(db: Session, proposal: Proposal, kind: str, now: datetime) -> None:
-    """Queue the bot's message in the same transaction as the change it announces."""
-    db.add(ChatNotification(proposal_id=proposal.id, kind=kind, created_at=now))
+    """Queue a private message to everyone who may vote, in the same transaction as
+    the change it announces."""
+    for member in voters(db):
+        outbox.queue(db, f"vote.{kind}", user=member, subject=("proposal", proposal.id), now=now)
 
 
 def open_proposal(
@@ -653,18 +655,37 @@ def queue_reminders(
             due = due_reminder(rules, proposal.opens_at, proposal.closes_at, now, tz)
             if due is None:
                 continue
-            added = db.execute(
-                insert(ChatNotification)
-                .values(
-                    proposal_id=proposal.id,
-                    kind="reminder",
-                    reminder_minute=due.hour * 60 + due.minute,
-                    created_at=now,
+            minute = due.hour * 60 + due.minute
+            already = db.scalar(
+                select(Notification.id)
+                .where(
+                    Notification.kind == "vote.reminder",
+                    Notification.subject_kind == "proposal",
+                    Notification.subject_id == proposal.id,
+                    Notification.details["minute"].as_integer() == minute,
                 )
-                .on_conflict_do_nothing(constraint="uq_chat_notification_proposal_kind")
-                .returning(ChatNotification.id)
+                .limit(1)
             )
-            queued += added.first() is not None
+            if already is not None:
+                continue
+            voted = set(
+                db.scalars(
+                    select(Vote.user_id).where(
+                        Vote.proposal_id == proposal.id, Vote.superseded_at.is_(None)
+                    )
+                )
+            )
+            for member in voters(db):
+                if member.id not in voted:
+                    outbox.queue(
+                        db,
+                        "vote.reminder",
+                        user=member,
+                        subject=("proposal", proposal.id),
+                        details={"minute": minute},
+                        now=now,
+                    )
+            queued += 1
     return queued
 
 

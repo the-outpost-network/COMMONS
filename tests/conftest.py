@@ -603,3 +603,27 @@ def sign_in(client: TestClient, fake: FakeMatrix) -> httpx.Response:
     return client.get(
         "/auth/callback", params={"code": fake.grant(), "state": state}, follow_redirects=False
     )
+
+
+@pytest.fixture(autouse=True)
+def _send_at_any_hour(request, monkeypatch):
+    """Messages wait for the end of the quiet hours; tests run at any time of day."""
+    if request.node.get_closest_marker("quiet_hours") is None:
+        from app.notifications import outbox
+
+        monkeypatch.setattr(outbox, "quiet_hours", lambda db: ("00:00", "00:00"))
+
+
+def room_lines(db, kind: str | None = None) -> list[str]:
+    """The COMMONS room's lines as the bot would post them, quiet hours or not."""
+    from sqlalchemy import select
+
+    from app.notifications import feed
+    from app.notifications.models import Notification
+
+    q = select(Notification).where(Notification.user_id.is_(None)).order_by(Notification.id)
+    if kind is not None:
+        q = q.where(Notification.kind == kind)
+    known = feed.lines(db)
+    made = (feed.item(db, n, known.get(n.kind)) for n in db.scalars(q))
+    return [m["summary"] for m in made if m is not None]

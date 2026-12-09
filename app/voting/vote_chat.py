@@ -4,10 +4,11 @@ A ballot is accepted only in a direct chat with the bot, because in a group room
 message itself would reveal the choice. Voting goes through `governance.cast_vote`,
 exactly like the web, with channel `matrix`.
 
-Vote messages come from the `chat_notification` outbox, written by governance in
-the same transaction as the change. The bot fetches them over the internal API
-and confirms delivery, so a restart of the bot loses none. Code writes every fact
-in a message. The local model only adds one checked, neutral opening sentence.
+Vote messages are notifications, one per member, queued by governance in the same
+transaction as the change (app/notifications/outbox.py). The bot fetches them over
+the internal API and confirms delivery, so a restart of the bot loses none. Code
+writes every fact in a message. The local model adds one checked, neutral opening
+sentence, the same for everyone who gets that message.
 """
 
 from __future__ import annotations
@@ -27,11 +28,11 @@ from sqlalchemy.orm import Session
 from app.base import community_room, decision_log
 from app.base.models import DecisionLog, User
 from app.i18n import en
-from app.notifications import outbox
-from app.notifications.models import ChatNotification
-from app.notifications.outbox import Block, Bold, render
+from app.notifications import feed, outbox
+from app.notifications.models import Notification
+from app.notifications.outbox import DROP, WAIT, Block, Bold, render
 from app.voting import governance
-from app.voting.models import Proposal, ProposalMessage, Vote
+from app.voting.models import Proposal, Vote
 from app.voting.proposals import amount_text
 
 log = logging.getLogger("commons.vote_chat")
@@ -284,18 +285,27 @@ def _proposer(p: Proposal) -> str:
     return p.creator.display_name or p.creator.matrix_user_id.removeprefix("@").split(":", 1)[0]
 
 
-def _intro(n: ChatNotification) -> str:
-    return n.intro or en.VOTE_MSG_INTRO[n.kind]
+KINDS = ("vote.opened", "vote.reminder", "vote.closed", "vote.cancelled")
+TAPPABLE = ("vote.opened", "vote.reminder")
 
 
-def _invitation(db: Session, n: ChatNotification, p: Proposal, tz: ZoneInfo) -> list[Block]:
+def _short(n: Notification) -> str:
+    """ "vote.opened" -> "opened", as the texts are keyed."""
+    return n.kind.removeprefix("vote.")
+
+
+def _intro(n: Notification) -> str:
+    return n.details.get("intro") or en.VOTE_MSG_INTRO[_short(n)]
+
+
+def _invitation(db: Session, n: Notification, p: Proposal, tz: ZoneInfo) -> list[Block]:
     head = (
         en.VOTE_MSG_OPENED.format(id=p.id)
-        if n.kind == "opened"
+        if n.kind == "vote.opened"
         else en.VOTE_MSG_REMINDER.format(id=p.id, time=f"{p.closes_at.astimezone(tz):%H:%M}")
     )
     top: Block = [head, Bold(p.question), _intro(n)]
-    if n.kind == "reminder":
+    if n.kind == "vote.reminder":
         top.append(en.VOTE_CHAT_NOT_VOTED)
     amount = amount_text(p)
     type_name = governance.type_names(db).get(p.vote_type, p.vote_type)
@@ -313,7 +323,7 @@ def _invitation(db: Session, n: ChatNotification, p: Proposal, tz: ZoneInfo) -> 
     return [top, details, options, closes, [how]]
 
 
-def _result(db: Session, n: ChatNotification, p: Proposal) -> list[Block]:
+def _result(db: Session, p: Proposal, intro: str) -> list[Block]:
     """The result as signed in the decision log."""
     entry = db.scalar(
         select(DecisionLog).where(
@@ -339,36 +349,35 @@ def _result(db: Session, n: ChatNotification, p: Proposal) -> list[Block]:
                 seq=entry.seq,
             )
         )
-    return [[head.format(id=p.id), Bold(p.question), _intro(n)], [Bold(outcome)], counts]
+    return [[head.format(id=p.id), Bold(p.question), intro], [Bold(outcome)], counts]
 
 
-def _message(db: Session, n: ChatNotification, p: Proposal, tz: ZoneInfo) -> tuple[str, str]:
-    if n.kind == "closed":
-        return render(_result(db, n, p))
-    if n.kind == "cancelled":
+def _message(db: Session, n: Notification, p: Proposal, tz: ZoneInfo) -> tuple[str, str]:
+    if n.kind == "vote.closed":
+        return render(_result(db, p, _intro(n)))
+    if n.kind == "vote.cancelled":
+        reworded = n.details.get("reworded_reason")
         return render(
             [
                 [en.VOTE_MSG_CANCELLED.format(id=p.id), Bold(p.question), _intro(n)],
                 [
-                    en.VOTE_MSG_REASON.format(reason=n.reworded_reason or p.cancel_reason),
-                    en.VOTE_MSG_REWORDED if n.reworded_reason else "",
+                    en.VOTE_MSG_REASON.format(reason=reworded or p.cancel_reason),
+                    en.VOTE_MSG_REWORDED if reworded else "",
                 ],
             ]
         )
     return render(_invitation(db, n, p, tz))
 
 
-def _recipients(db: Session, n: ChatNotification, p: Proposal) -> list[str]:
-    """Everyone who may vote, the proposer included; reminders only go to those yet to vote."""
-    people = governance.voters(db)
-    if n.kind == "reminder":
-        voted = set(
-            db.scalars(
-                select(Vote.user_id).where(Vote.proposal_id == p.id, Vote.superseded_at.is_(None))
+def _has_voted(db: Session, p: Proposal, user_id: int) -> bool:
+    return (
+        db.scalar(
+            select(Vote.id).where(
+                Vote.proposal_id == p.id, Vote.user_id == user_id, Vote.superseded_at.is_(None)
             )
         )
-        people = [u for u in people if u.id not in voted]
-    return [u.matrix_user_id for u in people]
+        is not None
+    )
 
 
 def _reminders_allowed(db: Session, now: datetime, tz: ZoneInfo) -> bool:
@@ -380,33 +389,56 @@ def _reminders_allowed(db: Session, now: datetime, tz: ZoneInfo) -> bool:
     return governance.in_reminder_window(rules, now, tz)
 
 
-def _sendable(
-    db: Session, rows: list[ChatNotification], now: datetime, tz: ZoneInfo
-) -> list[tuple[ChatNotification, Proposal]]:
-    """The vote messages among `rows` that may go out now, oldest first."""
-    votes = [n for n in rows if n.proposal_id is not None]
-    found = (
-        {
-            p.id: p
-            for p in db.scalars(
-                select(Proposal).where(Proposal.id.in_({n.proposal_id for n in votes}))
+def _newer_reminder(db: Session, n: Notification) -> bool:
+    """If the bot was away, only the latest reminder of a vote is still worth sending."""
+    return (
+        db.scalar(
+            select(Notification.id).where(
+                Notification.kind == "vote.reminder",
+                Notification.user_id == n.user_id,
+                Notification.subject_kind == "proposal",
+                Notification.subject_id == n.subject_id,
+                Notification.id > n.id,
             )
-        }
-        if votes
-        else {}
+        )
+        is not None
     )
-    pairs = [(n, found[n.proposal_id]) for n in votes if n.proposal_id in found]
-    # If the bot was away, only the latest reminder of a vote is still worth sending.
-    latest = {n.proposal_id: n.id for n, _ in pairs if n.kind == "reminder"}
-    reminders_ok = bool(latest) and _reminders_allowed(db, now, tz)
-    out = []
-    for n, p in pairs:
-        if n.kind in ("opened", "reminder") and (p.status != "open" or p.closes_at <= now):
-            continue
-        if n.kind == "reminder" and (not reminders_ok or latest[n.proposal_id] != n.id):
-            continue
-        out.append((n, p))
-    return out
+
+
+def _still_to_say(db: Session, n: Notification, now: datetime) -> Proposal | None:
+    """The vote, unless this message has nothing left to say."""
+    p = db.get(Proposal, n.subject_id)
+    if p is None:
+        return None
+    if n.kind in TAPPABLE and (p.status != "open" or p.closes_at <= now):
+        return None
+    if n.kind == "vote.reminder" and (_newer_reminder(db, n) or _has_voted(db, p, n.user_id)):
+        return None
+    return p
+
+
+def vote_message(
+    db: Session, n: Notification, now: datetime, tz: ZoneInfo
+) -> dict[str, Any] | None:
+    """A vote message for one member: written now; it waits for its opening line."""
+    p = _still_to_say(db, n, now)
+    if p is None:
+        return DROP
+    if n.kind == "vote.reminder" and not _reminders_allowed(db, now, tz):
+        return WAIT
+    if "intro" not in n.details:
+        return WAIT
+    text, html = _message(db, n, p, tz)
+    return {
+        "text": text,
+        "html": html,
+        "proposal_id": p.id,
+        # Pre-react with these, and report the message so taps can be mapped.
+        "keys": tap_keys(p) if n.kind in TAPPABLE else [],
+    }
+
+
+MESSAGES = dict.fromkeys(KINDS, vote_message)
 
 
 def clean_intro(raw: Any, labels: Iterable[str] = ()) -> str:
@@ -480,49 +512,43 @@ async def _ask_intro(llm: Any, kind: str, question: str, labels: list[str]) -> s
     return clean_intro(data.get("intro"), labels)
 
 
+def _waiting_for_intro(db: Session, now: datetime) -> list[Notification]:
+    return [
+        n
+        for n in outbox.due(db, now)
+        if n.kind in KINDS and "intro" not in n.details and _still_to_say(db, n, now)
+    ]
+
+
+def _same_message(n: Notification) -> tuple[str, int | None, Any]:
+    return (n.kind, n.subject_id, n.details.get("minute"))
+
+
 async def write_intros(db: Session, llm: Any, now: datetime, tz: ZoneInfo) -> None:
-    """Let the model write the opening line of waiting messages, a few per call."""
-    waiting = [
-        (n.id, n.kind, p.question, [o.label for o in p.options], p.cancel_reason)
-        for n, p in _sendable(db, outbox.waiting(db, now), now, tz)
-        if n.intro is None
-    ][:MAX_INTROS]
+    """Let the model write the opening line of waiting messages, a few per call.
+
+    One line per message, the same for every member who gets it.
+    """
+    groups: dict[tuple, tuple[str, str, list[str], str | None]] = {}
+    for n in _waiting_for_intro(db, now):
+        key = _same_message(n)
+        if key not in groups and len(groups) < MAX_INTROS:
+            p = db.get(Proposal, n.subject_id)
+            groups[key] = (_short(n), p.question, [o.label for o in p.options], p.cancel_reason)
     db.rollback()  # no open transaction while the model is thinking
     started = time.monotonic()
-    for notification_id, kind, question, labels, reason in waiting:
+    for key, (kind, question, labels, reason) in groups.items():
         if time.monotonic() - started > INTRO_BUDGET:
             break  # the rest follow on the bot's next request
-        intro = await _ask_intro(llm, kind, question, labels)
-        reworded = await _ask_reason(llm, reason) if kind == "cancelled" and reason else ""
-        n = db.get(ChatNotification, notification_id)
-        n.intro = intro
-        n.reworded_reason = reworded or None
+        written = {"intro": await _ask_intro(llm, kind, question, labels)}
+        if kind == "cancelled" and reason:
+            reworded = await _ask_reason(llm, reason)
+            if reworded:
+                written["reworded_reason"] = reworded
+        for n in _waiting_for_intro(db, now):
+            if _same_message(n) == key:
+                n.details = {**n.details, **written}
         db.commit()
-
-
-def pending(
-    db: Session, rows: list[ChatNotification], *, now: datetime, tz: ZoneInfo
-) -> dict[int, dict[str, Any]]:
-    """The vote messages among the outbox's waiting rows that may go out now.
-
-    Invitations to a vote that has ended are not sent.
-    """
-    out: dict[int, dict[str, Any]] = {}
-    for n, p in _sendable(db, rows, now, tz):
-        if n.intro is None:
-            continue
-        text, html = _message(db, n, p, tz)
-        taps = n.kind in ("opened", "reminder")
-        out[n.id] = {
-            "id": n.id,
-            "text": text,
-            "html": html,
-            "recipients": _recipients(db, n, p),
-            "proposal_id": p.id,
-            # Pre-react with these, and report the message so taps can be mapped.
-            "keys": tap_keys(p) if taps else [],
-        }
-    return out
 
 
 # --- the COMMONS room and taps in direct chats -------------------------------------
@@ -559,18 +585,14 @@ def room_result(db: Session, p: Proposal) -> tuple[str, str]:
                 [en.VOTE_MSG_REASON.format(reason=p.cancel_reason)],
             ]
         )
-    blocks = _result(db, ChatNotification(kind="closed", intro=""), p)
+    blocks = _result(db, p, "")
     blocks[0] = [b for b in blocks[0] if b]
     return render(blocks)
 
 
-def announced(db: Session, proposal_id: int) -> ProposalMessage | None:
-    return db.scalar(
-        select(ProposalMessage)
-        .where(ProposalMessage.proposal_id == proposal_id, ProposalMessage.kind == "room")
-        .order_by(ProposalMessage.id.desc())
-        .limit(1)
-    )
+def announced(db: Session, proposal_id: int) -> Notification | None:
+    """The room line that announced the vote, once the bot has said where it is."""
+    return feed.latest(db, "proposal.opened", ("proposal", proposal_id))
 
 
 def remember_message(
@@ -582,27 +604,33 @@ def remember_message(
     user_id: str | None,
     now: datetime,
 ) -> bool:
-    """Store which Matrix message shows which vote (and, in a direct chat, to whom)."""
+    """Store which chat message shows which vote (and, in a direct chat, to whom)."""
     if db.get(Proposal, proposal_id) is None:
         return False
-    member_id = None
-    if kind == "direct":
+    if db.scalar(select(Notification.id).where(Notification.chat_message_id == event_id)):
+        return True  # told twice
+    if kind == "room":
+        n = announced(db, proposal_id)
+    else:
         member = db.scalar(select(User).where(User.matrix_user_id == user_id))
         if member is None:
             return False
-        member_id = member.id
-    exists = db.scalar(select(ProposalMessage.id).where(ProposalMessage.event_id == event_id))
-    if exists is None:
-        db.add(
-            ProposalMessage(
-                proposal_id=proposal_id,
-                kind=kind,
-                user_id=member_id,
-                room_id=room_id,
-                event_id=event_id,
-                created_at=now,
+        n = db.scalar(
+            select(Notification)
+            .where(
+                Notification.kind.in_(TAPPABLE),
+                Notification.user_id == member.id,
+                Notification.subject_kind == "proposal",
+                Notification.subject_id == proposal_id,
+                Notification.chat_message_id.is_(None),
             )
+            .order_by(Notification.id.desc())
+            .limit(1)
         )
+    if n is None:
+        return False
+    n.chat_message_id = event_id
+    n.details = {**n.details, "room_id": room_id}
     return True
 
 
@@ -610,8 +638,10 @@ def is_vote_message(db: Session, event_id: str) -> bool:
     """A direct vote message: the only messages whose taps can be ballots."""
     return (
         db.scalar(
-            select(ProposalMessage.id).where(
-                ProposalMessage.event_id == event_id, ProposalMessage.kind == "direct"
+            select(Notification.id).where(
+                Notification.chat_message_id == event_id,
+                Notification.kind.in_(TAPPABLE),
+                Notification.user_id.is_not(None),
             )
         )
         is not None
@@ -643,16 +673,15 @@ def tap(
     if community_room.is_shared_room(db, room_id):
         return None
     message = db.scalar(
-        select(ProposalMessage).where(
-            ProposalMessage.event_id == event_id,
-            ProposalMessage.kind == "direct",
-            ProposalMessage.user_id == member.id,
-            ProposalMessage.room_id == room_id,
+        select(Notification).where(
+            Notification.chat_message_id == event_id,
+            Notification.kind.in_(TAPPABLE),
+            Notification.user_id == member.id,
         )
     )
-    if message is None:
+    if message is None or message.details.get("room_id") != room_id:
         return None
-    p = db.get(Proposal, message.proposal_id)
+    p = db.get(Proposal, message.subject_id)
     choice = _choice_for_key(p, key) if p is not None else None
     if p is None or choice is None:
         return None

@@ -6,9 +6,10 @@ thread committed: sync routes commit on a threadpool thread, the assistant on
 the event loop. So events cross into asyncio with `call_soon_threadsafe`.
 
 A stream starts with a `hello` (the community room, the current topic and the
-newest feed id), then replays what the client missed (its `Last-Event-ID`),
-then sends new `feed` items live and `room` changes. A ping comment every 15
-seconds keeps the connection open. Each stream has a bounded queue; a client
+newest due room line), then replays what the client missed (its `Last-Event-ID`),
+then sends new `feed` items and `room` changes. Every published change wakes
+it; every 15 seconds it also looks for lines that were held back during the
+quiet hours, and a ping comment keeps the connection open. Each stream has a bounded queue; a client
 that falls that far behind is cut off and catches up by replay on reconnect.
 Streams also end after `events_stream_seconds`, and the bot just reconnects.
 """
@@ -34,6 +35,7 @@ log = logging.getLogger("commons.stream")
 QUEUE_SIZE = 200
 PING_SECONDS = 15.0
 _OVERFLOW = ("overflow", {})
+_WAKE = ("wake", {})
 
 
 def sse(event: str, data: dict[str, Any], event_id: int | None = None) -> str:
@@ -70,12 +72,8 @@ class EventHub:
         return len(self._queues)
 
     def _on_event(self, e: Event) -> None:
-        if "feed" in e.data:
-            msg = ("feed", e.data["feed"])
-        elif e.kind == ROOM_SET:
-            msg = ("room", {"room_id": e.data.get("room_id")})
-        else:
-            return
+        # Any other change may have queued room lines.
+        msg = ("room", {"room_id": e.data.get("room_id")}) if e.kind == ROOM_SET else _WAKE
         loop = self._loop
         if loop is None or loop.is_closed():
             return
@@ -84,6 +82,8 @@ class EventHub:
 
     @staticmethod
     def _put(q: asyncio.Queue, msg: tuple[str, dict]) -> None:
+        if msg == _WAKE and not q.empty():
+            return  # whatever waits there makes the stream look for lines anyway
         try:
             q.put_nowait(msg)
         except asyncio.QueueFull:
@@ -110,6 +110,11 @@ def _start(
     return hello, replay, last_id
 
 
+def _next(sm: sessionmaker[Session], after: int) -> list[dict]:
+    with sm() as db:
+        return feed.since(db, after)
+
+
 async def stream(
     hub: EventHub,
     sm: sessionmaker[Session],
@@ -131,18 +136,18 @@ async def stream(
             try:
                 kind, data = await asyncio.wait_for(q.get(), min(PING_SECONDS, remaining))
             except TimeoutError:
-                yield ": ping\n\n"
-                continue
+                kind, data = "ping", {}
             if (kind, data) == _OVERFLOW:
                 log.warning("event stream fell behind; closing it")
                 return
-            if kind == "feed":
-                if data["id"] <= sent:
-                    continue  # already replayed
-                sent = data["id"]
-                yield sse("feed", data, data["id"])
-            else:
+            if kind == "room":
                 yield sse(kind, data)
+            lines = await run_in_threadpool(_next, sm, sent)
+            for it in lines:
+                sent = it["id"]
+                yield sse("feed", it, it["id"])
+            if kind == "ping" and not lines:
+                yield ": ping\n\n"
     finally:
         hub.close(q)
 

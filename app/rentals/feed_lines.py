@@ -16,7 +16,7 @@ from app.base.events import Event
 from app.base.models import User
 from app.base.textfmt import when_range
 from app.i18n import en
-from app.notifications.feed import who
+from app.notifications.feed import RoomLine, who
 from app.rentals.models import Rental
 
 
@@ -33,21 +33,19 @@ def _rental_item(db: Session, e: Event) -> dict[str, Any] | None:
     tz = timezone(db)
     args = {"who": who(b.member), "name": b.rentable.name}
     when = when_range(b.starts_at, b.ends_at, tz)
-    actor = b.user_id
     if e.kind == "rental.created":
         summary = en.FEED_RENTED.format(**args, when=when, details=_details(b))
     elif e.kind == "rental.changed":
-        actor = e.data.get("changed_by") or b.user_id
         if e.data.get("by_admin"):
+            admin = db.get(User, e.data.get("changed_by") or b.user_id)
             summary = en.FEED_RENTAL_CHANGED_ADMIN.format(
-                **args, admin=who(db.get(User, actor)), when=when, details=_details(b)
+                **args, admin=who(admin), when=when, details=_details(b)
             )
         else:
             summary = en.FEED_RENTAL_CHANGED.format(**args, when=when, details=_details(b))
     elif e.kind == "rental.returned":
         summary = en.FEED_RETURNED.format(**args)
     elif e.data.get("by_admin"):
-        actor = b.cancelled_by
         summary = en.FEED_RENTAL_CANCELLED_ADMIN.format(
             **args,
             admin=who(db.get(User, b.cancelled_by) if b.cancelled_by else None),
@@ -55,14 +53,11 @@ def _rental_item(db: Session, e: Event) -> dict[str, Any] | None:
             reason=b.cancel_reason or "",
         )
     else:
-        actor = b.cancelled_by
         summary = en.FEED_RENTAL_CANCELLED.format(**args, when=when)
-    return {"member_id": actor, "summary": summary, "rental_id": b.id}
+    return {"summary": summary, "rental_id": b.id}
 
 
 LINES = {
-    "rental.created": _rental_item,
-    "rental.changed": _rental_item,
-    "rental.returned": _rental_item,
-    "rental.cancelled": _rental_item,
+    kind: RoomLine(("rental", "rental_id"), _rental_item)
+    for kind in ("rental.created", "rental.changed", "rental.returned", "rental.cancelled")
 }

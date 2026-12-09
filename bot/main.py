@@ -12,13 +12,12 @@
 - No business logic, no database access and no model access: every message
   goes to the app's internal API (/internal/assistant) with the sender's Matrix
   id, and the app's reply is posted back. Message text is never logged.
-- Vote messages (opened, reminder, result) come from the app's outbox and go to
-  each member's direct chat (bot/notify.py).
-- Follows the app's event stream (/internal/events) and posts the feed to the
-  community room as quiet notices, keeping the room topic on the levels
+- Private messages from COMMONS (votes, a rental that ended, a welcome, a failed
+  backup) come from the app's notifications and go to each member's direct chat
+  (bot/notify.py).
+- Follows the app's event stream (/internal/events) and posts the room's lines
+  to the community room as quiet notices, keeping the room topic on the levels
   (bot/feed.py). The room is chosen by an admin in chat, stored by the app.
-  Private messages in the stream (a reminder to give a thing back) go to that
-  member alone (bot/dm.py).
 """
 
 from __future__ import annotations
@@ -61,7 +60,6 @@ from mautrix.util.async_db import Database
 from app.i18n import en
 from bot.app_client import AppClient, AppError, follow_events
 from bot.config import BotSettings, load_settings, read_secret
-from bot.dm import DirectMessages
 from bot.feed import LastId, RoomFeed
 from bot.history import LIMIT, TEXT_MAX, recent
 from bot.notify import Notifier
@@ -316,23 +314,18 @@ class MatrixRoom:
         return True
 
 
-class MatrixDirect:
-    """bot.dm.Matrix on mautrix: find or open a member's 1:1 room and send them a message."""
+class MatrixRooms:
+    """What bot/notify.py needs from Matrix."""
 
     def __init__(self, client: Client) -> None:
         self.client = client
-        self.bot_user_id = str(client.mxid)
 
     async def joined_rooms(self) -> list[str]:
         return [str(r) for r in await self.client.get_joined_rooms()]
 
-    async def members(self, room_id: str) -> set[str]:
-        found = await self.client.state_store.get_members(
-            RoomID(room_id), memberships=(Membership.JOIN, Membership.INVITE)
-        )
-        if not found:
-            found = list(await self.client.get_joined_members(RoomID(room_id)))
-        return {str(m) for m in found}
+    async def members(self, room_id: str) -> dict[str, str]:
+        events = await self.client.get_members(RoomID(room_id))
+        return {str(e.state_key): e.content.membership.value for e in events}
 
     async def create_direct(self, user_id: str) -> str:
         room = await self.client.create_room(
@@ -348,28 +341,6 @@ class MatrixDirect:
         )
         log.info("opened a direct room with a member")
         return str(room)
-
-    async def send_text(self, room_id: str, text: str) -> None:
-        # m.text, not m.notice: the member should get a notification.
-        content = TextMessageEventContent(msgtype=MessageType.TEXT, body=text)
-        await self.client.send_message(RoomID(room_id), content)
-
-
-class MatrixRooms:
-    """What bot/notify.py needs from Matrix."""
-
-    def __init__(self, client: Client) -> None:
-        self.client = client
-
-    async def joined_rooms(self) -> list[str]:
-        return [str(r) for r in await self.client.get_joined_rooms()]
-
-    async def members(self, room_id: str) -> dict[str, str]:
-        events = await self.client.get_members(RoomID(room_id))
-        return {str(e.state_key): e.content.membership.value for e in events}
-
-    async def create_direct(self, user_id: str) -> str:
-        return str(await MatrixDirect(self.client).create_direct(user_id))
 
     async def can_encrypt_for(self, room_id: str, user_id: str) -> bool:
         """The room keys go to the members the state store knows, so it must know them."""
@@ -488,16 +459,6 @@ async def run() -> None:
             await app.vote_message(proposal_id, "room", room_id, event_id, None)
 
         room_feed = RoomFeed(MatrixRoom(client), on_announced=announced)
-        direct = DirectMessages(
-            MatrixDirect(client),
-            server_name=s.server_name,
-            community_room=lambda: room_feed.room_id,
-        )
-
-        async def handle(event: str, data: dict) -> None:
-            if event == "feed" and await direct.on_feed(data):
-                return
-            await room_feed.handle(event, data)
 
         await client.set_displayname("COMMONS")
         log.info("bot %s (device %s) is running", s.user_id, s.device_id)
@@ -508,7 +469,9 @@ async def run() -> None:
             loop.add_signal_handler(sig, stop.set)
         sync = client.start(None)
         events = asyncio.create_task(
-            follow_events(http, s.app_url, token, handle, LastId(s.data_dir / "feed_last_id"), stop)
+            follow_events(
+                http, s.app_url, token, room_feed.handle, LastId(s.data_dir / "feed_last_id"), stop
+            )
         )
         notifier = asyncio.create_task(
             Notifier(

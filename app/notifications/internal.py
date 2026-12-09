@@ -46,6 +46,7 @@ async def notifications(request: Request, db: DB, _: ServiceToken) -> Notificati
     for prepare in features.parts(db, "outbox_prepare"):
         await prepare(db, request.app.state.llm, now, tz)
     items = outbox.pending(db, now=now, tz=tz)
+    db.commit()  # messages with nothing left to say are marked as sent
     return Notifications(items=[Notification(**item) for item in items])
 
 
@@ -67,7 +68,7 @@ async def events_stream(
     last_event_id: Annotated[str | None, Header(alias="Last-Event-ID")] = None,
     feed_scope: Annotated[str | None, Header(alias="X-Commons-Feed-Scope", max_length=64)] = None,
 ) -> StreamingResponse:
-    """Internal (service token): the COMMONS room feed as Server-Sent Events.
+    """Internal (service token): the COMMONS room's lines as Server-Sent Events.
 
     `Last-Event-ID` replays what the bot missed while it was away, if it was
     reading this database's feed (`X-Commons-Feed-Scope`).

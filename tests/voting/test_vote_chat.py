@@ -16,7 +16,7 @@ from app.base.community import Voting
 from app.base.llm import LLMError
 from app.base.models import ConfigKV, DecisionLog
 from app.notifications import outbox as chat_outbox
-from app.notifications.models import ChatNotification
+from app.notifications.models import Notification
 from app.voting import governance, vote_chat
 from app.voting.models import Proposal, Vote
 from bot.notify import MAX_TRIES, Notifier
@@ -64,10 +64,22 @@ def ballots(db, member=None):
     return list(db.scalars(query))
 
 
+def as_messages(items: list[dict]) -> list[dict]:
+    """Each member gets their own copy; the same text to several members is one message."""
+    out: dict[str, dict] = {}
+    for i in items:
+        if i["text"] in out:
+            out[i["text"]]["recipients"] += i["recipients"]
+            out[i["text"]]["ids"].append(i["id"])
+        else:
+            out[i["text"]] = {**i, "recipients": list(i["recipients"]), "ids": [i["id"]]}
+    return list(out.values())
+
+
 def outbox(client):
     r = client.get("/internal/notifications", headers=AUTH)
     assert r.status_code == 200, r.text
-    return r.json()["items"]
+    return as_messages(r.json()["items"])
 
 
 def board_member(db, log_signer, member):
@@ -156,8 +168,9 @@ def test_opening_is_announced_to_everyone_but_the_proposer(client, db, log_signe
 def test_delivered_messages_are_not_sent_again(client, db, log_signer, people):
     open_vote(db, log_signer, people["anna"])
     (item,) = outbox(client)
-    url = f"/internal/notifications/{item['id']}/delivered"
-    assert client.post(url, headers=AUTH).status_code == 200
+    for nid in item["ids"]:
+        url = f"/internal/notifications/{nid}/delivered"
+        assert client.post(url, headers=AUTH).status_code == 200
     assert outbox(client) == []
     assert client.post("/internal/notifications/999/delivered", headers=AUTH).status_code == 404
 
@@ -199,7 +212,8 @@ def closing_day(p, hour, minute=0):
 def reminders_at(db, fake_llm, when):
     db.expire_all()
     anyio.run(vote_chat.write_intros, db, fake_llm, when, TZ)
-    items = chat_outbox.pending(db, now=when, tz=TZ)
+    items = as_messages(chat_outbox.pending(db, now=when, tz=TZ))
+    db.commit()
     return [i for i in items if "closes today" in i["text"]]
 
 
@@ -217,7 +231,8 @@ def test_reminders_at_9_and_18_on_the_closing_day_for_non_voters(
     (first,) = reminders_at(db, fake_llm, morning)
     assert f"Vote #{p.id} closes today at 23:59" in first["text"]
     assert first["recipients"] == [ANNA, CARA]
-    chat_outbox.mark_delivered(db, first["id"], morning)
+    for nid in first["ids"]:
+        chat_outbox.mark_delivered(db, nid, morning)
     db.commit()
 
     cast(db, log_signer, people["anna"], p, 2)
@@ -227,6 +242,17 @@ def test_reminders_at_9_and_18_on_the_closing_day_for_non_voters(
     assert governance.queue_reminders(make, evening, TZ) == 0
     (second,) = reminders_at(db, fake_llm, evening)
     assert second["recipients"] == [CARA]
+
+
+def test_no_reminder_for_someone_who_voted_after_it_was_queued(
+    app, db, fake_llm, log_signer, people
+):
+    p = open_vote(db, log_signer, people["anna"])
+    morning = closing_day(p, 9)
+    governance.queue_reminders(app.state.sessionmaker, morning, TZ)
+    cast(db, log_signer, people["ben"], p, 1)
+    (reminder,) = reminders_at(db, fake_llm, morning)
+    assert reminder["recipients"] == [ANNA, CARA]
 
 
 def test_only_the_latest_reminder_is_queued_after_an_outage(app, db, fake_llm, log_signer, people):
@@ -292,7 +318,7 @@ def test_notification_is_rolled_back_with_the_change(db, log_signer, people):
         signer=log_signer, channel="web",
     )  # fmt: skip
     db.rollback()
-    assert db.scalar(select(func.count()).select_from(ChatNotification)) == 0
+    assert db.scalar(select(func.count()).select_from(Notification)) == 0
 
 
 # --- the model's opening line ----------------------------------------------------
@@ -421,6 +447,14 @@ def test_sends_to_the_existing_direct_chat():
     assert rooms.sent == [("!dm", "hello")]
     assert rooms.created == []
     assert app.done == [1]
+
+
+def test_never_in_the_community_room_even_with_two_members():
+    rooms = FakeRooms({"!village": {BOT: "join", BEN: "join"}})
+    app = FakeApp([item(BEN)])
+    anyio.run(Notifier(rooms, app, BOT, community_room=lambda: "!village").tick)
+    assert rooms.created == [BEN]
+    assert all(room != "!village" for room, _ in rooms.sent)
 
 
 def test_invites_once_and_sends_after_the_member_joined():

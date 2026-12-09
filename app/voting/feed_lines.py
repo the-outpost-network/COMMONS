@@ -8,6 +8,8 @@ from sqlalchemy.orm import Session
 
 from app.base.community import timezone
 from app.base.events import Event
+from app.notifications.feed import RoomLine
+from app.notifications.models import Notification
 from app.voting import vote_chat
 from app.voting.models import Proposal
 
@@ -22,22 +24,22 @@ def _vote_item(db: Session, e: Event) -> dict[str, Any] | None:
         return None
     if e.kind == "proposal.opened":
         text, html = vote_chat.announcement(db, p, timezone(db))
-        return {"member_id": None, "summary": text, "text": text, "html": html, "proposal_id": p.id}
+        return {"summary": text, "text": text, "html": html, "proposal_id": p.id}
     text, html = vote_chat.room_result(db, p)
-    shown = vote_chat.announced(db, p.id)
+    return {"summary": text, "text": text, "html": html, "proposal_id": p.id}
+
+
+def _reply_to_announcement(db: Session, n: Notification) -> dict[str, Any]:
+    """The result replies to the announcement, once the bot has said where that is."""
+    shown = vote_chat.announced(db, n.subject_id)
     return {
-        "member_id": None,
-        "summary": text,
-        "text": text,
-        "html": html,
-        "proposal_id": p.id,
-        "reply_room": shown.room_id if shown else None,
-        "reply_to": shown.event_id if shown else None,
+        "reply_room": shown.details.get("room_id") if shown else None,
+        "reply_to": shown.chat_message_id if shown else None,
     }
 
 
 LINES = {
-    "proposal.opened": _vote_item,
-    "proposal.closed": _vote_item,
-    "proposal.cancelled": _vote_item,
+    "proposal.opened": RoomLine(("proposal", "proposal_id"), _vote_item),
+    "proposal.closed": RoomLine(("proposal", "proposal_id"), _vote_item, _reply_to_announcement),
+    "proposal.cancelled": RoomLine(("proposal", "proposal_id"), _vote_item, _reply_to_announcement),
 }

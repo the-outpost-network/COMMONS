@@ -1,4 +1,4 @@
-"""The COMMONS room feed (D6): feed rows, the room setting, the bot's event stream."""
+"""The COMMONS room (D6): its lines, the room setting, the bot's event stream."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from app.base import community_room, events, members
 from app.base.models import ConfigKV, DecisionLog, utcnow
 from app.i18n import en
 from app.notifications import feed, stream
-from app.notifications.models import EventFeed
+from app.notifications.models import Notification
 from app.resources import categories, ledger
 from app.resources.feed_lines import LEVEL_LOW, LEVEL_OK, alert_state
 
@@ -63,13 +63,17 @@ def add(db, member, category, entry_type, amount, minutes_ago=0):
     return e
 
 
-def rows(db, with_alerts: bool = False) -> list[EventFeed]:
-    """Feed rows, oldest first; low-level alerts (D7) only when asked for."""
+def rows(db, with_alerts: bool = False) -> list[Notification]:
+    """The room's lines, oldest first; low-level alerts (D7) only when asked for."""
     db.expire_all()
-    q = select(EventFeed).order_by(EventFeed.id)
+    q = select(Notification).where(Notification.user_id.is_(None)).order_by(Notification.id)
     if not with_alerts:
-        q = q.where(EventFeed.kind.not_in((LEVEL_LOW, LEVEL_OK)))
+        q = q.where(Notification.kind.not_in((LEVEL_LOW, LEVEL_OK)))
     return list(db.scalars(q))
+
+
+def summary(row: Notification) -> str:
+    return row.details["summary"]
 
 
 def say(client, text: str, sender: str = NORA, room: str = ROOM) -> str:
@@ -103,17 +107,16 @@ def test_a_log_writes_a_feed_line_with_the_levels_in_the_same_commit(db, nora, r
     e = add(db, nora, wood, "add", 1)
     (_, row) = rows(db)
     assert row.kind == "ledger.entry_added"
-    assert row.user_id == nora.id
-    assert row.summary == f"Nora: Firewood added 1 m³ (#{e.id})"
-    assert row.data["entry_id"] == e.id
-    assert row.data["line"] == row.summary
-    assert row.data["topic"] == "COMMONS levels: Water 1,850 l · Firewood 1 m³ (from 0) (low)"
-    # Subscribers get the row with the event, after the commit (then the
-    # firewood alert, as 1 m³ is below 2).
-    entry_event, alert_event = heard[-2:]
-    assert entry_event.data["feed"]["id"] == row.id
-    assert entry_event.data["feed"]["summary"] == row.summary
-    assert alert_event.kind == LEVEL_LOW
+    assert (row.subject_kind, row.subject_id) == ("resource_entry", e.id)
+    assert row.sent_at is None
+    assert summary(row) == f"Nora: Firewood added 1 m³ (#{e.id})"
+    assert row.details["entry_id"] == e.id
+    assert row.details["line"] == summary(row)
+    assert row.details["topic"] == "COMMONS levels: Water 1,850 l · Firewood 1 m³ (from 0) (low)"
+    # The firewood alert comes with it, as 1 m³ is below 2; subscribers hear of
+    # the change after the commit.
+    assert rows(db, with_alerts=True)[-1].kind == LEVEL_LOW
+    assert heard[-1].kind == "ledger.entry_added"
 
 
 def test_no_feed_line_without_a_commit(db, nora, resources, heard):
@@ -131,34 +134,33 @@ def test_edit_correction_and_undo_lines(db, nora, ada, resources):
     ledger.fix_entry(db, nora, e, 200, channel="matrix")
     db.commit()
     edited = rows(db)[-1]
-    assert edited.summary == f"Nora fixed #{e.id}: Water used 300 l → 200 l"
-    assert edited.data["line"] == f"Nora: Water used 200 l (#{e.id}) (edited)"
+    assert summary(edited) == f"Nora fixed #{e.id}: Water used 300 l → 200 l"
+    assert edited.details["line"] == f"Nora: Water used 200 l (#{e.id}) (edited)"
 
     ledger.fix_entry(db, ada, e, 150, channel="matrix")
     db.commit()
     corrected = rows(db)[-1]
-    assert corrected.user_id == ada.id
-    assert corrected.summary == f"Ada corrected #{e.id} (Nora: Water used): 200 l → 150 l"
-    assert corrected.data["line"].endswith("(corrected to 150 l)")
-    assert corrected.data["entry_id"] == e.id
+    assert summary(corrected) == f"Ada corrected #{e.id} (Nora: Water used): 200 l → 150 l"
+    assert corrected.details["line"].endswith("(corrected to 150 l)")
+    assert corrected.details["entry_id"] == e.id
 
     ledger.fix_entry(db, ada, e, None, channel="matrix")
     db.commit()
     undone = rows(db)[-1]
-    assert undone.summary == f"Ada undid #{e.id} (Nora: Water used 200 l)"
-    assert undone.data["line"].endswith("(undone, no longer counts)")
-    assert undone.data["topic"] == "COMMONS levels: Water 2,000 l · Firewood no data"
+    assert summary(undone) == f"Ada undid #{e.id} (Nora: Water used 200 l)"
+    assert undone.details["line"].endswith("(undone, no longer counts)")
+    assert undone.details["topic"] == "COMMONS levels: Water 2,000 l · Firewood no data"
 
     ledger.fix_entry(db, ada, e, 100, channel="matrix")
     db.commit()
-    assert rows(db)[-1].summary.endswith("undone → 100 l")
+    assert summary(rows(db)[-1]).endswith("undone → 100 l")
 
 
 def test_topic_for_flow_resources(db, nora):
     gas = categories.create(db, Spec(slug="gas", name="Gas", unit="kg", kind="flow"))
     db.commit()
     add(db, nora, gas, "use", 3)
-    assert rows(db)[-1].data["topic"] == "COMMONS levels: Gas 3 kg used in 7 days"
+    assert rows(db)[-1].details["topic"] == "COMMONS levels: Gas 3 kg used in 7 days"
 
 
 def test_since_and_latest_id(db, nora, resources):
@@ -169,7 +171,7 @@ def test_since_and_latest_id(db, nora, resources):
     first, second = rows(db)
     assert feed.latest_id(db) == second.id
     assert [i["id"] for i in feed.since(db, first.id)] == [second.id]
-    assert feed.since(db, 0)[0]["summary"] == first.summary
+    assert feed.since(db, 0)[0]["summary"] == summary(first)
 
 
 # -- choosing the community room -------------------------------------------------
@@ -307,9 +309,14 @@ def test_room_changes_are_streamed_and_slow_streams_are_cut_off(app):
         try:
             q = hub.open()
             hub._on_event(events.Event(community_room.ROOM_SET, {"room_id": ROOM}))
-            hub._on_event(events.Event("ledger.entry_added", {"entry_id": 1}))  # no feed: skipped
+            hub._on_event(events.Event("ledger.entry_added", {"entry_id": 1}))  # not in the queue
             await asyncio.sleep(0)
             assert q.get_nowait() == ("room", {"room_id": ROOM})
+            assert q.empty()
+            hub._on_event(events.Event("ledger.entry_added", {"entry_id": 1}))
+            hub._on_event(events.Event("ledger.entry_added", {"entry_id": 2}))
+            await asyncio.sleep(0)
+            assert q.get_nowait() == stream._WAKE  # one wake-up for both
             assert q.empty()
             for i in range(stream.QUEUE_SIZE + 1):
                 stream.EventHub._put(q, ("feed", {"id": i}))
@@ -329,7 +336,7 @@ def test_sse_format():
 
 def alerts(db) -> list[tuple[str, str]]:
     kinds = (LEVEL_LOW, LEVEL_OK)
-    return [(r.kind, r.summary) for r in rows(db, with_alerts=True) if r.kind in kinds]
+    return [(r.kind, summary(r)) for r in rows(db, with_alerts=True) if r.kind in kinds]
 
 
 def test_dropping_below_the_threshold_alerts_once(db, nora, resources, heard):
@@ -339,10 +346,8 @@ def test_dropping_below_the_threshold_alerts_once(db, nora, resources, heard):
     add(db, nora, water, "use", 300)  # 900 < 1,000
     assert alerts(db) == [(LEVEL_LOW, "⚠️ Water is running low: 900 l left, below 1,000 l.")]
     low = rows(db, with_alerts=True)[-1]
-    assert low.data["category_id"] == water.id
-    assert low.data["topic"].startswith("COMMONS levels: Water 900 l (low)")
-    assert heard[-1].kind == LEVEL_LOW
-    assert heard[-1].data["feed"]["id"] == low.id
+    assert (low.subject_kind, low.subject_id) == ("resource_category", water.id)
+    assert low.details["topic"].startswith("COMMONS levels: Water 900 l (low)")
     # Staying below: no more alerts.
     add(db, nora, water, "use", 100)
     add(db, nora, water, "reading", 700)
