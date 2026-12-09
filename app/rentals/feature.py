@@ -46,8 +46,12 @@ FEATURE = Feature(
     lifespan=_lifespan,
     parts={
         "permissions": permissions.PERMISSIONS,
-        "feed_lines": feed_lines.LINES,
-        "outbox": end_messages.pending,
+        "room_lines": feed_lines.LINES,
+        "messages": end_messages.MESSAGES,
+        "quiet_hours": lambda db: (
+            rentables.settings(db).quiet_hours_start,
+            rentables.settings(db).quiet_hours_end,
+        ),
         "thing_names": rentables.names,
         "quiet_hours_end": lambda db: rentables.settings(db).quiet_hours_end,
         "contributions": contributions.section,

@@ -27,7 +27,8 @@ from app.base.models import User
 class Turn:
     """One message, and what the tools need to act on it."""
 
-    member: User
+    # None: a message COMMONS writes to the community room by itself.
+    member: User | None
     room_id: str
     # A 1:1 chat with the bot: the only place a ballot is cast, because in a shared
     # room the message itself would show the choice.

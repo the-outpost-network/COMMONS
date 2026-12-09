@@ -10,13 +10,12 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
-from tests.conftest import SERVER
+from tests.conftest import SERVER, room_lines
 
 from app.base import community, events, members
 from app.base import decision_log as dl
 from app.base.models import ConfigKV, DecisionLog, User
 from app.base.textfmt import DASH
-from app.notifications.models import EventFeed
 from app.rentals import rentables
 from app.rentals import rentals as cal
 from app.rentals.models import Rentable, Rental
@@ -535,8 +534,7 @@ def test_day_range_follows_the_local_calendar_across_dst():
 
 
 def feed_lines(db) -> list[str]:
-    rows = db.scalars(select(EventFeed.summary).order_by(EventFeed.id))
-    return [line.replace(DASH, "-") for line in rows]
+    return [line.replace(DASH, "-") for line in room_lines(db)]
 
 
 def test_every_rental_and_change_gets_a_room_line(db, things, ana, bob, ada, log_signer):

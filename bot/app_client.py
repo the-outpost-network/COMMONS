@@ -72,13 +72,10 @@ class AppClient:
         return reply
 
     async def notifications(self) -> list[dict[str, Any]]:
-        """Vote messages waiting to be sent: id, text and recipients."""
+        """Private messages waiting to be sent: id, recipients and, once written, text."""
         try:
             resp = await self._http.get(
-                # The app may ask the local model for intro lines first.
-                self._base + "/notifications",
-                headers=self._headers,
-                timeout=180.0,
+                self._base + "/notifications", headers=self._headers, timeout=30.0
             )
         except httpx.HTTPError as e:
             raise AppError(f"request failed: {type(e).__name__}") from e
@@ -92,10 +89,10 @@ class AppClient:
             raise AppError("malformed response")
         return items
 
-    async def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+    async def _post(self, path: str, body: dict[str, Any], timeout: float = 30.0) -> dict[str, Any]:
         try:
             resp = await self._http.post(
-                self._base + path, json=body, headers=self._headers, timeout=30.0
+                self._base + path, json=body, headers=self._headers, timeout=timeout
             )
         except httpx.HTTPError as e:
             raise AppError(f"request failed: {type(e).__name__}") from e
@@ -131,6 +128,18 @@ class AppClient:
         )
         reply = data.get("reply")
         return reply if isinstance(reply, str) and reply.strip() else None
+
+    async def notification_text(
+        self, notification_id: int, history: list[dict[str, str]]
+    ) -> tuple[str | None, bool]:
+        """COMMONS writes this message after the chat so far: (text, nothing left to say)."""
+        data = await self._post(
+            f"/notifications/{notification_id}/text",
+            {"history": history},
+            timeout=180.0,  # the model writes it; slow on a CPU
+        )
+        text = data.get("text")
+        return (text if isinstance(text, str) and text.strip() else None), data.get("done") is True
 
     async def delivered(self, notification_id: int) -> None:
         try:

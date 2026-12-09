@@ -274,7 +274,7 @@ def test_app_refuses_to_start_with_a_broken_file(settings, tmp_path, fake_matrix
         app.state.engine.dispose()
 
 
-def test_app_seeds_on_start_and_shows_the_name(settings, tmp_path, fake_matrix, fake_llm):
+def test_app_seeds_on_start_and_shows_the_name(settings, tmp_path, fake_matrix, fake_model):
     import httpx
 
     f = tmp_path / "community.yaml"
@@ -283,7 +283,7 @@ def test_app_seeds_on_start_and_shows_the_name(settings, tmp_path, fake_matrix, 
         dataclasses.replace(settings, community_file=f),
         http=httpx.AsyncClient(transport=httpx.MockTransport(fake_matrix.handler)),
         require_secrets=False,
-        llm=fake_llm,
+        agent_model=fake_model,
         internal_token="t",
     )
     with TestClient(app, base_url="https://commons.example.test") as c:

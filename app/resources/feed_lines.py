@@ -1,9 +1,9 @@
 """How Resources reads in the COMMONS room: ledger lines, low-level alerts, the topic.
 
 Low-level alerts (D7): after a ledger write, each category it touched is checked
-against its `shortage_threshold`. Dropping below it writes one `ledger.level_low`
-row; nothing more until the level is back at or above the threshold
-(`ledger.level_ok`). The newest of those rows is the alert state, so it survives
+against its `shortage_threshold`. Dropping below it queues one `ledger.level_low`
+room line; nothing more until the level is back at or above the threshold
+(`ledger.level_ok`). The newest of those lines is the alert state, so it survives
 restarts and is never kept anywhere else.
 """
 
@@ -17,8 +17,8 @@ from sqlalchemy.orm import Session
 from app.base.events import Event
 from app.base.textfmt import number
 from app.i18n import en
-from app.notifications.feed import who
-from app.notifications.models import EventFeed
+from app.notifications.feed import RoomLine, who
+from app.notifications.models import Notification
 from app.resources import ledger
 from app.resources.models import ResourceCategory, ResourceEntry
 
@@ -118,22 +118,21 @@ def _ledger_item(db: Session, e: Event) -> dict[str, Any] | None:
             before=en.FEED_VALUE_UNDONE if before is None else _amount(before, c.unit),
             after=_amount(row.amount, c.unit),
         )
-    return {
-        "member_id": actor.id if actor else None,
-        "summary": summary,
-        "entry_id": original.id,
-        "line": entry_line(db, original),
-        "topic": topic(db),
-    }
+    if e.kind != "ledger.entry_added":
+        summary = f"{summary}\n{en.FEED_ENTRY_NOW.format(line=entry_line(db, original))}"
+    return {"facts": summary, "entry_id": original.id, "topic": topic(db)}
 
 
 def alert_state(db: Session, category_id: int) -> str | None:
-    """LEVEL_LOW or LEVEL_OK from the newest alert row of the category (None: never)."""
+    """LEVEL_LOW or LEVEL_OK from the newest alert of the category (None: never)."""
     return db.scalar(
-        select(EventFeed.kind)
-        .where(EventFeed.kind.in_((LEVEL_LOW, LEVEL_OK)))
-        .where(EventFeed.data["category_id"].as_integer() == category_id)
-        .order_by(EventFeed.id.desc())
+        select(Notification.kind)
+        .where(Notification.kind.in_((LEVEL_LOW, LEVEL_OK)))
+        .where(
+            Notification.subject_kind == "resource_category",
+            Notification.subject_id == category_id,
+        )
+        .order_by(Notification.id.desc())
         .limit(1)
     )
 
@@ -159,14 +158,15 @@ def _alert_item(db: Session, category_id: int) -> tuple[str, dict[str, Any]] | N
     }
     kind, text = (LEVEL_LOW, en.FEED_LOW) if lv.below_threshold else (LEVEL_OK, en.FEED_OK)
     return kind, {
-        "member_id": None,
-        "summary": text.format(**args),
+        "facts": text.format(**args),
         "category_id": c.id,
         "topic": topic(db),
     }
 
 
-def level_alerts(session: Session, events: list[Event]) -> list[tuple[str, dict, dict[str, Any]]]:
+def level_alerts(
+    session: Session, events: list[Event]
+) -> list[tuple[str, tuple[str, int], dict[str, Any]]]:
     """An alert for each category the events touched whose level crossed its threshold."""
     touched: list[int] = []
     for e in events:
@@ -177,8 +177,8 @@ def level_alerts(session: Session, events: list[Event]) -> list[tuple[str, dict,
         alert = _alert_item(session, category_id)
         if alert is not None:
             kind, made = alert
-            out.append((kind, {"category_id": category_id}, made))
+            out.append((kind, ("resource_category", category_id), made))
     return out
 
 
-LINES = {kind: _ledger_item for kind in LEDGER_KINDS}
+LINES = {kind: RoomLine(("resource_entry", "entry_id"), _ledger_item) for kind in LEDGER_KINDS}

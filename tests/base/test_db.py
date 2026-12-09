@@ -269,7 +269,7 @@ def test_migrations_adopt_a_database_built_before_alembic(pg_engine):
 
     with pg_engine.connect() as connection:
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            "0023_vehicles_and_tools"
+            "0024_notifications"
         )
         assert connection.execute(text("SELECT name FROM community")).scalar_one() == "The Outpost"
         assert connection.execute(text("SELECT amount FROM resource_entry")).scalar_one() == 2400
@@ -347,7 +347,7 @@ def test_the_rentals_migration_renames_and_keeps_everything(clean_db, log_signer
 
     from app.badges.models import BadgeRule
     from app.base import decision_log
-    from app.notifications.models import EventFeed
+    from app.notifications import outbox
     from app.rentals import rentables, rentals
 
     with make_sessionmaker(clean_db)() as db:
@@ -362,12 +362,7 @@ def test_the_rentals_migration_renames_and_keeps_everything(clean_db, log_signer
         kept = rentals.rent(db, nora, hall, start, start + timedelta(hours=1), channel="web")
         dropped = rentals.rent(db, nora, hall, start + timedelta(hours=2), channel="web")
         rentals.admin_cancel(db, ada, dropped, "double", log_signer)
-        db.add(
-            EventFeed(
-                kind="rental.created", user_id=nora.id, summary="before the migration",
-                data={"rental_id": kept.id}, created_at=utcnow(),
-            )
-        )  # fmt: skip
+        outbox.queue(db, "rental.created", subject=("rental", kept.id))
         db.commit()
         head = decision_log.verify_db(db)
     assert head.ok
@@ -380,9 +375,9 @@ def test_the_rentals_migration_renames_and_keeps_everything(clean_db, log_signer
         ).scalar_one() == {"open_booking_hours": 5}
         counter = connection.execute(text("SELECT rule_json->>'count' FROM badge_rule"))
         assert counter.scalar_one() == "bookings_honoured"
-        feed = connection.execute(text("SELECT kind, data, summary FROM event_feed")).all()
-        assert all(kind.startswith("booking.") for kind, _, _ in feed)
-        assert ("booking.created", {"booking_id": kept.id}, "before the migration") in feed
+        feed = connection.execute(text("SELECT kind, data FROM event_feed")).all()
+        assert all(kind.startswith("booking.") for kind, _ in feed)
+        assert ("booking.created", {"booking_id": kept.id}) in feed
 
     _upgrade_to(clean_db, "head")
     with make_sessionmaker(clean_db)() as db:
@@ -393,9 +388,12 @@ def test_the_rentals_migration_renames_and_keeps_everything(clean_db, log_signer
         ]
         assert rentables.settings(db).open_rental_hours == 5
         assert db.scalar(select(BadgeRule.rule_json)) == {"count": "rentals_honoured", "min": 1}
-        feed = [tuple(r) for r in db.execute(text("SELECT kind, data, summary FROM event_feed"))]
+        feed = [
+            tuple(r)
+            for r in db.execute(text("SELECT kind, subject_kind, subject_id FROM notification"))
+        ]
         assert all(kind.startswith("rental.") for kind, _, _ in feed)
-        assert ("rental.created", {"rental_id": kept.id}, "before the migration") in feed
+        assert ("rental.created", "rental", kept.id) in feed
         with pytest.raises(DBAPIError, match="rentals are never deleted"), db.begin_nested():
             db.execute(text("DELETE FROM rental"))
         after = decision_log.verify_db(db)

@@ -10,6 +10,11 @@ pages, with the same rights checks. The Base's own tools look things up, read th
 community's guide, give the weather, show the member's profile and change their name;
 the features that are on add theirs through their `chat` part (app/base/chat_parts.py).
 
+COMMONS also writes to members when nobody asked: a vote opens, a rental ends, water
+runs low. The app says what happened and to whom (app/notifications/), and the same
+agent writes the message in its own words, after the chat so far (`write_message`).
+Nobody asked it to do anything then, so it may only look things up.
+
 Text from members goes only into human messages, never into the system prompt.
 """
 
@@ -28,7 +33,7 @@ from zoneinfo import ZoneInfo
 import openai
 from langchain.agents import create_agent
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from langgraph.errors import GraphRecursionError
 from sqlalchemy.orm import Session
@@ -51,6 +56,8 @@ HISTORY_MESSAGES = 10
 MAX_REPLY_CHARS = 1500
 # Model turns per message. Each is a call to the model, slow on a CPU.
 MAX_STEPS = 6
+# The Base's tools that only read, for messages nobody asked for.
+LOOK_UP_TOOLS = ("look_up", "community_guide", "weather")
 # SmolLM3 can emit an (empty) reasoning block even in /no_think mode.
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
 
@@ -201,6 +208,73 @@ class Assistant:
                 log.warning("the model did not answer: %s", type(e).__name__)  # never the text
                 return en.ASSISTANT_LLM_UNAVAILABLE
         return final_reply(result["messages"]) or en.ASSISTANT_NOT_UNDERSTOOD
+
+    async def write_message(
+        self,
+        db: Session,
+        facts: str,
+        *,
+        member: User | None,
+        history: list[dict[str, str]] | None = None,
+    ) -> str | None:
+        """A message COMMONS sends by itself, about what `facts` says happened.
+
+        To `member` in their private chat with the bot, or, without one, to the
+        COMMONS room. `history` is that chat so far, oldest first (as for `handle`).
+        None if the model could not write it now; it is asked again later.
+        """
+        parts = sorted(features.parts(db, "chat"), key=lambda p: p.position)
+        hist = list(history or [])
+        for part in parts:
+            hist = part.without_secrets(hist)
+        now = utcnow()
+        tz = ZoneInfo(self._s.timezone)
+        local = now.astimezone(tz)
+        if member is not None:
+            name = member.display_name or en.ASSISTANT_MEMBER
+            where = en.NOTIFY_DIRECT.format(name=name)
+            news = en.NOTIFY_NEWS_DIRECT.format(name=name, facts=facts)
+        else:
+            where = en.NOTIFY_ROOM
+            news = en.NOTIFY_NEWS_ROOM.format(facts=facts)
+        earlier = Chat(hist[-HISTORY_MESSAGES:], news).earlier_lines()
+        prompt = en.NOTIFY_EARLIER.format(earlier=earlier, news=news) if earlier else news
+        when = en.ASSISTANT_NOW.format(
+            now=f"{local:%A} {local.day} {local:%B %Y, %H:%M}", where=where
+        )
+        tools = self._looking_up(db, member, parts, now, tz)
+        agent = create_agent(
+            self._model,
+            tools=tools,
+            middleware=[WrittenToolCalls({t.name for t in tools})],
+            system_prompt=en.ASSISTANT_SYSTEM_PROMPT,
+        )
+        key = member.matrix_user_id if member is not None else "room"
+        async with self._locks.setdefault(f"message:{key}", asyncio.Lock()):
+            try:
+                result = await agent.ainvoke(
+                    {"messages": [HumanMessage(f"{when}\n\n{prompt}")]},
+                    {"recursion_limit": 3 * MAX_STEPS},
+                )
+            except (GraphRecursionError, openai.APIError) as e:
+                db.rollback()
+                log.info("no message from the model yet: %s", type(e).__name__)
+                return None
+        return final_reply(result["messages"]) or None
+
+    def _looking_up(
+        self,
+        db: Session,
+        member: User | None,
+        parts: list[ChatPart],
+        now: datetime,
+        tz: ZoneInfo,
+    ) -> list[BaseTool]:
+        """Nobody asked for anything: only the tools that look things up."""
+        turn = Turn(
+            member=member, room_id="", direct=member is not None, now=now, tz=tz, signer=None
+        )
+        return [t for t in self._tools(db, turn, parts) if t.name in LOOK_UP_TOOLS]
 
     # --- the Base's tools ------------------------------------------------------
 

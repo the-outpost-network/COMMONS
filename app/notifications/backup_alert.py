@@ -5,8 +5,8 @@ scripts/backup.py runs on the host. When a backup fails it runs
     docker compose exec -T app python -m app.notifications.backup_alert <reason>
 
 which posts the reason to /internal/backup-failed with the service token, so the
-running app writes one private feed item per active admin and the bot sends it
-to them (bot/dm.py), like a give-back reminder. Only a fixed reason word crosses
+running app queues one private message per active admin and the bot sends it to
+them. Only a fixed reason word crosses
 over, never a path or raw output; the details stay in the host's journal.
 """
 
@@ -20,10 +20,10 @@ from collections.abc import Sequence
 from sqlalchemy.orm import Session
 
 from app.base import members
-from app.base.events import Event, publish
 from app.base.permissions import MANAGE_SETTINGS
+from app.notifications import outbox
 
-KIND = "backup.failed"
+KIND = outbox.BACKUP_FAILED
 # Same words as REASONS in scripts/backup.py (tests/test_backup.py checks they match).
 REASONS = ("config", "database", "files", "encrypt", "write", "other")
 APP_URL = "http://127.0.0.1:8000/internal/backup-failed"
@@ -36,7 +36,7 @@ def notify_failed(db: Session, reason: str) -> int:
         raise ValueError(f"unknown reason {reason!r}")
     admins = members.who_may(db, MANAGE_SETTINGS)
     for m in admins:
-        publish(db, Event(KIND, {"member_id": m.id, "reason": reason}))
+        outbox.queue(db, KIND, user=m, details={"reason": reason})
     return len(admins)
 
 

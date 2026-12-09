@@ -8,10 +8,11 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pytest
 from sqlalchemy import func, select
+from tests.conftest import room_lines
 
 from app.forecast import forecast
 from app.forecast.models import ForecastRun
-from app.notifications.models import EventFeed
+from app.notifications.models import Notification
 from app.resources import categories, chat_levels, ledger
 from app.resources.models import ResourceCategory, ResourceEntry
 
@@ -181,9 +182,7 @@ def log_readings(db, member, c, levels, end=NOW):
 
 
 def feed_count(db) -> int:
-    return db.scalar(
-        select(func.count()).select_from(EventFeed).where(EventFeed.kind == "forecast.shortage")
-    )
+    return db.scalar(select(func.count()).where(Notification.kind == "forecast.shortage"))
 
 
 def test_run_stores_the_data_basis_and_parameters(db, nora, water):
@@ -205,7 +204,7 @@ def test_shortage_is_flagged_once_per_crossing(db, nora, water):
     assert not forecast.run(db, water, NOW + timedelta(hours=1), TZ).flagged
     db.commit()
     assert feed_count(db) == 1
-    line = db.scalar(select(EventFeed.summary).where(EventFeed.kind == "forecast.shortage"))
+    [line] = room_lines(db, "forecast.shortage")
     assert "Water will likely drop below 1,000 l around" in line
     assert "based on 18 full days of logs, 20 entries" in line
 

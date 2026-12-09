@@ -11,6 +11,7 @@ from app.base.textfmt import number
 from app.forecast import forecast
 from app.forecast.models import ForecastRun
 from app.i18n import en
+from app.notifications.feed import RoomLine
 from app.resources.models import ResourceCategory
 
 
@@ -27,8 +28,7 @@ def _forecast_item(db: Session, e: Event) -> dict[str, Any] | None:
     span = forecast.range_text(r)
     basis = forecast.basis_text(r)
     return {
-        "member_id": None,
-        "summary": en.FEED_FORECAST.format(
+        "facts": en.FEED_FORECAST.format(
             name=c.name,
             threshold=_amount(c.shortage_threshold, c.unit),
             day=forecast.day_text(r.shortage_on),
@@ -38,4 +38,4 @@ def _forecast_item(db: Session, e: Event) -> dict[str, Any] | None:
     }
 
 
-LINES = {"forecast.shortage": _forecast_item}
+LINES = {"forecast.shortage": RoomLine(("forecast_run", "run_id"), _forecast_item)}

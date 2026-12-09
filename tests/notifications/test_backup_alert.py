@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import anyio
 import pytest
 from sqlalchemy import select
-from tests.conftest import INTERNAL_TOKEN, SERVER
+from tests.conftest import INTERNAL_TOKEN, SERVER, says
 
 from app.base import cli, decision_log, members
 from app.i18n import en
 from app.notifications import backup_alert
-from app.notifications.models import EventFeed
-from bot.dm import DM_KINDS, DirectMessages
+from app.notifications.models import Notification
 
 ADA = f"@ada:{SERVER}"
 FRIDA = f"@frida:{SERVER}"
@@ -32,9 +30,9 @@ def admins(db, log_signer):
     return ada, frida
 
 
-def feed_rows(db) -> list[EventFeed]:
+def feed_rows(db) -> list[Notification]:
     db.expire_all()
-    return list(db.scalars(select(EventFeed).where(EventFeed.kind == backup_alert.KIND)))
+    return list(db.scalars(select(Notification).where(Notification.kind == backup_alert.KIND)))
 
 
 def test_every_active_admin_gets_a_private_message(client, db, admins):
@@ -42,10 +40,14 @@ def test_every_active_admin_gets_a_private_message(client, db, admins):
     assert r.status_code == 200
     assert r.json() == {"admins": 2}
     rows = feed_rows(db)
-    assert sorted(row.data["to"] for row in rows) == [ADA, FRIDA]  # not Nora, not Old
+    assert sorted(row.user.matrix_user_id for row in rows) == [ADA, FRIDA]  # not Nora, not Old
+    items = client.get("/internal/notifications", headers=AUTH).json()["items"]
+    assert sorted(i["recipients"][0] for i in items) == [ADA, FRIDA]  # never the room
     reason = en.BACKUP_FAILED_REASONS["config"]
-    assert all(row.summary == en.BACKUP_FAILED.format(reason=reason) for row in rows)
-    assert all(row.user_id is None for row in rows)
+    model = client.app.state.assistant._model
+    model.take(says("Ada, last night's backup failed."))
+    client.post(f"/internal/notifications/{items[0]['id']}/text", json={}, headers=AUTH)
+    assert en.BACKUP_FAILED.format(reason=reason) in model.seen[-1][-1].content
 
 
 def test_only_known_reasons(client, db, admins):
@@ -74,34 +76,6 @@ def test_alert_command_refuses_unknown_reasons(capsys):
     assert backup_alert.main(["oops"]) == 2
     assert backup_alert.main([]) == 2
     assert "usage" in capsys.readouterr().err
-
-
-class FakeMatrix:
-    bot_user_id = f"@commons:{SERVER}"
-
-    def __init__(self) -> None:
-        self.sent: list[tuple[str, str]] = []
-
-    async def joined_rooms(self) -> list[str]:
-        return ["!dm:x"]
-
-    async def members(self, room_id: str) -> set[str]:
-        return {self.bot_user_id, ADA}
-
-    async def create_direct(self, user_id: str) -> str:  # pragma: no cover
-        raise AssertionError("has a room already")
-
-    async def send_text(self, room_id: str, text: str) -> None:
-        self.sent.append((room_id, text))
-
-
-def test_the_bot_sends_it_privately_never_to_the_room():
-    assert "backup.failed" in DM_KINDS
-    m = FakeMatrix()
-    dm = DirectMessages(m, server_name=SERVER, community_room=lambda: "!village:x")
-    item = {"id": 3, "kind": "backup.failed", "summary": "Last night's backup failed", "to": ADA}
-    assert anyio.run(dm.on_feed, item) is True
-    assert m.sent == [("!dm:x", "Last night's backup failed")]
 
 
 # --- verify-log -----------------------------------------------------------------------

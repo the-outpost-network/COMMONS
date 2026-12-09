@@ -172,7 +172,7 @@ class FakeWeather:
 
 
 @pytest.fixture
-def weather_client(settings, fake_matrix, fake_llm, fake_model, nora):
+def weather_client(settings, fake_matrix, fake_model, nora):
     s = dataclasses.replace(settings, weather_latitude=59.837, weather_longitude=15.503)
     http = httpx.AsyncClient(transport=httpx.MockTransport(fake_matrix.handler))
     now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
@@ -182,7 +182,6 @@ def weather_client(settings, fake_matrix, fake_llm, fake_model, nora):
         s,
         http=http,
         require_secrets=False,
-        llm=fake_llm,
         agent_model=fake_model,
         internal_token=INTERNAL_TOKEN,
         admin_client_secret=ADMIN_SECRET,

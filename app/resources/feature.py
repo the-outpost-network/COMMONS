@@ -28,7 +28,7 @@ FEATURE = Feature(
     home=board.page,
     parts={
         "permissions": permissions.PERMISSIONS,
-        "feed_lines": feed_lines.LINES,
+        "room_lines": feed_lines.LINES,
         "feed_follow_ups": feed_lines.level_alerts,
         "room_topic": feed_lines.topic,
         "daily_seal": ledger_digest.SEAL,

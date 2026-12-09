@@ -11,11 +11,11 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Header, HTTPException, Path, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from app.base import features
+from app.base import members
 from app.base.auth import DB
-from app.base.internal import ServiceToken
+from app.base.internal import ChatLine, ServiceToken
 from app.base.models import utcnow
 from app.notifications import backup_alert, outbox, stream
 
@@ -24,8 +24,8 @@ router = APIRouter(prefix="/internal")
 
 class Notification(BaseModel):
     id: int
-    text: str
-    html: str
+    # None until COMMONS has written it: then POST .../text with the chat so far.
+    text: str | None = None
     recipients: list[str]
     proposal_id: int | None = None
     keys: list[str] = []
@@ -42,11 +42,47 @@ class Notifications(BaseModel):
 async def notifications(request: Request, db: DB, _: ServiceToken) -> Notifications:
     """Internal (service token): private messages the bot still has to send."""
     tz = ZoneInfo(request.app.state.settings.timezone)
-    now = utcnow()
-    for prepare in features.parts(db, "outbox_prepare"):
-        await prepare(db, request.app.state.llm, now, tz)
-    items = outbox.pending(db, now=now, tz=tz)
+    items = outbox.pending(db, now=utcnow(), tz=tz)
+    db.commit()  # messages with nothing left to say are marked as sent
     return Notifications(items=[Notification(**item) for item in items])
+
+
+class TextRequest(BaseModel):
+    # The member's private chat with the bot so far, oldest first.
+    history: list[ChatLine] = Field(default_factory=list, max_length=20)
+
+
+class Text(BaseModel):
+    text: str | None
+    # Nothing left to say (e.g. the vote ended): nothing to send, nothing to confirm.
+    done: bool = False
+
+
+@router.post("/notifications/{notification_id}/text")
+async def notification_text(
+    notification_id: Annotated[int, Path(ge=1)],
+    body: TextRequest,
+    request: Request,
+    db: DB,
+    _: ServiceToken,
+) -> Text:
+    """Internal (service token): COMMONS writes this private message, after the chat so far.
+
+    `text` is None while the model can't write it; the bot asks again later.
+    """
+    history = [
+        {"role": h.role, "content": h.text, "name": members.name_for(db, h.sender)}
+        for h in body.history
+    ]
+    text, done = await outbox.write(
+        db,
+        request.app.state.assistant,
+        notification_id,
+        history,
+        now=utcnow(),
+        tz=ZoneInfo(request.app.state.settings.timezone),
+    )
+    return Text(text=text, done=done)
 
 
 @router.post("/notifications/{notification_id}/delivered")
@@ -67,7 +103,7 @@ async def events_stream(
     last_event_id: Annotated[str | None, Header(alias="Last-Event-ID")] = None,
     feed_scope: Annotated[str | None, Header(alias="X-Commons-Feed-Scope", max_length=64)] = None,
 ) -> StreamingResponse:
-    """Internal (service token): the COMMONS room feed as Server-Sent Events.
+    """Internal (service token): the COMMONS room's lines as Server-Sent Events.
 
     `Last-Event-ID` replays what the bot missed while it was away, if it was
     reading this database's feed (`X-Commons-Feed-Scope`).
@@ -76,6 +112,7 @@ async def events_stream(
     body = stream.stream(
         state.event_hub,
         state.sessionmaker,
+        state.assistant,
         stream.parse_last_id(last_event_id),
         state.settings.events_stream_seconds,
         feed_scope,

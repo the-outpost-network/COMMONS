@@ -59,6 +59,10 @@ class Chat:
             kept.append(turn)
         return kept[::-1]
 
+    def earlier_lines(self) -> str:
+        """The chat so far as a transcript, as much as fits."""
+        return "\n".join(f"{self._who(turn)}: {turn['content']}" for turn in self._recent())
+
     def messages(self, situation: str) -> list[BaseMessage]:
         lines = [f"{self._who(turn)}: {turn['content']}" for turn in self._recent()]
         if not lines:

@@ -9,11 +9,11 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import select, text
-from tests.conftest import SERVER, VOTING, sign_in
+from tests.conftest import SERVER, VOTING, room_lines, sign_in
 
 from app.base import anchors, chain_verify, cli, decision_log, members
 from app.base.models import ConfigKV, DecisionLog
-from app.notifications.models import EventFeed
+from app.notifications.models import Notification
 from app.notifications.stream import ROOM_KEY
 from app.resources import categories, ledger, ledger_digest
 from app.voting import governance
@@ -100,8 +100,8 @@ def test_a_closed_vote_is_anchored_in_the_room(db, log_signer, people, room):
     assert anchored.payload_json["anchored_hash"] == closed.entry_hash
     assert anchored.payload_json["reason"] == "proposal.closed"
     assert anchored.actor_user_id is None
-    line = db.scalar(select(EventFeed).where(EventFeed.kind == "log.anchored"))
-    assert f"{closed.seq}:{closed.entry_hash}" in line.summary
+    [line] = room_lines(db, "log.anchored")
+    assert f"{closed.seq}:{closed.entry_hash}" in line
     # Members can check the log against what they were sent.
     assert decision_log.verify_db(db, [(closed.seq, closed.entry_hash)]).ok
 
@@ -109,7 +109,7 @@ def test_a_closed_vote_is_anchored_in_the_room(db, log_signer, people, room):
 def test_no_room_no_anchor(db, log_signer, people):
     closed_vote(db, log_signer, people)
     assert "log.anchored" not in kinds(db)
-    assert db.scalar(select(EventFeed).where(EventFeed.kind == "log.anchored")) is None
+    assert db.scalar(select(Notification).where(Notification.kind == "log.anchored")) is None
 
 
 # --- daily ----------------------------------------------------------------------------

@@ -12,13 +12,12 @@
 - No business logic, no database access and no model access: every message
   goes to the app's internal API (/internal/assistant) with the sender's Matrix
   id, and the app's reply is posted back. Message text is never logged.
-- Vote messages (opened, reminder, result) come from the app's outbox and go to
-  each member's direct chat (bot/notify.py).
-- Follows the app's event stream (/internal/events) and posts the feed to the
-  community room as quiet notices, keeping the room topic on the levels
+- Private messages from COMMONS (votes, a rental that ended, a welcome, a failed
+  backup) come from the app's notifications and go to each member's direct chat
+  (bot/notify.py).
+- Follows the app's event stream (/internal/events) and posts the room's lines
+  to the community room as quiet notices, keeping the room topic on the levels
   (bot/feed.py). The room is chosen by an admin in chat, stored by the app.
-  Private messages in the stream (a reminder to give a thing back) go to that
-  member alone (bot/dm.py).
 """
 
 from __future__ import annotations
@@ -61,7 +60,6 @@ from mautrix.util.async_db import Database
 from app.i18n import en
 from bot.app_client import AppClient, AppError, follow_events
 from bot.config import BotSettings, load_settings, read_secret
-from bot.dm import DirectMessages
 from bot.feed import LastId, RoomFeed
 from bot.history import LIMIT, TEXT_MAX, recent
 from bot.notify import Notifier
@@ -72,6 +70,56 @@ TYPING_MS = 30_000
 BALLOT_MEMORY = 5000  # ballot reactions remembered for removals (since start)
 # Read back at most this many pages of 50 timeline events for the chat history.
 HISTORY_PAGES = 6
+
+
+async def _line(client: Client, e) -> tuple[str, str, str] | None:
+    """(event id, sender, text) for a text message, else None (deleted, edits, images …)."""
+    # A deleted message has no content left: decrypting it fails, so it's skipped.
+    if isinstance(e, EncryptedEvent) and client.crypto is not None:
+        try:
+            e = await client.crypto.decrypt_megolm_event(e)
+        except Exception as err:  # an old message the bot has no key for
+            log.debug("skipping a message it can't decrypt: %s", type(err).__name__)
+            return None
+    if e.type != EventType.ROOM_MESSAGE:
+        return None
+    content = e.content
+    body = getattr(content, "body", None)
+    if content.msgtype not in (MessageType.TEXT, MessageType.NOTICE) or not isinstance(body, str):
+        return None
+    rel = content.relates_to
+    if rel and rel.rel_type == RelationType.REPLACE:
+        return None  # edits
+    return str(e.event_id), str(e.sender), body
+
+
+async def read_history(
+    client: Client, room_id: str, *, member: str, bot: str, current_event_id: str = ""
+) -> list[dict[str, str]]:
+    """The last messages of a chat, oldest first.
+
+    Reads back page by page until it has LIMIT real messages: deleted messages and
+    the deletion markers take up room in the timeline too.
+    """
+    lines: list[tuple[str, str, str]] = []
+    token = None
+    for _ in range(HISTORY_PAGES):
+        try:
+            page = await client.get_messages(
+                RoomID(room_id), PaginationDirection.BACKWARD, from_token=token, limit=50
+            )
+        except MatrixError as e:
+            log.warning("could not read the chat history: %s", e.errcode)
+            break
+        for e in page.events:
+            line = await _line(client, e)
+            if line is not None:
+                lines.append(line)
+        got = recent(lines, current_event_id=current_event_id, member=member, bot=bot)
+        if len(got) >= LIMIT or not page.end or not page.events:
+            return got
+        token = page.end
+    return recent(lines, current_event_id=current_event_id, member=member, bot=bot)
 
 
 class CommonsBot:
@@ -193,68 +241,22 @@ class CommonsBot:
         await self.client.send_message(evt.room_id, out)
 
     async def _history(self, evt: MessageEvent) -> list[dict[str, str]]:
-        """The last messages of this chat, oldest first.
-
-        Reads back page by page until it has LIMIT real messages: deleted
-        messages and the deletion markers take up room in the timeline too.
-        """
-        lines: list[tuple[str, str, str]] = []
-        token = None
-        for _ in range(HISTORY_PAGES):
-            try:
-                page = await self.client.get_messages(
-                    evt.room_id, PaginationDirection.BACKWARD, from_token=token, limit=50
-                )
-            except MatrixError as e:
-                log.warning("could not read the chat history: %s", e.errcode)
-                break
-            for e in page.events:
-                line = await self._line(e)
-                if line is not None:
-                    lines.append(line)
-            got = recent(
-                lines,
-                current_event_id=str(evt.event_id),
-                member=str(evt.sender),
-                bot=self.s.user_id,
-            )
-            if len(got) >= LIMIT or not page.end or not page.events:
-                return got
-            token = page.end
-        return recent(
-            lines, current_event_id=str(evt.event_id), member=str(evt.sender), bot=self.s.user_id
+        return await read_history(
+            self.client,
+            str(evt.room_id),
+            member=str(evt.sender),
+            bot=self.s.user_id,
+            current_event_id=str(evt.event_id),
         )
 
     async def _text_of(self, room_id: RoomID, event_id: EventID) -> str:
         """The message a member replied to; it may be older than the chat history."""
         try:
-            line = await self._line(await self.client.get_event(room_id, event_id))
+            line = await _line(self.client, await self.client.get_event(room_id, event_id))
         except MatrixError as e:
             log.warning("could not read the message replied to: %s", e.errcode)
             return ""
         return line[2].strip()[:TEXT_MAX] if line is not None else ""
-
-    async def _line(self, e) -> tuple[str, str, str] | None:
-        """(event id, sender, text) for a text message, else None (deleted, edits, images …)."""
-        # A deleted message has no content left: decrypting it fails, so it's skipped.
-        if isinstance(e, EncryptedEvent) and self.client.crypto is not None:
-            try:
-                e = await self.client.crypto.decrypt_megolm_event(e)
-            except Exception as err:  # an old message the bot has no key for
-                log.debug("skipping a message it can't decrypt: %s", type(err).__name__)
-                return None
-        if e.type != EventType.ROOM_MESSAGE:
-            return None
-        content = e.content
-        body = getattr(content, "body", None)
-        if content.msgtype not in (MessageType.TEXT, MessageType.NOTICE) or not isinstance(
-            body, str
-        ):
-            return None
-        rel = content.relates_to
-        if rel and rel.rel_type == RelationType.REPLACE:
-            return None  # edits
-        return str(e.event_id), str(e.sender), body
 
     async def _keep_typing(self, room_id: str) -> None:
         """CPU inference can take longer than one typing timeout."""
@@ -316,23 +318,18 @@ class MatrixRoom:
         return True
 
 
-class MatrixDirect:
-    """bot.dm.Matrix on mautrix: find or open a member's 1:1 room and send them a message."""
+class MatrixRooms:
+    """What bot/notify.py needs from Matrix."""
 
     def __init__(self, client: Client) -> None:
         self.client = client
-        self.bot_user_id = str(client.mxid)
 
     async def joined_rooms(self) -> list[str]:
         return [str(r) for r in await self.client.get_joined_rooms()]
 
-    async def members(self, room_id: str) -> set[str]:
-        found = await self.client.state_store.get_members(
-            RoomID(room_id), memberships=(Membership.JOIN, Membership.INVITE)
-        )
-        if not found:
-            found = list(await self.client.get_joined_members(RoomID(room_id)))
-        return {str(m) for m in found}
+    async def members(self, room_id: str) -> dict[str, str]:
+        events = await self.client.get_members(RoomID(room_id))
+        return {str(e.state_key): e.content.membership.value for e in events}
 
     async def create_direct(self, user_id: str) -> str:
         room = await self.client.create_room(
@@ -348,28 +345,6 @@ class MatrixDirect:
         )
         log.info("opened a direct room with a member")
         return str(room)
-
-    async def send_text(self, room_id: str, text: str) -> None:
-        # m.text, not m.notice: the member should get a notification.
-        content = TextMessageEventContent(msgtype=MessageType.TEXT, body=text)
-        await self.client.send_message(RoomID(room_id), content)
-
-
-class MatrixRooms:
-    """What bot/notify.py needs from Matrix."""
-
-    def __init__(self, client: Client) -> None:
-        self.client = client
-
-    async def joined_rooms(self) -> list[str]:
-        return [str(r) for r in await self.client.get_joined_rooms()]
-
-    async def members(self, room_id: str) -> dict[str, str]:
-        events = await self.client.get_members(RoomID(room_id))
-        return {str(e.state_key): e.content.membership.value for e in events}
-
-    async def create_direct(self, user_id: str) -> str:
-        return str(await MatrixDirect(self.client).create_direct(user_id))
 
     async def can_encrypt_for(self, room_id: str, user_id: str) -> bool:
         """The room keys go to the members the state store knows, so it must know them."""
@@ -392,6 +367,9 @@ class MatrixRooms:
 
     async def invite(self, room_id: str, user_id: str) -> None:
         await self.client.invite_user(RoomID(room_id), UserID(user_id))
+
+    async def history(self, room_id: str, user_id: str) -> list[dict[str, str]]:
+        return await read_history(self.client, room_id, member=user_id, bot=str(self.client.mxid))
 
 
 async def open_store(s: BotSettings) -> Database:
@@ -488,16 +466,6 @@ async def run() -> None:
             await app.vote_message(proposal_id, "room", room_id, event_id, None)
 
         room_feed = RoomFeed(MatrixRoom(client), on_announced=announced)
-        direct = DirectMessages(
-            MatrixDirect(client),
-            server_name=s.server_name,
-            community_room=lambda: room_feed.room_id,
-        )
-
-        async def handle(event: str, data: dict) -> None:
-            if event == "feed" and await direct.on_feed(data):
-                return
-            await room_feed.handle(event, data)
 
         await client.set_displayname("COMMONS")
         log.info("bot %s (device %s) is running", s.user_id, s.device_id)
@@ -508,7 +476,9 @@ async def run() -> None:
             loop.add_signal_handler(sig, stop.set)
         sync = client.start(None)
         events = asyncio.create_task(
-            follow_events(http, s.app_url, token, handle, LastId(s.data_dir / "feed_last_id"), stop)
+            follow_events(
+                http, s.app_url, token, room_feed.handle, LastId(s.data_dir / "feed_last_id"), stop
+            )
         )
         notifier = asyncio.create_task(
             Notifier(

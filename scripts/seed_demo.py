@@ -57,7 +57,7 @@ from app.base.config import load_settings, read_secret
 from app.base.db import make_engine, make_sessionmaker, upgrade_database
 from app.base.events import PENDING
 from app.base.models import User
-from app.notifications.models import ChatNotification
+from app.notifications.models import Notification
 from app.rentals import community_file as rental_file
 from app.rentals import rentables
 from app.rentals import rentals as calendar
@@ -374,9 +374,9 @@ def _seed_votes(d: _Demo, signer: decision_log.Signer) -> int:
             )
         d.quiet()
     d.db.execute(
-        update(ChatNotification)
-        .where(ChatNotification.delivered_at.is_(None))
-        .values(delivered_at=ChatNotification.created_at)
+        update(Notification)
+        .where(Notification.sent_at.is_(None))
+        .values(sent_at=Notification.send_at)
     )
     return count
 

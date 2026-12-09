@@ -16,7 +16,7 @@ from app.badges.models import MemberBadge
 from app.base import community, decision_log
 from app.base.db import make_engine, make_sessionmaker, upgrade_database
 from app.base.models import ConfigKV, User
-from app.notifications.models import ChatNotification, EventFeed
+from app.notifications.models import Notification
 from app.rentals.models import Rentable, Rental
 from app.resources import categories, ledger
 from app.resources.models import ResourceEntry
@@ -173,7 +173,8 @@ def test_members_earn_badges(seeded):
 
 def test_nothing_is_queued_for_the_community_room(seeded):
     with make_sessionmaker(seeded)() as db:
-        assert db.scalar(select(func.count()).select_from(EventFeed)) == 0
+        room = select(func.count()).where(Notification.user_id.is_(None))
+        assert db.scalar(room) == 0
 
 
 def test_votes_show_a_pass_a_cancel_and_one_still_open(seeded):
@@ -204,12 +205,8 @@ def test_open_votes_wait_for_someone(seeded):
 
 def test_no_old_vote_message_reaches_the_bot(seeded):
     with make_sessionmaker(seeded)() as db:
-        assert db.scalar(select(func.count()).select_from(ChatNotification)) > 0
-        waiting = (
-            select(func.count())
-            .select_from(ChatNotification)
-            .where(ChatNotification.delivered_at.is_(None))
-        )
+        assert db.scalar(select(func.count()).select_from(Notification)) > 0
+        waiting = select(func.count()).where(Notification.sent_at.is_(None))
         assert db.scalar(waiting) == 0
 
 

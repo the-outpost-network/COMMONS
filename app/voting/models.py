@@ -148,33 +148,6 @@ class ProposalOption(Base):
     )
 
 
-class ProposalMessage(Base):
-    """A Matrix message that shows a vote (migration 0015).
-
-    `room`: the announcement in the COMMONS room; results reply to it.
-    `direct`: the vote message in one member's direct chat with the bot; a tap
-    on an option there is that member's ballot, and only theirs.
-    """
-
-    __tablename__ = "proposal_message"
-    __table_args__ = (
-        CheckConstraint("kind IN ('room', 'direct')", name="ck_proposal_message_kind"),
-        CheckConstraint(
-            "(kind = 'direct') = (user_id IS NOT NULL)", name="ck_proposal_message_member"
-        ),
-        UniqueConstraint("event_id", name="uq_proposal_message_event"),
-        Index("ix_proposal_message_proposal", "proposal_id"),
-    )
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    proposal_id: Mapped[int] = mapped_column(ForeignKey("proposal.id"))
-    kind: Mapped[str] = mapped_column(String(10))
-    user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
-    room_id: Mapped[str] = mapped_column(String(255))
-    event_id: Mapped[str] = mapped_column(String(255))
-    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
-
-
 class Vote(Base):
     """A member's secret ballot: never shown with a name, deleted or rewritten.
 

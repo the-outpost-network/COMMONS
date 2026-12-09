@@ -14,9 +14,10 @@ from tests.conftest import INTERNAL_TOKEN, SERVER, VOTING, calls, says
 from app.base import community_room, members
 from app.base.assistant import SlidingWindowLimit
 from app.base.models import ConfigKV, DecisionLog, utcnow
-from app.notifications.models import ChatNotification, EventFeed
+from app.notifications import feed as room_feed
+from app.notifications.models import Notification
 from app.voting import governance
-from app.voting.models import ProposalMessage, Vote
+from app.voting.models import Vote
 from bot.feed import RoomFeed
 from bot.notify import Notifier
 
@@ -47,8 +48,22 @@ def open_vote(db, signer, member, **kw):
 
 
 def feed(db, kind):
+    """The room's lines of `kind` as the bot gets them."""
     db.expire_all()
-    return db.scalars(select(EventFeed).where(EventFeed.kind == kind)).all()
+    rows = db.scalars(
+        select(Notification).where(Notification.kind == kind, Notification.user_id.is_(None))
+    )
+    lines = room_feed.lines(db)
+    return [{**room_feed.item(db, n, lines[n.kind]), "facts": n.details["facts"]} for n in rows]
+
+
+def written_for(client, item) -> str:
+    """What COMMONS' (fake) agent was told when it wrote this private message."""
+    model = client.app.state.assistant._model
+    model.take(says("ok"))
+    r = client.post(f"/internal/notifications/{item['id']}/text", json={}, headers=AUTH)
+    assert r.json()["text"] == "ok"
+    return model.seen[-1][-1].content
 
 
 def remember(client, pid, kind="room", event="$room", room=None, user=None):
@@ -77,8 +92,8 @@ def ballots(db):
 def test_opening_announces_the_vote_in_the_room(db, log_signer, people):
     p = open_vote(db, log_signer, people["anna"])
     (row,) = feed(db, "proposal.opened")
-    text = row.data["text"]
-    assert f"@room New vote #{p.id}" in text
+    text = row["facts"]
+    assert f"New vote #{p.id}" in text
     assert "Buy a new pump?" in text
     assert "Options: Yes · No" in text
     assert ONE not in text  # nothing to react to: ballots aren't taken in the room
@@ -86,22 +101,32 @@ def test_opening_announces_the_vote_in_the_room(db, log_signer, people):
     assert "The decision will be posted here" in text
     assert "Closes " in text
     assert "Ballots are secret" in text
-    assert "<strong>Buy a new pump?</strong>" in row.data["html"]
-    assert row.data["proposal_id"] == p.id
+    assert row["proposal_id"] == p.id
 
 
 def test_anonymous_proposer_stays_anonymous_in_the_room(db, log_signer, people):
     open_vote(db, log_signer, people["anna"], anonymous=True)
     (row,) = feed(db, "proposal.opened")
-    assert "Anna" not in row.data["text"]
+    assert "Anna" not in row["facts"]
 
 
 def test_the_announcement_is_remembered(client, db, log_signer, people):
     p = open_vote(db, log_signer, people["anna"])
     assert remember(client, p.id).status_code == 200
     assert remember(client, p.id).status_code == 200  # a replay changes nothing
-    (m,) = db.scalars(select(ProposalMessage)).all()
-    assert (m.kind, m.room_id, m.event_id, m.user_id) == ("room", "!room:x", "$room", None)
+    db.expire_all()
+    (m,) = db.scalars(select(Notification).where(Notification.chat_message_id.is_not(None)))
+    assert (m.kind, m.user_id) == ("proposal.opened", None)
+    assert (m.details["room_id"], m.chat_message_id) == ("!room:x", "$room")
+
+
+def test_each_members_message_is_remembered_for_them(client, db, log_signer, people):
+    p = open_vote(db, log_signer, people["anna"])
+    assert remember(client, p.id, kind="direct", event="$ben", user=BEN).status_code == 200
+    assert remember(client, p.id, kind="direct", event="$ben", user=BEN).status_code == 200
+    db.expire_all()
+    (m,) = db.scalars(select(Notification).where(Notification.chat_message_id == "$ben"))
+    assert (m.kind, m.user_id, m.details["room_id"]) == ("vote.opened", people["ben"].id, "!dm:x")
 
 
 @pytest.mark.parametrize(
@@ -125,9 +150,9 @@ def test_the_result_replies_to_the_announcement(client, db, log_signer, people):
                              channel="web")  # fmt: skip
         db.commit()
     (row,) = feed(db, "proposal.closed")
-    assert (row.data["reply_room"], row.data["reply_to"]) == ("!room:x", "$room")
-    assert "passed with “Yes”" in row.data["text"]
-    assert "Yes: 3" in row.data["text"]
+    assert (row["reply_room"], row["reply_to"]) == ("!room:x", "$room")
+    assert "passed with “Yes”" in row["facts"]
+    assert "Yes: 3" in row["facts"]
 
 
 def test_a_cancelled_vote_is_announced_with_its_reason(client, db, log_signer, people):
@@ -138,9 +163,9 @@ def test_a_cancelled_vote_is_announced_with_its_reason(client, db, log_signer, p
                                channel="web")  # fmt: skip
     db.commit()
     (row,) = feed(db, "proposal.cancelled")
-    assert row.data["reply_to"] == "$room"
-    assert f"Vote #{p.id} cancelled" in row.data["text"]
-    assert "Reason: Duplicate" in row.data["text"]
+    assert row["reply_to"] == "$room"
+    assert f"Vote #{p.id} cancelled" in row["facts"]
+    assert "Reason: Duplicate" in row["facts"]
 
 
 # --- taps in direct chats -----------------------------------------------------------
@@ -148,12 +173,14 @@ def test_a_cancelled_vote_is_announced_with_its_reason(client, db, log_signer, p
 
 def test_direct_messages_carry_the_buttons(client, db, log_signer, people):
     p = open_vote(db, log_signer, people["anna"])
-    (item,) = client.get("/internal/notifications", headers=AUTH).json()["items"]
+    items = client.get("/internal/notifications", headers=AUTH).json()["items"]
+    (item,) = [i for i in items if i["recipients"] == [BEN]]
     assert item["proposal_id"] == p.id
     assert item["keys"] == [ONE, TWO, SHRUG]
-    assert f"tap {ONE} to {TWO} below" in item["text"]
-    assert "or just tell me" in item["text"]
-    assert f"{ONE} Yes" in item["text"]
+    told = written_for(client, item)
+    assert f"tap {ONE} to {TWO} below" in told
+    assert "or just tell me" in told
+    assert f"{ONE} Yes" in told
 
 
 def test_a_tap_in_your_own_direct_chat_is_your_ballot(client, db, log_signer, people):
@@ -335,8 +362,9 @@ def test_a_new_member_is_welcomed_once_in_a_private_chat(client, db, people, com
     db.commit()
     items = client.get("/internal/notifications", headers=AUTH).json()["items"]
     (item,) = [i for i in items if i["recipients"] == [newbie.matrix_user_id]]
-    assert "Welcome to COMMONS, dora!" in item["text"]
-    assert "Votes come to you here" in item["text"]
+    told = written_for(client, item)
+    assert "dora has just become a member" in told
+    assert "Votes come to them here" in told
     assert item["invite_to"] == "!room:x"
     assert item["max_tries"] > 1000
     assert item["keys"] == []
@@ -346,9 +374,7 @@ def test_members_added_by_admins_are_not_welcomed_twice(db, people):
     members.queue_welcome(db, people["ben"])
     members.queue_welcome(db, people["ben"])
     db.commit()
-    count = db.scalar(
-        select(func.count()).select_from(ChatNotification).where(ChatNotification.kind == "welcome")
-    )
+    count = db.scalar(select(func.count()).where(Notification.kind == "welcome"))
     assert count == 1
 
 
