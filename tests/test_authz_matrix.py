@@ -31,7 +31,7 @@ from tests.test_security_headers import EXPECTED_CSP
 
 from app.base import members
 from app.base.models import ConfigKV, DecisionLog, Invite, utcnow
-from app.bookings import places
+from app.bookings import bookings, places
 from app.rentals import rentables
 from app.rentals import rentals as calendar
 from app.rentals.models import Rental
@@ -80,6 +80,15 @@ MATRIX: dict[tuple[str, str], tuple] = {
     ("POST", "/calendar/rentals/{rental_id}/return"): (401, 403, 403, 403, 401),
     ("POST", "/calendar/rentals/{rental_id}/cancel"): (401, 403, 403, OK,  401),
     ("GET", "/calendar/phone"):                   (401, OK,  OK,  OK,  401),
+    # Every member books their own stay, and changes only their own here.
+    ("GET", "/bookings"):                         (401, OK,  OK,  OK,  401),
+    ("GET", "/bookings/new"):                     (401, OK,  OK,  OK,  401),
+    ("POST", "/bookings"):                        (401, OK,  OK,  OK,  401),
+    ("POST", "/bookings/own"):                    (401, OK,  OK,  OK,  401),
+    ("GET", "/bookings/{booking_id}"):            (401, 403, 403, 403, 401),
+    ("POST", "/bookings/{booking_id}"):           (401, 403, 403, 403, 401),
+    ("GET", "/bookings/{booking_id}/cancel"):     (401, 403, 403, 403, 401),
+    ("POST", "/bookings/{booking_id}/cancel"):    (401, 403, 403, 403, 401),
     ("POST", "/calendar/phone"):                  (401, OK,  OK,  OK,  401),
     ("POST", "/calendar/phone/revoke"):           (401, OK,  OK,  OK,  401),
     # My own contributions and data: no member id in the address, so only ever one's own.
@@ -251,6 +260,9 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
     # Someone else's rental, tomorrow: only its member (or an admin) may touch it.
     start = utcnow() + timedelta(days=1)
     rental = calendar.rent(db, target, thing, start, start + timedelta(hours=1), channel="web")
+    first = bookings.today(db) + timedelta(days=3)
+    stay = bookings.Stay(first, first + timedelta(days=2), (bookings.Place(1, bed=bed),))
+    booking = bookings.book(db, target, stay)
     db.commit()
     thing_before = rentables.values(thing)
     places_before = (places.space_values(meadow), places.bed_values(bed), places.tent_values(tent))
@@ -276,6 +288,7 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
         bed_id=bed.id,
         tent_id=tent.id,
         rental_id=rental.id,
+        booking_id=booking.id,
         token="A" * 43,
         code="AAAA-BBBB-CCCC-DDDD-EEEE",
     )
@@ -316,6 +329,9 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
     assert db.scalar(select(func.count()).select_from(Vote)) == 0
     (only,) = categories.list_all(db)
     assert (only.slug, only.name, only.is_active) == ("water", "Water", True)
+    db.refresh(booking)
+    assert booking.cancelled_at is None
+    assert [(p.bed_id, p.people) for p in booking.places] == [(bed.id, 1)]
     db.refresh(thing)
     assert rentables.values(thing) == thing_before
     assert len(rentables.list_all(db)) == 1

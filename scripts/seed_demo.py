@@ -57,6 +57,7 @@ from app.base.config import load_settings, read_secret
 from app.base.db import make_engine, make_sessionmaker, upgrade_database
 from app.base.events import PENDING
 from app.base.models import User
+from app.bookings import places
 from app.notifications.models import Notification
 from app.rentals import community_file as rental_file
 from app.rentals import rentables
@@ -294,6 +295,31 @@ def _seed_rentals(d: _Demo, things: list[Rentable]) -> None:
         calendar.cancel(d.db, member, rental, now=d.at(-1, 15))
 
 
+def _seed_places(db: Session) -> None:
+    """Somewhere to sleep, as the places page would set it up: two single beds in the
+    guest room (or a room of their own), and a meadow with the bell tent."""
+    rooms = [s for s in places.spaces(db) if s.archived_at is None]
+    guest = next((s for s in rooms if s.name.casefold() == "guest room"), None)
+    guest = guest or places.create_space(db, places.SpaceSpec(name="Guest room"))
+    if not places.beds_by_space(db).get(guest.id):
+        for n in (1, 2):
+            places.create_bed(db, guest, places.BedSpec(name=f"Single bed {n}", capacity=1))
+    if not places.camping_spaces(db):
+        places.create_space(
+            db,
+            places.SpaceSpec(
+                name="Meadow",
+                description="Behind the barn, with water and power",
+                camping_spots=8,
+                parking_spots=3,
+            ),
+        )
+    if not places.community_tents(db):
+        places.create_community_tent(
+            db, places.TentSpec(name="Bell tent", capacity=4, spots_needed=2)
+        )
+
+
 def _choice(proposal, raw: str) -> governance.Choice:
     if raw == "a":
         return governance.ABSTAIN
@@ -428,6 +454,7 @@ def seed(
     _seed_slips(demo, stocks)
     _seed_rentals(demo, sorted(rentables.list_active(db), key=lambda t: (t.type, t.name)))
     votes = _seed_votes(demo, signer)
+    _seed_places(db)
     db.flush()
     db.expire_all()
     for person in people:

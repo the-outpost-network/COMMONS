@@ -16,14 +16,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import ROUND_DOWN, Decimal
 from typing import Annotated, Any
-from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import case, select
 
-from app.base import auth
+from app.base import auth, members
 from app.base.auth import DB, CsrfChecked, CurrentSession, SignedIn
 from app.base.features import PageSection
 from app.base.models import DecisionLog, User
@@ -60,11 +59,6 @@ TYPE_TINTS = 3  # .type-0 .. .type-2 in app.css, by the type's place in the conf
 
 def _name(member: User) -> str:
     return member.display_name or member.matrix_user_id
-
-
-def chat_link(member: User) -> str:
-    """A matrix: URI that opens a private chat in the member's own Matrix app."""
-    return f"matrix:u/{quote(member.matrix_user_id.removeprefix('@'), safe=':')}?action=chat"
 
 
 def _fill(pct: float) -> int:
@@ -249,7 +243,7 @@ def build_views(db: DB, member: User, proposals: list[Proposal]) -> list[VoteVie
                 tint=order.get(p.vote_type, 0) % TYPE_TINTS,
                 proposer=en.VOTES_ANONYMOUS if p.anonymous else _name(p.creator),
                 proposer_chat=(
-                    chat_link(p.creator)
+                    members.chat_link(p.creator)
                     if p.status == "open"
                     and not p.anonymous
                     and p.created_by != member.id

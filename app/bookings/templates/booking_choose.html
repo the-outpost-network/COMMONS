@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block content %}
+  <section class="page-head">
+    <div><a class="back" href="/bookings">{{ en.BOOKINGS_TITLE }}</a>
+      <h1 class="page-title">{{ en.BOOKING_CHANGE_TITLE if booking else en.BOOKING_CHOOSE_TITLE }}</h1></div>
+  </section>
+  {% if problem %}
+    <section class="card" aria-label="{{ en.BOOKING_OTHER_DAYS }}">
+      <div class="alert-box" role="alert"><span aria-hidden="true">!</span><span>{{ problem }}</span></div>
+      {% include "_booking_days.html" %}
+    </section>
+  {% else %}
+  <section class="card" aria-labelledby="h-stay">
+    <h2 id="h-stay" class="fs-16">{{ en.BOOKING_STAY_LINE.format(
+      days=en.BOOKINGS_DAYS.format(arrives=arrives_on, leaves=leaves_on),
+      nights=count(nights, en.BOOKINGS_ONE_NIGHT, en.BOOKINGS_N_NIGHTS),
+      people=count(people, en.BOOKINGS_ONE_PERSON, en.BOOKINGS_N_PEOPLE)) }}</h2>
+    <details>
+      <summary>{{ en.BOOKING_OTHER_DAYS }}</summary>
+      {% if booking %}
+      <form class="form" method="get" action="/bookings/{{ booking.id }}" novalidate>
+        <div class="form-grid">
+          <label for="c-arrives">{{ en.BOOKINGS_ARRIVES }}</label>
+          <div class="field"><input class="inp" type="date" id="c-arrives" name="arrives" value="{{ form.arrives }}"></div>
+          <label for="c-leaves">{{ en.BOOKINGS_LEAVES }}</label>
+          <div class="field"><input class="inp" type="date" id="c-leaves" name="leaves" value="{{ form.leaves }}"></div>
+          <label for="c-people">{{ en.BOOKINGS_PEOPLE }}</label>
+          <div class="field"><input class="inp" type="number" inputmode="numeric" min="1" max="20" id="c-people" name="people" value="{{ form.people }}"></div>
+        </div>
+        <div class="actions"><button class="btn secondary" type="submit">{{ en.BOOKINGS_FIND }}</button></div>
+      </form>
+      {% else %}{% include "_booking_days.html" %}{% endif %}
+    </details>
+  </section>
+
+  <section class="card" id="places" aria-labelledby="h-free">
+    <div class="sect-h"><h2 id="h-free">{{ en.BOOKING_FREE_PLACES }}</h2></div>
+    {% if error %}<div class="alert-box" role="alert"><span aria-hidden="true">!</span><span>{{ error }}</span></div>{% endif %}
+    {% if options %}
+    <form class="form" method="post" action="{{ action }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+      <input type="hidden" name="arrives" value="{{ form.arrives }}">
+      <input type="hidden" name="leaves" value="{{ form.leaves }}">
+      <input type="hidden" name="people" value="{{ form.people }}">
+      <fieldset class="choices stacked">
+        <legend class="sr-only">{{ en.BOOKING_CHOOSE_TITLE }}</legend>
+        {% for o in options %}
+          <label><input type="radio" name="place" value="{{ o.key }}" required {{ "checked" if chosen == o.key or (options|length == 1) }}> {{ o.label }}</label>
+        {% endfor %}
+      </fieldset>
+      <div class="form-grid">
+        <label for="f-note">{{ en.BOOKING_NOTE }}</label>
+        <div class="field"><input class="inp" id="f-note" name="note" maxlength="200" value="{{ note }}" autocomplete="off"><span class="hint">{{ en.BOOKING_NOTE_HINT }}</span></div>
+      </div>
+      <div class="choices"><label><input type="checkbox" name="share" {{ "checked" if share }}> {{ en.BOOKING_SHARE }}</label></div>
+      <span class="hint">{{ en.BOOKING_SHARE_HINT }}</span>
+      <p class="subtle-box">{{ who_confirms }}</p>
+      <div class="actions">
+        <button class="btn" type="submit">{{ en.BOOKING_SAVE if booking else en.BOOKING_SEND }}</button>
+        <a class="btn secondary" href="/bookings">{{ en.BOOKING_CANCEL_NO if booking else en.BOOKINGS_CANCEL }}</a>
+      </div>
+    </form>
+    {% else %}
+      <p>{{ en.BOOKING_NOTHING_FREE }}</p>
+      {% if nearest %}
+        <p>{{ en.BOOKING_NEAREST.format(days=en.BOOKINGS_DAYS.format(arrives=nearest[0], leaves=nearest[1])) }}</p>
+        <a class="btn secondary" href="{{ '/bookings/' ~ booking.id if booking else '/bookings/new' }}?{{ nearest_query }}#places">{{ en.BOOKING_TRY_THOSE }}</a>
+      {% else %}
+        <p class="muted">{{ en.BOOKING_NOTHING_NEAR }}</p>
+      {% endif %}
+    {% endif %}
+  </section>
+
+  {% if shared %}
+  <section class="card" aria-labelledby="h-shared">
+    <div class="sect-h"><h2 id="h-shared">{{ en.BOOKING_SHARED }}</h2></div>
+    <ul class="stack-4">
+    {% for x in shared %}
+      <li>{{ en.BOOKING_SHARED_LINE.format(who=who(x.s.member), name=x.s.name, room=x.s.room,
+            days=en.BOOKINGS_DAYS.format(arrives=x.s.arrives_on, leaves=x.s.leaves_on)) }}
+        · <a href="{{ x.chat }}">{{ en.BOOKING_ASK_IN_CHAT.format(who=who(x.s.member)) }}</a></li>
+    {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if camping %}
+  <section class="card" aria-labelledby="h-own">
+    <div class="sect-h"><h2 id="h-own">{{ en.BOOKING_YOUR_OWN }}</h2></div>
+    <p class="muted">{{ en.BOOKING_YOUR_OWN_INTRO }}</p>
+    <form class="form" method="post" action="/bookings/own" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+      <input type="hidden" name="arrives" value="{{ form.arrives }}">
+      <input type="hidden" name="leaves" value="{{ form.leaves }}">
+      <input type="hidden" name="people" value="{{ form.people }}">
+      <fieldset class="choices"><legend class="sr-only">{{ en.BOOKING_KIND }}</legend>
+        {% for k, label in en.BOOKING_KINDS.items() %}
+          <label><input type="radio" name="kind" value="{{ k }}" {{ "checked" if loop.first }}> {{ label }}</label>
+        {% endfor %}
+      </fieldset>
+      <div class="form-grid">
+        <label for="o-name">{{ en.BOOKING_OWN_NAME }}</label>
+        <div class="field"><input class="inp" id="o-name" name="name" maxlength="60" autocomplete="off"><span class="hint">{{ en.BOOKING_OWN_NAME_HINT }}</span></div>
+        <label for="o-sleeps">{{ en.BOOKING_OWN_SLEEPS }}</label>
+        <div class="field"><input class="inp" type="number" inputmode="numeric" min="1" max="20" id="o-sleeps" name="capacity" value="{{ form.people }}"></div>
+        <label for="o-spots">{{ en.BOOKING_OWN_SPOTS }}</label>
+        <div class="field"><input class="inp" type="number" inputmode="numeric" min="1" max="10" id="o-spots" name="spots_needed" value="1"><span class="hint">{{ en.BOOKING_OWN_SPOTS_HINT }}</span></div>
+      </div>
+      <div class="actions"><button class="btn secondary" type="submit">{{ en.BOOKING_OWN_ADD }}</button></div>
+    </form>
+  </section>
+  {% endif %}
+  {% endif %}
+{% endblock %}

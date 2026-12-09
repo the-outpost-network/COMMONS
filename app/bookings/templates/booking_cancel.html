@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block content %}
+  <section class="page-head">
+    <div><a class="back" href="/bookings">{{ en.BOOKINGS_TITLE }}</a><h1 class="page-title">{{ en.BOOKING_CANCEL_TITLE }}</h1></div>
+  </section>
+  <section class="card" aria-label="{{ en.BOOKING_CANCEL_TITLE }}">
+    <p><strong>{{ en.BOOKINGS_DAYS.format(arrives=b.arrives_on, leaves=b.leaves_on) }}</strong>,
+      {{ count(nights, en.BOOKINGS_ONE_NIGHT, en.BOOKINGS_N_NIGHTS) }}, {{ where }}</p>
+    <p class="muted">{{ en.BOOKING_CANCEL_EFFECT }}</p>
+    <form method="post" action="/bookings/{{ b.id }}/cancel" class="actions">
+      <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+      <button class="btn" type="submit">{{ en.BOOKING_CANCEL_YES }}</button>
+      <a class="btn secondary" href="/bookings">{{ en.BOOKING_CANCEL_NO }}</a>
+    </form>
+  </section>
+{% endblock %}

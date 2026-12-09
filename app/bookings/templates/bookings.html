@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% macro stays(rows) %}
+  <div class="table-wrap"><table class="stack">
+    <tbody>
+    {% for r in rows %}
+      <tr>
+        <td class="nowrap">{{ en.BOOKINGS_DAYS.format(arrives=r.b.arrives_on, leaves=r.b.leaves_on) }}
+          <span class="small muted">{{ count(r.nights, en.BOOKINGS_ONE_NIGHT, en.BOOKINGS_N_NIGHTS) }} · {{ count(r.b.people, en.BOOKINGS_ONE_PERSON, en.BOOKINGS_N_PEOPLE) }}</span></td>
+        <td>{{ r.where }}{% if r.b.note %} <span class="small muted">{{ r.b.note }}</span>{% endif %}</td>
+        <td><span class="tag">{{ r.state[1] }}</span></td>
+        <td class="nowrap">{% if r.open %}<a href="/bookings/{{ r.b.id }}">{{ en.BOOKINGS_CHANGE }}</a> · <a href="/bookings/{{ r.b.id }}/cancel">{{ en.BOOKINGS_CANCEL }}</a>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+{% endmacro %}
+{% block content %}
+  <section class="page-head"><div><h1 class="page-title">{{ en.BOOKINGS_TITLE }}</h1></div></section>
+  {% if done %}<div class="ok-box" role="status">{{ done }}</div>{% endif %}
+  <section class="card" aria-labelledby="h-new">
+    <div class="sect-h"><h2 id="h-new">{{ en.BOOKINGS_NEW }}</h2></div>
+    <p class="muted">{{ en.BOOKINGS_NEW_INTRO }}</p>
+    {% include "_booking_days.html" %}
+  </section>
+  <section class="card" aria-labelledby="h-coming">
+    <div class="sect-h"><h2 id="h-coming">{{ en.BOOKINGS_COMING }}</h2></div>
+    {% if coming %}{{ stays(coming) }}{% else %}<span class="empty">{{ en.BOOKINGS_NONE }}</span>{% endif %}
+  </section>
+  {% if past %}
+  <section class="card" aria-labelledby="h-past">
+    <div class="sect-h"><h2 id="h-past">{{ en.BOOKINGS_PAST }}</h2></div>
+    {{ stays(past) }}
+  </section>
+  {% endif %}
+{% endblock %}

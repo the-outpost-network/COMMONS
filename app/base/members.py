@@ -23,6 +23,7 @@ from __future__ import annotations
 import unicodedata
 from datetime import datetime
 from typing import Literal
+from urllib.parse import quote
 
 from sqlalchemy import Select, delete, select, update
 from sqlalchemy.exc import IntegrityError
@@ -413,3 +414,8 @@ def name_for(db: Session, matrix_user_id: str | None) -> str:
 def member_name(member: User) -> str:
     """How a member is named on the calendar and in chat: display name, or "ana" from @ana:…"""
     return member.display_name or member.matrix_user_id.removeprefix("@").split(":", 1)[0]
+
+
+def chat_link(member: User) -> str:
+    """A matrix: URI that opens a private chat in the member's own Matrix app."""
+    return f"matrix:u/{quote(member.matrix_user_id.removeprefix('@'), safe=':')}?action=chat"

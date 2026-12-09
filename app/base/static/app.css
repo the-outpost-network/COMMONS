@@ -624,3 +624,5 @@ textarea.inp { max-width: none; font-family: inherit; resize: vertical; }
 .history-rows tr.undone td:not(:last-child) { color: var(--c-ink-faint); }
 .history-rows th, .history-rows td { white-space: nowrap; }
 .history-rows td:last-child { white-space: normal; min-width: 12ch; }
+/* A list of choices, one per line (places to sleep). */
+.choices.stacked { flex-direction: column; align-items: flex-start; border: 0; padding: 0; margin: 0; }

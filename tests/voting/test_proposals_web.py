@@ -478,7 +478,7 @@ def test_no_message_link_to_a_deactivated_proposer(db, people):
 
 def test_chat_link_encodes_the_user_id():
     member = User(matrix_user_id=f"@a/b+c:{SERVER}")
-    assert proposals.chat_link(member) == f"matrix:u/a%2Fb%2Bc:{SERVER}?action=chat"
+    assert members.chat_link(member) == f"matrix:u/a%2Fb%2Bc:{SERVER}?action=chat"
 
 
 def test_nav_says_votes(people):
