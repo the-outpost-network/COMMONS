@@ -72,6 +72,56 @@ BALLOT_MEMORY = 5000  # ballot reactions remembered for removals (since start)
 HISTORY_PAGES = 6
 
 
+async def _line(client: Client, e) -> tuple[str, str, str] | None:
+    """(event id, sender, text) for a text message, else None (deleted, edits, images …)."""
+    # A deleted message has no content left: decrypting it fails, so it's skipped.
+    if isinstance(e, EncryptedEvent) and client.crypto is not None:
+        try:
+            e = await client.crypto.decrypt_megolm_event(e)
+        except Exception as err:  # an old message the bot has no key for
+            log.debug("skipping a message it can't decrypt: %s", type(err).__name__)
+            return None
+    if e.type != EventType.ROOM_MESSAGE:
+        return None
+    content = e.content
+    body = getattr(content, "body", None)
+    if content.msgtype not in (MessageType.TEXT, MessageType.NOTICE) or not isinstance(body, str):
+        return None
+    rel = content.relates_to
+    if rel and rel.rel_type == RelationType.REPLACE:
+        return None  # edits
+    return str(e.event_id), str(e.sender), body
+
+
+async def read_history(
+    client: Client, room_id: str, *, member: str, bot: str, current_event_id: str = ""
+) -> list[dict[str, str]]:
+    """The last messages of a chat, oldest first.
+
+    Reads back page by page until it has LIMIT real messages: deleted messages and
+    the deletion markers take up room in the timeline too.
+    """
+    lines: list[tuple[str, str, str]] = []
+    token = None
+    for _ in range(HISTORY_PAGES):
+        try:
+            page = await client.get_messages(
+                RoomID(room_id), PaginationDirection.BACKWARD, from_token=token, limit=50
+            )
+        except MatrixError as e:
+            log.warning("could not read the chat history: %s", e.errcode)
+            break
+        for e in page.events:
+            line = await _line(client, e)
+            if line is not None:
+                lines.append(line)
+        got = recent(lines, current_event_id=current_event_id, member=member, bot=bot)
+        if len(got) >= LIMIT or not page.end or not page.events:
+            return got
+        token = page.end
+    return recent(lines, current_event_id=current_event_id, member=member, bot=bot)
+
+
 class CommonsBot:
     def __init__(self, settings: BotSettings, client: Client, app: AppClient) -> None:
         self.s = settings
@@ -191,68 +241,22 @@ class CommonsBot:
         await self.client.send_message(evt.room_id, out)
 
     async def _history(self, evt: MessageEvent) -> list[dict[str, str]]:
-        """The last messages of this chat, oldest first.
-
-        Reads back page by page until it has LIMIT real messages: deleted
-        messages and the deletion markers take up room in the timeline too.
-        """
-        lines: list[tuple[str, str, str]] = []
-        token = None
-        for _ in range(HISTORY_PAGES):
-            try:
-                page = await self.client.get_messages(
-                    evt.room_id, PaginationDirection.BACKWARD, from_token=token, limit=50
-                )
-            except MatrixError as e:
-                log.warning("could not read the chat history: %s", e.errcode)
-                break
-            for e in page.events:
-                line = await self._line(e)
-                if line is not None:
-                    lines.append(line)
-            got = recent(
-                lines,
-                current_event_id=str(evt.event_id),
-                member=str(evt.sender),
-                bot=self.s.user_id,
-            )
-            if len(got) >= LIMIT or not page.end or not page.events:
-                return got
-            token = page.end
-        return recent(
-            lines, current_event_id=str(evt.event_id), member=str(evt.sender), bot=self.s.user_id
+        return await read_history(
+            self.client,
+            str(evt.room_id),
+            member=str(evt.sender),
+            bot=self.s.user_id,
+            current_event_id=str(evt.event_id),
         )
 
     async def _text_of(self, room_id: RoomID, event_id: EventID) -> str:
         """The message a member replied to; it may be older than the chat history."""
         try:
-            line = await self._line(await self.client.get_event(room_id, event_id))
+            line = await _line(self.client, await self.client.get_event(room_id, event_id))
         except MatrixError as e:
             log.warning("could not read the message replied to: %s", e.errcode)
             return ""
         return line[2].strip()[:TEXT_MAX] if line is not None else ""
-
-    async def _line(self, e) -> tuple[str, str, str] | None:
-        """(event id, sender, text) for a text message, else None (deleted, edits, images …)."""
-        # A deleted message has no content left: decrypting it fails, so it's skipped.
-        if isinstance(e, EncryptedEvent) and self.client.crypto is not None:
-            try:
-                e = await self.client.crypto.decrypt_megolm_event(e)
-            except Exception as err:  # an old message the bot has no key for
-                log.debug("skipping a message it can't decrypt: %s", type(err).__name__)
-                return None
-        if e.type != EventType.ROOM_MESSAGE:
-            return None
-        content = e.content
-        body = getattr(content, "body", None)
-        if content.msgtype not in (MessageType.TEXT, MessageType.NOTICE) or not isinstance(
-            body, str
-        ):
-            return None
-        rel = content.relates_to
-        if rel and rel.rel_type == RelationType.REPLACE:
-            return None  # edits
-        return str(e.event_id), str(e.sender), body
 
     async def _keep_typing(self, room_id: str) -> None:
         """CPU inference can take longer than one typing timeout."""
@@ -363,6 +367,9 @@ class MatrixRooms:
 
     async def invite(self, room_id: str, user_id: str) -> None:
         await self.client.invite_user(RoomID(room_id), UserID(user_id))
+
+    async def history(self, room_id: str, user_id: str) -> list[dict[str, str]]:
+        return await read_history(self.client, room_id, member=user_id, bot=str(self.client.mxid))
 
 
 async def open_store(s: BotSettings) -> Database:

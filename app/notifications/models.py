@@ -18,9 +18,10 @@ class Notification(Base):
     COMMONS room. Written in the same transaction as the change it is about, so it
     exists exactly when the change does and a restart of the bot loses none.
     `subject_kind` and `subject_id` say what it is about (a vote, a rental, a ledger
-    entry). The text is written when it is sent, from the subject; `details` keeps
-    only what can't be read back then, such as the amount before an edit. It goes
-    out at `send_at`, after the community's quiet hours; `sent_at` says it went.
+    entry). COMMONS' agent writes the text when it goes out, from the facts; `details`
+    keeps the facts of a room post as they were at the change, and the text once
+    written. It goes out at `send_at`, after the community's quiet hours; `sent_at`
+    says it went.
     `chat_message_id` is the chat message that shows it, where a reply or a tap
     has to find it again (a vote).
     """

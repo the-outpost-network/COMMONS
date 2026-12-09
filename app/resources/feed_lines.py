@@ -118,12 +118,9 @@ def _ledger_item(db: Session, e: Event) -> dict[str, Any] | None:
             before=en.FEED_VALUE_UNDONE if before is None else _amount(before, c.unit),
             after=_amount(row.amount, c.unit),
         )
-    return {
-        "summary": summary,
-        "entry_id": original.id,
-        "line": entry_line(db, original),
-        "topic": topic(db),
-    }
+    if e.kind != "ledger.entry_added":
+        summary = f"{summary}\n{en.FEED_ENTRY_NOW.format(line=entry_line(db, original))}"
+    return {"facts": summary, "entry_id": original.id, "topic": topic(db)}
 
 
 def alert_state(db: Session, category_id: int) -> str | None:
@@ -161,7 +158,7 @@ def _alert_item(db: Session, category_id: int) -> tuple[str, dict[str, Any]] | N
     }
     kind, text = (LEVEL_LOW, en.FEED_LOW) if lv.below_threshold else (LEVEL_OK, en.FEED_OK)
     return kind, {
-        "summary": text.format(**args),
+        "facts": text.format(**args),
         "category_id": c.id,
         "topic": topic(db),
     }

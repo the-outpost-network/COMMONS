@@ -147,6 +147,7 @@ MATRIX: dict[tuple[str, str], tuple] = {
     ("POST", "/internal/vote-messages"):          (401, 401, 401, 401, OK),
     ("POST", "/internal/votes"):                  (401, 401, 401, 401, OK),
     ("POST", "/internal/notifications/{notification_id}/delivered"): (401, 401, 401, 401, OK),
+    ("POST", "/internal/notifications/{notification_id}/text"):      (401, 401, 401, 401, OK),
     ("GET", "/internal/events"):                  (401, 401, 401, 401, OK),
     ("POST", "/internal/backup-failed"):          (401, 401, 401, 401, OK),
 }  # fmt: skip

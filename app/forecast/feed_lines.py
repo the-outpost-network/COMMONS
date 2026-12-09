@@ -28,7 +28,7 @@ def _forecast_item(db: Session, e: Event) -> dict[str, Any] | None:
     span = forecast.range_text(r)
     basis = forecast.basis_text(r)
     return {
-        "summary": en.FEED_FORECAST.format(
+        "facts": en.FEED_FORECAST.format(
             name=c.name,
             threshold=_amount(c.shortage_threshold, c.unit),
             day=forecast.day_text(r.shortage_on),

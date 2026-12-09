@@ -10,7 +10,7 @@ from datetime import timedelta
 import anyio
 import pytest
 from sqlalchemy import select
-from tests.conftest import INTERNAL_TOKEN, SERVER
+from tests.conftest import INTERNAL_TOKEN, SERVER, says
 
 from app.base import community_room, events, members
 from app.base.models import ConfigKV, DecisionLog, utcnow
@@ -73,7 +73,26 @@ def rows(db, with_alerts: bool = False) -> list[Notification]:
 
 
 def summary(row: Notification) -> str:
-    return row.details["summary"]
+    """What happened, as COMMONS' agent is told it for the room."""
+    return row.details["facts"]
+
+
+class Writer:
+    """Stands in for COMMONS' agent: writes what it is given, or nothing (model down)."""
+
+    def __init__(self, down: bool = False) -> None:
+        self.down = down
+        self.asked: list[tuple[str, list]] = []
+
+    async def write_message(self, db, facts, *, member, history=None):
+        assert member is None  # the room
+        self.asked.append((facts, history))
+        return None if self.down else f"Post: {facts}"
+
+
+def write_all(model, n: int) -> None:
+    """The fake model writes the next `n` room posts."""
+    model.take(*(says(f"Post {i}") for i in range(1, n + 1)))
 
 
 def say(client, text: str, sender: str = NORA, room: str = ROOM) -> str:
@@ -111,7 +130,6 @@ def test_a_log_writes_a_feed_line_with_the_levels_in_the_same_commit(db, nora, r
     assert row.sent_at is None
     assert summary(row) == f"Nora: Firewood added 1 m³ (#{e.id})"
     assert row.details["entry_id"] == e.id
-    assert row.details["line"] == summary(row)
     assert row.details["topic"] == "COMMONS levels: Water 1,850 l · Firewood 1 m³ (from 0) (low)"
     # The firewood alert comes with it, as 1 m³ is below 2; subscribers hear of
     # the change after the commit.
@@ -134,26 +152,28 @@ def test_edit_correction_and_undo_lines(db, nora, ada, resources):
     ledger.fix_entry(db, nora, e, 200, channel="matrix")
     db.commit()
     edited = rows(db)[-1]
-    assert summary(edited) == f"Nora fixed #{e.id}: Water used 300 l → 200 l"
-    assert edited.details["line"] == f"Nora: Water used 200 l (#{e.id}) (edited)"
+    assert summary(edited) == (
+        f"Nora fixed #{e.id}: Water used 300 l → 200 l\n"
+        f"The entry now reads: Nora: Water used 200 l (#{e.id}) (edited)"
+    )
 
     ledger.fix_entry(db, ada, e, 150, channel="matrix")
     db.commit()
     corrected = rows(db)[-1]
-    assert summary(corrected) == f"Ada corrected #{e.id} (Nora: Water used): 200 l → 150 l"
-    assert corrected.details["line"].endswith("(corrected to 150 l)")
+    assert summary(corrected).startswith(f"Ada corrected #{e.id} (Nora: Water used): 200 l → 150 l")
+    assert summary(corrected).endswith("(corrected to 150 l)")
     assert corrected.details["entry_id"] == e.id
 
     ledger.fix_entry(db, ada, e, None, channel="matrix")
     db.commit()
     undone = rows(db)[-1]
-    assert summary(undone) == f"Ada undid #{e.id} (Nora: Water used 200 l)"
-    assert undone.details["line"].endswith("(undone, no longer counts)")
+    assert summary(undone).startswith(f"Ada undid #{e.id} (Nora: Water used 200 l)")
+    assert summary(undone).endswith("(undone, no longer counts)")
     assert undone.details["topic"] == "COMMONS levels: Water 2,000 l · Firewood no data"
 
     ledger.fix_entry(db, ada, e, 100, channel="matrix")
     db.commit()
-    assert summary(rows(db)[-1]).endswith("undone → 100 l")
+    assert "undone → 100 l" in summary(rows(db)[-1])
 
 
 def test_topic_for_flow_resources(db, nora):
@@ -163,15 +183,45 @@ def test_topic_for_flow_resources(db, nora):
     assert rows(db)[-1].details["topic"] == "COMMONS levels: Gas 3 kg used in 7 days"
 
 
-def test_since_and_latest_id(db, nora, resources):
+def test_due_posts_and_latest_id(db, nora, resources):
     water, _ = resources
     assert feed.latest_id(db) == 0
     add(db, nora, water, "reading", 1800)
     add(db, nora, water, "use", 20)
     first, second = rows(db)
     assert feed.latest_id(db) == second.id
-    assert [i["id"] for i in feed.since(db, first.id)] == [second.id]
-    assert feed.since(db, 0)[0]["summary"] == summary(first)
+    assert feed.due_ids(db, first.id) == [second.id]
+    assert feed.due_ids(db, 0) == [first.id, second.id]
+
+
+def test_commons_writes_each_post_once_after_the_earlier_ones(db, nora, resources):
+    water, _ = resources
+    add(db, nora, water, "reading", 1800)
+    add(db, nora, water, "use", 20)
+    first, second = rows(db)
+    writer = Writer()
+    post = anyio.run(feed.written, db, writer, first.id)
+    assert post["text"] == post["summary"] == f"Post: {summary(first)}"
+    assert post["line"] == post["text"]  # a quick fix to this entry replaces it
+    assert post["entry_id"] == first.details["entry_id"]
+    anyio.run(feed.written, db, writer, second.id)
+    assert writer.asked[1] == (summary(second), [{"role": "assistant", "content": post["text"]}])
+    again = anyio.run(feed.written, db, writer, first.id)
+    assert again["text"] == post["text"]
+    assert len(writer.asked) == 2  # written once
+    db.expire_all()
+    assert db.get(Notification, first.id).sent_at is not None
+
+
+def test_a_post_waits_while_the_model_is_down(db, nora, resources):
+    water, _ = resources
+    add(db, nora, water, "reading", 1800)
+    (row,) = rows(db)
+    assert anyio.run(feed.written, db, Writer(down=True), row.id) is None
+    db.expire_all()
+    row = db.get(Notification, row.id)
+    assert "text" not in row.details
+    assert row.sent_at is None
 
 
 # -- choosing the community room -------------------------------------------------
@@ -189,10 +239,10 @@ def test_asks_to_set_room(text, ok):
     assert community_room.asks_to_set_room(text) is ok
 
 
-def test_an_admin_chooses_the_room_and_it_is_logged(client, db, ada, heard, fake_llm):
+def test_an_admin_chooses_the_room_and_it_is_logged(client, db, ada, heard, fake_model):
     reply = say(client, "COMMONS, use this room for updates", sender=ADA)
     assert reply == en.ROOM_SET
-    assert fake_llm.calls == []  # rules only, never the model
+    assert fake_model.seen == []  # rules only, never the model
     db.expire_all()
     row = db.get(ConfigKV, community_room.ROOM_KEY)
     assert row.value_json == ROOM
@@ -245,6 +295,7 @@ def test_a_position_from_another_database_replays_nothing(client, db, ada, nora,
     say(client, "COMMONS, use this room for updates", sender=ADA)  # starts the decision log
     add(db, nora, water, "reading", 1800)
     add(db, nora, water, "use", 20)
+    write_all(client.app.state.assistant._model, 2)
     headers = {**AUTH, "Last-Event-ID": "0"}
     other = client.get("/internal/events", headers={**headers, "X-Commons-Feed-Scope": "other"})
     assert [e for e, _, _ in messages(other.text)] == ["hello"]
@@ -260,11 +311,15 @@ def test_stream_replays_after_last_event_id(client, db, nora, resources):
     add(db, nora, water, "use", 20)
     add(db, nora, water, "use", 30)
     first = rows(db)[0]
+    model = client.app.state.assistant._model
+    write_all(model, 2)
     r = client.get("/internal/events", headers={**AUTH, "Last-Event-ID": str(first.id)})
     got = messages(r.text)
     assert [e for e, _, _ in got] == ["hello", "feed", "feed"]
     assert [int(i) for _, _, i in got[1:]] == [first.id + 1, first.id + 2]
-    assert got[1][1]["summary"].startswith("Nora: Water used 20 l")
+    assert got[1][1]["text"] == "Post 1"
+    assert "Nora: Water used 20 l" in model.seen[0][-1].content
+    assert "The COMMONS room" in model.seen[0][-1].content
     for junk in ("abc", "-1", "9" * 30):
         r = client.get("/internal/events", headers={**AUTH, "Last-Event-ID": junk})
         assert [e for e, _, _ in messages(r.text)] == ["hello"]
@@ -279,7 +334,8 @@ def test_live_events_reach_the_stream_from_any_thread(app, client, db, nora, res
         hub = stream.EventHub()
         hub.start(asyncio.get_running_loop())
         try:
-            chunks = stream.stream(hub, sm, None, max_seconds=5)
+            app.state.assistant._model.take(says("Nora used 5 l of water."))
+            chunks = stream.stream(hub, sm, app.state.assistant, None, max_seconds=5)
             got = [await anext(chunks)]  # hello
             assert hub.listeners == 1
 
@@ -299,7 +355,8 @@ def test_live_events_reach_the_stream_from_any_thread(app, client, db, nora, res
     hello, live = anyio.run(run)
     assert "event: hello" in hello
     assert live.startswith(f"id: {rows(db)[-1].id}\nevent: feed\n")
-    assert "Water used 5 l" in live
+    assert "Nora used 5 l of water." in live
+    assert "Water used 5 l" in app.state.assistant._model.seen[-1][-1].content
 
 
 def test_room_changes_are_streamed_and_slow_streams_are_cut_off(app):

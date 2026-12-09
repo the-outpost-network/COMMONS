@@ -21,7 +21,6 @@ from pydantic import Field
 from app.base import decision_log, features, members
 from app.base.config import Settings
 from app.base.db import make_engine, make_sessionmaker, upgrade_database
-from app.base.llm import LLMError
 from app.base.main import create_app
 from app.base.models import ConfigKV
 
@@ -480,13 +479,12 @@ def settings(tmp_path: Path, clean_db) -> Settings:
 
 
 @pytest.fixture
-def app(settings: Settings, fake_matrix: FakeMatrix, fake_llm: FakeLLM, fake_model: FakeModel):
+def app(settings: Settings, fake_matrix: FakeMatrix, fake_model: FakeModel):
     http = httpx.AsyncClient(transport=httpx.MockTransport(fake_matrix.handler))
     app = create_app(
         settings,
         http=http,
         require_secrets=False,
-        llm=fake_llm,
         agent_model=fake_model,
         internal_token=INTERNAL_TOKEN,
         admin_client_secret=ADMIN_SECRET,
@@ -494,27 +492,6 @@ def app(settings: Settings, fake_matrix: FakeMatrix, fake_llm: FakeLLM, fake_mod
     yield app
     # Each app has its own connection pool; close it, or the test server runs out.
     app.state.engine.dispose()
-
-
-class FakeLLM:
-    """Stands in for llama-server where COMMONS asks for one JSON answer (vote message
-    intros). Nothing queued means the model server is down."""
-
-    def __init__(self) -> None:
-        self.calls: list[list[dict[str, str]]] = []
-        self.replies: list[dict | Exception] = []
-
-    async def complete_json(self, messages: list[dict[str, str]], schema: dict) -> dict:
-        self.calls.append(messages)
-        reply = self.replies.pop(0) if self.replies else LLMError("no reply queued")
-        if isinstance(reply, Exception):
-            raise reply
-        return reply
-
-
-@pytest.fixture
-def fake_llm() -> FakeLLM:
-    return FakeLLM()
 
 
 _CALLS = itertools.count(1)
@@ -615,15 +592,12 @@ def _send_at_any_hour(request, monkeypatch):
 
 
 def room_lines(db, kind: str | None = None) -> list[str]:
-    """The COMMONS room's lines as the bot would post them, quiet hours or not."""
+    """What happened, as COMMONS' agent is told it for the room, quiet hours or not."""
     from sqlalchemy import select
 
-    from app.notifications import feed
     from app.notifications.models import Notification
 
     q = select(Notification).where(Notification.user_id.is_(None)).order_by(Notification.id)
     if kind is not None:
         q = q.where(Notification.kind == kind)
-    known = feed.lines(db)
-    made = (feed.item(db, n, known.get(n.kind)) for n in db.scalars(q))
-    return [m["summary"] for m in made if m is not None]
+    return [n.details["facts"] for n in db.scalars(q)]

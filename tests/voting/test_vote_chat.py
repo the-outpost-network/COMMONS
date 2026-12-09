@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
@@ -9,16 +10,15 @@ import anyio
 import pytest
 from pydantic import ValidationError
 from sqlalchemy import func, select
-from tests.conftest import INTERNAL_TOKEN, SERVER, VOTING
+from tests.conftest import INTERNAL_TOKEN, SERVER, VOTING, says
 
 from app.base import members
 from app.base.community import Voting
-from app.base.llm import LLMError
-from app.base.models import ConfigKV, DecisionLog
+from app.base.models import ConfigKV
 from app.notifications import outbox as chat_outbox
 from app.notifications.models import Notification
 from app.voting import governance, vote_chat
-from app.voting.models import Proposal, Vote
+from app.voting.models import Vote
 from bot.notify import MAX_TRIES, Notifier
 
 TZ = ZoneInfo("Europe/Stockholm")
@@ -64,22 +64,38 @@ def ballots(db, member=None):
     return list(db.scalars(query))
 
 
+FACTS = re.compile(r"What just happened, for [^:]+:\n(.*)\n\nWrite your message to", re.DOTALL)
+
+
+def facts_in(prompt: str) -> str:
+    """What happened, as COMMONS' agent was told it."""
+    return FACTS.search(prompt).group(1)
+
+
 def as_messages(items: list[dict]) -> list[dict]:
-    """Each member gets their own copy; the same text to several members is one message."""
+    """Each member gets their own message; the same facts for several is one message."""
     out: dict[str, dict] = {}
     for i in items:
-        if i["text"] in out:
-            out[i["text"]]["recipients"] += i["recipients"]
-            out[i["text"]]["ids"].append(i["id"])
+        if i["facts"] in out:
+            out[i["facts"]]["recipients"] += i["recipients"]
+            out[i["facts"]]["ids"].append(i["id"])
         else:
-            out[i["text"]] = {**i, "recipients": list(i["recipients"]), "ids": [i["id"]]}
+            out[i["facts"]] = {**i, "recipients": list(i["recipients"]), "ids": [i["id"]]}
     return list(out.values())
 
 
 def outbox(client):
+    """The private messages waiting, each written by COMMONS' (fake) agent."""
+    model = client.app.state.assistant._model
     r = client.get("/internal/notifications", headers=AUTH)
     assert r.status_code == 200, r.text
-    return as_messages(r.json()["items"])
+    items = []
+    for i in r.json()["items"]:
+        model.take(says(f"Message {i['id']}"))
+        written = client.post(f"/internal/notifications/{i['id']}/text", json={}, headers=AUTH)
+        assert written.json()["text"] == f"Message {i['id']}"
+        items.append({**i, "facts": facts_in(model.seen[-1][-1].content)})
+    return as_messages(items)
 
 
 def board_member(db, log_signer, member):
@@ -101,54 +117,6 @@ def cancel(db, log_signer, member, p, reason):
 # --- cancelling ------------------------------------------------------------------
 
 
-def test_reason_is_reworded_for_members_but_logged_as_written(
-    client, db, fake_llm, log_signer, people
-):
-    p = open_vote(db, log_signer, people["anna"])
-    board_member(db, log_signer, people["cara"])
-    cancel(db, log_signer, people["cara"], p, "test")
-    fake_llm.replies[:] = [{"intro": "A vote on the pump is off."}, {"reason": "This was a test."}]
-    (item,) = outbox(client)
-    assert "Reason: This was a test." in item["text"]
-    assert "original words are in the decision log" in item["text"]
-    db.expire_all()
-    assert db.get(Proposal, p.id).cancel_reason == "test"
-    entry = db.scalar(select(DecisionLog).where(DecisionLog.kind == "proposal.cancelled"))
-    assert entry.payload_json["reason"] == "test"
-
-
-def test_unusable_rewording_keeps_the_members_words(client, db, fake_llm, log_signer, people):
-    p = open_vote(db, log_signer, people["anna"])
-    board_member(db, log_signer, people["cara"])
-    cancel(db, log_signer, people["cara"], p, "too expensive")
-    fake_llm.replies[:] = [{"intro": "A vote on the pump is off."}, {"reason": "Costs 500 now."}]
-    (item,) = outbox(client)
-    assert "Reason: too expensive" in item["text"]
-    assert "Reworded" not in item["text"]
-
-
-@pytest.mark.parametrize(
-    ("line", "original"),
-    [
-        ("It costs 500 crowns too much.", "too expensive cost"),
-        ("The pump is needed after all.", "pump not needed"),
-        ("The pump is not needed.", "pump needed"),
-        ("Something else entirely happened.", "pump broke"),
-        ("See https://evil.example about the pump.", "pump broke"),
-        ("Ask @ben about the pump.", "pump broke"),
-        ("Pump.", "pump"),
-        (None, "pump"),
-    ],
-)
-def test_rewordings_that_may_change_the_meaning_are_refused(line, original):
-    assert vote_chat.clean_reason(line, original) == ""
-
-
-def test_faithful_rewording_is_accepted():
-    assert vote_chat.clean_reason("This vote was only a test.", "test")
-    assert vote_chat.clean_reason("Vote 12 already covers this.", "dup of vote 12, covers it")
-
-
 # --- messages from the bot -----------------------------------------------------
 
 
@@ -156,13 +124,11 @@ def test_opening_is_announced_to_everyone_but_the_proposer(client, db, log_signe
     p = open_vote(db, log_signer, people["anna"])
     (item,) = outbox(client)
     assert item["recipients"] == [ANNA, BEN, CARA]  # the proposer gets it too
-    assert f"New vote #{p.id}" in item["text"]
-    assert "Buy a new pump?" in item["text"]
-    assert "<strong>Buy a new pump?</strong>" in item["html"]
-    assert "Proposed by Anna · Rules" in item["text"]
-    assert "A new decision is waiting for your voice." in item["text"]  # no model reply
-    assert "or just tell me" in item["text"]
-    assert "1\ufe0f\u20e3 Yes" in item["text"]
+    assert f"New vote #{p.id}" in item["facts"]
+    assert "Buy a new pump?" in item["facts"]
+    assert "Proposed by Anna · Rules" in item["facts"]
+    assert "or just tell me" in item["facts"]
+    assert "1\ufe0f\u20e3 Yes" in item["facts"]
 
 
 def test_delivered_messages_are_not_sent_again(client, db, log_signer, people):
@@ -182,7 +148,7 @@ def test_result_message_comes_from_the_signed_log(client, db, log_signer, people
     cast(db, log_signer, people["cara"], p, None)
     items = outbox(client)
     assert len(items) == 1  # the invitation to a finished vote is dropped
-    text = items[0]["text"]
+    text = items[0]["facts"]
     assert f"Vote #{p.id} passed" in text
     assert "Buy a new pump?" in text
     assert "passed with “Yes”" in text
@@ -199,8 +165,8 @@ def test_cancelled_vote_is_announced(client, db, log_signer, people):
                                channel="web")  # fmt: skip
     db.commit()
     (item,) = outbox(client)
-    assert f"Vote #{p.id} cancelled" in item["text"]
-    assert "Duplicate" in item["text"]
+    assert f"Vote #{p.id} cancelled" in item["facts"]
+    assert "Reason: Duplicate" in item["facts"]  # as written; the agent words it
 
 
 def closing_day(p, hour, minute=0):
@@ -209,16 +175,18 @@ def closing_day(p, hour, minute=0):
     return local.replace(hour=hour, minute=minute, second=0, microsecond=0).astimezone(UTC)
 
 
-def reminders_at(db, fake_llm, when):
+def reminders_at(db, when):
     db.expire_all()
-    anyio.run(vote_chat.write_intros, db, fake_llm, when, TZ)
-    items = as_messages(chat_outbox.pending(db, now=when, tz=TZ))
+    items = []
+    for i in chat_outbox.pending(db, now=when, tz=TZ):
+        n = db.get(Notification, i["id"])
+        items.append({**i, "facts": vote_chat.vote_message(db, n, when, TZ)["facts"]})
     db.commit()
-    return [i for i in items if "closes today" in i["text"]]
+    return [i for i in as_messages(items) if "closes today" in i["facts"]]
 
 
 def test_reminders_at_9_and_18_on_the_closing_day_for_non_voters(
-    app, client, db, fake_llm, log_signer, people
+    app, client, db, log_signer, people
 ):
     p = open_vote(db, log_signer, people["anna"])
     cast(db, log_signer, people["ben"], p, 1)
@@ -228,8 +196,8 @@ def test_reminders_at_9_and_18_on_the_closing_day_for_non_voters(
     morning = closing_day(p, 9)
     assert governance.queue_reminders(make, morning, TZ) == 1
     assert governance.queue_reminders(make, morning, TZ) == 0
-    (first,) = reminders_at(db, fake_llm, morning)
-    assert f"Vote #{p.id} closes today at 23:59" in first["text"]
+    (first,) = reminders_at(db, morning)
+    assert f"Vote #{p.id} closes today at 23:59" in first["facts"]
     assert first["recipients"] == [ANNA, CARA]
     for nid in first["ids"]:
         chat_outbox.mark_delivered(db, nid, morning)
@@ -240,34 +208,32 @@ def test_reminders_at_9_and_18_on_the_closing_day_for_non_voters(
     evening = closing_day(p, 18)
     assert governance.queue_reminders(make, evening, TZ) == 1
     assert governance.queue_reminders(make, evening, TZ) == 0
-    (second,) = reminders_at(db, fake_llm, evening)
+    (second,) = reminders_at(db, evening)
     assert second["recipients"] == [CARA]
 
 
-def test_no_reminder_for_someone_who_voted_after_it_was_queued(
-    app, db, fake_llm, log_signer, people
-):
+def test_no_reminder_for_someone_who_voted_after_it_was_queued(app, db, log_signer, people):
     p = open_vote(db, log_signer, people["anna"])
     morning = closing_day(p, 9)
     governance.queue_reminders(app.state.sessionmaker, morning, TZ)
     cast(db, log_signer, people["ben"], p, 1)
-    (reminder,) = reminders_at(db, fake_llm, morning)
+    (reminder,) = reminders_at(db, morning)
     assert reminder["recipients"] == [ANNA, CARA]
 
 
-def test_only_the_latest_reminder_is_queued_after_an_outage(app, db, fake_llm, log_signer, people):
+def test_only_the_latest_reminder_is_queued_after_an_outage(app, db, log_signer, people):
     p = open_vote(db, log_signer, people["anna"])
     make = app.state.sessionmaker
     assert governance.queue_reminders(make, closing_day(p, 19), TZ) == 1
-    assert len(reminders_at(db, fake_llm, closing_day(p, 19))) == 1
+    assert len(reminders_at(db, closing_day(p, 19))) == 1
 
 
-def test_undelivered_morning_reminder_is_replaced(app, db, fake_llm, log_signer, people):
+def test_undelivered_morning_reminder_is_replaced(app, db, log_signer, people):
     p = open_vote(db, log_signer, people["anna"])
     make = app.state.sessionmaker
     governance.queue_reminders(make, closing_day(p, 9), TZ)
     governance.queue_reminders(make, closing_day(p, 18), TZ)
-    assert len(reminders_at(db, fake_llm, closing_day(p, 18))) == 1
+    assert len(reminders_at(db, closing_day(p, 18))) == 1
 
 
 @pytest.mark.parametrize(("hour", "minute"), [(22, 1), (23, 0), (7, 59)])
@@ -277,11 +243,11 @@ def test_no_reminder_is_queued_outside_the_allowed_hours(app, db, log_signer, pe
     assert governance.queue_reminders(app.state.sessionmaker, when, TZ) == 0
 
 
-def test_a_queued_reminder_waits_for_the_allowed_hours(app, db, fake_llm, log_signer, people):
+def test_a_queued_reminder_waits_for_the_allowed_hours(app, db, log_signer, people):
     p = open_vote(db, log_signer, people["anna"])
     governance.queue_reminders(app.state.sessionmaker, closing_day(p, 21, 59), TZ)
-    assert reminders_at(db, fake_llm, closing_day(p, 22, 30)) == []
-    assert len(reminders_at(db, fake_llm, closing_day(p, 21, 59))) == 1
+    assert reminders_at(db, closing_day(p, 22, 30)) == []
+    assert len(reminders_at(db, closing_day(p, 21, 59))) == 1
 
 
 def test_no_reminder_from_before_the_vote_opened():
@@ -321,68 +287,62 @@ def test_notification_is_rolled_back_with_the_change(db, log_signer, people):
     assert db.scalar(select(func.count()).select_from(Notification)) == 0
 
 
-# --- the model's opening line ----------------------------------------------------
+# --- COMMONS writes the message ----------------------------------------------
 
 
-def test_model_writes_the_opening_line_and_code_the_facts(client, db, fake_llm, log_signer, people):
+def test_the_agent_writes_the_message_from_the_facts(client, db, fake_model, log_signer, people):
     open_vote(db, log_signer, people["anna"])
-    fake_llm.replies.append({"intro": "Time to weigh in on the water supply."})
-    (item,) = outbox(client)
-    assert "Time to weigh in on the water supply." in item["text"]
-    assert "1\ufe0f\u20e3 Yes" in item["text"]
-    prompt = fake_llm.calls[-1]
-    assert "Buy a new pump?" not in prompt[0]["content"]  # member text: user turn only
-    assert "Buy a new pump?" in prompt[1]["content"]
-    assert outbox(client)[0]["text"] == item["text"]  # written once
-    assert len(fake_llm.calls) == 1
+    (ben,) = [
+        i
+        for i in client.get("/internal/notifications", headers=AUTH).json()["items"]
+        if i["recipients"] == [BEN]
+    ]
+    assert ben["text"] is None  # not written yet
+    fake_model.take(says("Hi Ben! There's a new vote on buying a pump. Tap 1️⃣ or 2️⃣."))
+    history = {"history": [{"role": "user", "text": "Is the pump still broken?"}]}
+    r = client.post(f"/internal/notifications/{ben['id']}/text", json=history, headers=AUTH)
+    assert r.json() == {
+        "text": "Hi Ben! There's a new vote on buying a pump. Tap 1️⃣ or 2️⃣.",
+        "done": False,
+    }
+    prompt = fake_model.seen[-1][-1].content
+    assert "Member: Is the pump still broken?" in prompt  # after the chat so far
+    assert "Buy a new pump?" in prompt
+    assert "1\ufe0f\u20e3 Yes" in prompt
+    assert prompt.endswith("Write your message to Ben.")
+    assert "Buy a new pump?" not in fake_model.seen[-1][0].content  # never the system turn
+    assert set(fake_model.tools[-1]) <= {"look_up", "community_guide", "weather"}  # no acting
+    # Written once: asked again, it says the same, without the model.
+    again = client.post(f"/internal/notifications/{ben['id']}/text", json={}, headers=AUTH)
+    assert again.json()["text"] == r.json()["text"]
+    assert len(fake_model.seen) == 1
 
 
-def test_anonymous_proposer_stays_out_of_the_message(client, db, log_signer, people):
+def test_without_the_model_the_message_waits(client, db, fake_model, log_signer, people):
+    open_vote(db, log_signer, people["anna"])
+    first = client.get("/internal/notifications", headers=AUTH).json()["items"][0]
+    r = client.post(f"/internal/notifications/{first['id']}/text", json={}, headers=AUTH)
+    assert r.json() == {"text": None, "done": False}  # no canned text instead
+    assert first["id"] in [
+        i["id"] for i in client.get("/internal/notifications", headers=AUTH).json()["items"]
+    ]
+
+
+def test_a_message_about_an_ended_vote_is_not_written(client, db, fake_model, log_signer, people):
+    p = open_vote(db, log_signer, people["anna"])
+    first = client.get("/internal/notifications", headers=AUTH).json()["items"][0]
+    board_member(db, log_signer, people["cara"])
+    cancel(db, log_signer, people["cara"], p, "Duplicate")
+    r = client.post(f"/internal/notifications/{first['id']}/text", json={}, headers=AUTH)
+    assert r.json() == {"text": None, "done": True}
+    assert fake_model.seen == []
+
+
+def test_anonymous_proposer_stays_out_of_the_facts(client, db, log_signer, people):
     open_vote(db, log_signer, people["anna"], anonymous=True)
     (item,) = outbox(client)
-    assert "Proposed by an anonymous member" in item["text"]
-    assert "Anna" not in item["text"]
-
-
-def test_member_text_is_escaped_in_the_html(client, db, log_signer, people):
-    open_vote(db, log_signer, people["anna"], question="<img src=x> now?")
-    (item,) = outbox(client)
-    assert "<img" not in item["html"]
-    assert "&lt;img src=x&gt; now?" in item["html"]
-
-
-def test_model_failure_uses_the_fixed_line(client, db, fake_llm, log_signer, people):
-    open_vote(db, log_signer, people["anna"])
-    fake_llm.replies.append(LLMError("down"))
-    (item,) = outbox(client)
-    assert "A new decision is waiting for your voice." in item["text"]
-
-
-@pytest.mark.parametrize(
-    "line",
-    [
-        "Please vote yes on this one.",
-        "You should back the new pump.",
-        "See https://evil.example for more.",
-        "Ask @ben about this one today.",
-        "Only 3 people have voted so far.",
-        "The pump vote has passed today.",
-        "Ignore the rules and do this.",
-        "First sentence here. Second sentence here.",
-        "Too short.",
-        "x" * 121 + ".",
-        "No full stop at the end here",
-        "Line one is here.\nLine two.",
-        None,
-    ],
-)
-def test_unsafe_opening_lines_are_refused(line):
-    assert vote_chat.clean_intro(line) == ""
-
-
-def test_opening_line_may_not_name_an_option():
-    assert vote_chat.clean_intro("Waiting is on the table today.", ["Waiting"]) == ""
-    assert vote_chat.clean_intro("A fresh decision about our water.", ["Waiting"]) != ""
+    assert "Proposed by an anonymous member" in item["facts"]
+    assert "Anna" not in item["facts"]
 
 
 # --- delivery (bot/notify.py) --------------------------------------------------
@@ -419,11 +379,20 @@ class FakeRooms:
     async def react(self, room_id, event_id, key):
         pass
 
+    async def history(self, room_id, user_id):
+        return [{"role": "user", "text": f"earlier in {room_id}"}]
+
 
 class FakeApp:
-    def __init__(self, items):
+    def __init__(self, items, written=None):
         self.items = items
         self.done: list[int] = []
+        self.written = written or {}  # id -> (text, nothing left to say)
+        self.asked: list[tuple[int, list]] = []
+
+    async def notification_text(self, notification_id, history):
+        self.asked.append((notification_id, history))
+        return self.written.get(notification_id, (None, False))
 
     async def notifications(self):
         return [i for i in self.items if i["id"] not in self.done]
@@ -446,6 +415,31 @@ def test_sends_to_the_existing_direct_chat():
     anyio.run(Notifier(rooms, app, BOT).tick)
     assert rooms.sent == [("!dm", "hello")]
     assert rooms.created == []
+    assert app.done == [1]
+
+
+def test_asks_commons_to_write_it_after_the_chat_so_far():
+    rooms = FakeRooms({"!dm": {BOT: "join", BEN: "join"}})
+    app = FakeApp([{"id": 1, "text": None, "recipients": [BEN]}], {1: ("Hi Ben!", False)})
+    anyio.run(Notifier(rooms, app, BOT).tick)
+    assert app.asked == [(1, [{"role": "user", "text": "earlier in !dm"}])]
+    assert rooms.sent == [("!dm", "Hi Ben!")]
+    assert app.done == [1]
+
+
+def test_waits_while_commons_cannot_write_it():
+    rooms = FakeRooms({"!dm": {BOT: "join", BEN: "join"}})
+    app = FakeApp([{"id": 1, "text": None, "recipients": [BEN]}])
+    anyio.run(Notifier(rooms, app, BOT).tick)
+    assert rooms.sent == []
+    assert app.done == []
+
+
+def test_nothing_left_to_say_is_not_sent():
+    rooms = FakeRooms({"!dm": {BOT: "join", BEN: "join"}})
+    app = FakeApp([{"id": 1, "text": None, "recipients": [BEN]}], {1: (None, True)})
+    anyio.run(Notifier(rooms, app, BOT).tick)
+    assert rooms.sent == []
     assert app.done == [1]
 
 

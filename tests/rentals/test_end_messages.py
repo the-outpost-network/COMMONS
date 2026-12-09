@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import select
-from tests.conftest import INTERNAL_TOKEN, SERVER
+from tests.conftest import INTERNAL_TOKEN, SERVER, says
 
 from app.base import members
 from app.base.models import ConfigKV, utcnow
@@ -122,7 +122,9 @@ def test_the_message_goes_to_the_member_alone(db, things, ana):
     take(db, ana, things["van"])
     end_messages.queue_due(db, T + H)
     [item] = ready(db, T + H)
-    assert item["text"] == "Your rental of the van has ended."
+    [n] = queued(db)
+    facts = end_messages.message(db, n, T + H, UTC)["facts"]
+    assert facts == "Their rental of Van ended at 10:00, its end time. It is no longer theirs."
     assert item["recipients"] == [ana.matrix_user_id]
     assert item["keys"] == []
 
@@ -154,14 +156,17 @@ def test_not_to_a_deactivated_member(db, things, ana, log_signer):
     assert ready(db, T + H) == []
 
 
-def test_the_bot_gets_it_from_the_outbox(client, db, things, ana):
+def test_the_bot_gets_it_written_by_commons(client, db, things, ana, fake_model):
     start = utcnow().replace(second=0, microsecond=0) - 3 * H
     take(db, ana, things["saw"], 2, start=start)
     end_messages.queue_due(db)
     r = client.get("/internal/notifications", headers=AUTH)
     assert r.status_code == 200
-    [item] = [i for i in r.json()["items"] if i["text"].startswith("Your rental")]
-    assert item["text"] == "Your rental of the saw has ended."
+    [item] = r.json()["items"]
+    fake_model.take(says("Hi Ana, your saw rental just ended. Thanks!"))
+    written = client.post(f"/internal/notifications/{item['id']}/text", json={}, headers=AUTH)
+    assert written.json()["text"] == "Hi Ana, your saw rental just ended. Thanks!"
+    assert "Their rental of Saw ended at" in fake_model.seen[-1][-1].content
     assert item["recipients"] == [ana.matrix_user_id]
     url = f"/internal/notifications/{item['id']}/delivered"
     assert client.post(url, headers=AUTH).status_code == 200

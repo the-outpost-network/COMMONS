@@ -47,7 +47,6 @@ FEATURE = Feature(
         "permissions": permissions.PERMISSIONS,
         "room_lines": feed_lines.LINES,
         "messages": vote_chat.MESSAGES,
-        "outbox_prepare": vote_chat.write_intros,
         "board_sections": proposals.board_section,
         "chat": chat.CHAT,
     },

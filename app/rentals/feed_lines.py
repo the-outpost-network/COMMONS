@@ -54,7 +54,7 @@ def _rental_item(db: Session, e: Event) -> dict[str, Any] | None:
         )
     else:
         summary = en.FEED_RENTAL_CANCELLED.format(**args, when=when)
-    return {"summary": summary, "rental_id": b.id}
+    return {"facts": summary, "rental_id": b.id}
 
 
 LINES = {

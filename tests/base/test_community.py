@@ -310,9 +310,9 @@ def test_outdated_rules_and_a_broken_file_do_not_stop_the_box(clean_db, signer, 
 # --- app startup ------------------------------------------------------------
 
 
-def test_app_start_creates_key_seeds_and_keeps_both(settings, fake_llm):
+def test_app_start_creates_key_seeds_and_keeps_both(settings, fake_model):
     seeded = dataclasses.replace(settings, community_file=EXAMPLE)
-    first = create_app(seeded, require_secrets=False, llm=fake_llm)
+    first = create_app(seeded, require_secrets=False, agent_model=fake_model)
     with TestClient(first, base_url="https://commons.example.test"):
         key_id = first.state.log_signer.key_id
     assert (settings.key_dir / dl.KEY_FILE).exists()
@@ -321,7 +321,7 @@ def test_app_start_creates_key_seeds_and_keeps_both(settings, fake_llm):
         assert set(dl.public_keys(db)) == {key_id}
     first.state.engine.dispose()
 
-    again = create_app(seeded, require_secrets=False, llm=fake_llm)
+    again = create_app(seeded, require_secrets=False, agent_model=fake_model)
     with TestClient(again, base_url="https://commons.example.test"):
         assert again.state.log_signer.key_id == key_id
     with again.state.sessionmaker() as db:

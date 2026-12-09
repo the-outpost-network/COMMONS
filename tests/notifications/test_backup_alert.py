@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 from sqlalchemy import select
-from tests.conftest import INTERNAL_TOKEN, SERVER
+from tests.conftest import INTERNAL_TOKEN, SERVER, says
 
 from app.base import cli, decision_log, members
 from app.i18n import en
@@ -42,9 +42,12 @@ def test_every_active_admin_gets_a_private_message(client, db, admins):
     rows = feed_rows(db)
     assert sorted(row.user.matrix_user_id for row in rows) == [ADA, FRIDA]  # not Nora, not Old
     items = client.get("/internal/notifications", headers=AUTH).json()["items"]
-    reason = en.BACKUP_FAILED_REASONS["config"]
     assert sorted(i["recipients"][0] for i in items) == [ADA, FRIDA]  # never the room
-    assert {i["text"] for i in items} == {en.BACKUP_FAILED.format(reason=reason)}
+    reason = en.BACKUP_FAILED_REASONS["config"]
+    model = client.app.state.assistant._model
+    model.take(says("Ada, last night's backup failed."))
+    client.post(f"/internal/notifications/{items[0]['id']}/text", json={}, headers=AUTH)
+    assert en.BACKUP_FAILED.format(reason=reason) in model.seen[-1][-1].content
 
 
 def test_only_known_reasons(client, db, admins):

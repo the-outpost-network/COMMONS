@@ -3,7 +3,7 @@
 `notification` replaces three tables: `event_feed` (the COMMONS room's lines),
 `chat_notification` (private messages: votes, welcomes, a rental that ended) and
 `proposal_message` (which chat message shows which vote). Room lines keep their
-ids, so the bot neither posts one twice nor skips one, and their text; the newest
+ids and their text, so the bot neither posts one twice nor skips one; the newest
 low or ok line of a category stays its alert state.
 Welcomes and rental ends are kept as sent, so none goes out twice. A vote message
 that was not sent yet is not carried over: votes now get one row per member.
@@ -83,7 +83,7 @@ def upgrade() -> None:
         INSERT INTO notification
             (id, user_id, kind, subject_kind, subject_id, details, send_at, sent_at, created_at)
         SELECT f.id, u.id, f.kind, {SUBJECTS}, {SUBJECT_IDS},
-               (f.data - 'line' - 'to') || jsonb_build_object('summary', f.summary),
+               (f.data - 'line' - 'to') || jsonb_build_object('text', f.summary),
                f.created_at, f.created_at, f.created_at
         FROM event_feed f
         LEFT JOIN "user" u ON u.matrix_user_id = f.data ->> 'to'
@@ -142,8 +142,8 @@ def downgrade() -> None:
     op.execute(
         """
         INSERT INTO event_feed (id, created_at, kind, summary, data)
-        SELECT id, created_at, kind, COALESCE(details ->> 'summary', ''),
-               (details - 'summary') || CASE subject_kind
+        SELECT id, created_at, kind, COALESCE(details ->> 'text', ''),
+               (details - 'text' - 'facts') || CASE subject_kind
                    WHEN 'proposal' THEN jsonb_build_object('proposal_id', subject_id)
                    WHEN 'resource_category' THEN jsonb_build_object('category_id', subject_id)
                    WHEN 'resource_entry' THEN jsonb_build_object('entry_id', subject_id)

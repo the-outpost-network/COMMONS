@@ -35,7 +35,7 @@ from app.base.assistant import Assistant, SlidingWindowLimit, Weather
 from app.base.auth import DB, MaybeSignedIn, message_page
 from app.base.config import Settings, check_secrets, load_settings, read_secret
 from app.base.db import make_engine, make_sessionmaker, upgrade_database
-from app.base.llm import LLMClient, chat_model
+from app.base.llm import chat_model
 from app.base.matrix_admin import MatrixAdmin
 from app.base.matrix_oauth import MatrixOAuth
 from app.base.members import member_name
@@ -56,13 +56,12 @@ def create_app(
     http: httpx.AsyncClient | None = None,
     require_secrets: bool = True,
     *,
-    llm: LLMClient | None = None,
     agent_model: BaseChatModel | None = None,
     internal_token: str | None = None,
     admin_client_secret: str | None = None,
     weather: Weather | None = None,
 ) -> FastAPI:
-    """Tests pass `http` (fake Matrix), `llm` (fake model), `weather` and the secrets."""
+    """Tests pass `http` (fake Matrix), `agent_model` (fake model), `weather` and the secrets."""
     settings = settings or load_settings()
 
     @asynccontextmanager
@@ -109,12 +108,11 @@ def create_app(
 
         # The local model; CPU inference is slow, so it gets its own long timeout.
         llm_http = None
-        model, agent = llm, agent_model
-        if model is None or agent is None:
+        agent = agent_model
+        if agent is None:
             llm_http = httpx.AsyncClient(follow_redirects=False)
             key = read_secret("llm_api_key") if require_secrets else ""
-            model = model or LLMClient(llm_http, settings.llm_url, key)
-            agent = agent or chat_model(llm_http, settings.llm_url, key)
+            agent = chat_model(llm_http, settings.llm_url, key)
         # Weather from SMHI, through the egress proxy, refreshed in the background.
         weather_http = None
         weather_task = None
@@ -128,7 +126,6 @@ def create_app(
             weather_source = service
         app.state.weather = weather_source
 
-        app.state.llm = model
         # Taps on vote messages, per sender (the assistant has its own limit).
         app.state.tap_limit = SlidingWindowLimit(settings.tap_rate_per_minute)
         app.state.assistant = Assistant(

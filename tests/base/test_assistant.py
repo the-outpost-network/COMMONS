@@ -13,7 +13,7 @@ from tests.conftest import ADMIN_SECRET, INTERNAL_TOKEN, SERVER, calls, says, si
 
 from app.base import community, members
 from app.base.assistant import MAX_STEPS, Assistant
-from app.base.llm import LLMClient, LLMError, chat_model
+from app.base.llm import chat_model
 from app.base.matrix_admin import MatrixAdmin, MatrixAdminError
 from app.base.models import AuthEvent, ConfigKV
 from app.i18n import en
@@ -22,7 +22,6 @@ NORA = f"@nora:{SERVER}"
 ADELIA = f"@adelia:{SERVER}"
 ROOM = f"!dm:{SERVER}"
 AUTH = {"Authorization": f"Bearer {INTERNAL_TOKEN}"}
-SCHEMA = {"type": "object", "properties": {"intro": {"type": "string"}}, "required": ["intro"]}
 
 
 def say(client, text: str, sender: str = NORA, room: str = ROOM, headers=AUTH, **body):
@@ -451,36 +450,3 @@ def test_the_agent_talks_to_llama_server(settings, db, nora, monkeypatch) -> Non
         "content": en.ASSISTANT_KNOWS_NOTHING.format(words="saw"),
         "tool_call_id": "c1",
     }
-
-
-def test_llm_client_sends_the_schema() -> None:
-    seen: dict = {}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen["auth"] = request.headers["authorization"]
-        seen["body"] = json.loads(request.content)
-        content = '<think></think>{"intro": "A new vote."}'
-        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
-
-    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    llm = LLMClient(http, "http://llm:8080", "key")
-    data = anyio.run(llm.complete_json, [{"role": "user", "content": "?"}], SCHEMA)
-    assert data["intro"] == "A new vote."
-    assert seen["auth"] == "Bearer key"
-    assert seen["body"]["response_format"]["json_schema"]["schema"] == SCHEMA
-
-
-@pytest.mark.parametrize(
-    "response",
-    [
-        httpx.Response(503),
-        httpx.Response(200, json={"choices": [{"message": {"content": "not json"}}]}),
-        httpx.Response(200, json={"choices": [{"message": {"content": "[1, 2]"}}]}),
-        httpx.Response(200, json={"choices": []}),
-    ],
-)
-def test_llm_client_errors(response: httpx.Response) -> None:
-    http = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: response))
-    llm = LLMClient(http, "http://llm:8080", "key")
-    with pytest.raises(LLMError):
-        anyio.run(llm.complete_json, [], SCHEMA)

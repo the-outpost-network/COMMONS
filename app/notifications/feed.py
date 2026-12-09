@@ -1,10 +1,12 @@
-"""The COMMONS room: one short line per change, as notifications without a user (D6).
+"""The COMMONS room: a short post per change, as notifications without a user (D6).
 
 Services only publish events (app/base/events.py). Just before a session commits,
-this module writes the line of each event a feature has one for and queues it as a
-notification for the room, in the same transaction as the change: the line exists
-exactly when the change does, and says what was true then. After the commit the
-open event streams are woken, and /internal/events hands each due line to the bot.
+this module takes down the facts of each event a feature has a room line for and
+queues them as a notification for the room, in the same transaction as the change:
+it exists exactly when the change does, and says what was true then. After the
+commit the open event streams are woken; /internal/events has COMMONS' agent write
+each due post in its own words, after the room's earlier posts, and hands it to the
+bot. The text is kept, so a post sent again says the same.
 
 Each feature says which of its events reach the room under the part "room_lines"
 (event kind -> `RoomLine`). A feature may add lines that follow from a write under
@@ -16,7 +18,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
 
 from sqlalchemy import event as sa_event
@@ -30,7 +31,8 @@ from app.i18n import en
 from app.notifications import outbox
 from app.notifications.models import Notification
 
-SUMMARY_MAX = 500
+TEXT_MAX = 1500
+HISTORY = 10  # earlier posts the agent reads before writing the next
 NAME = "notifications"
 
 Build = Callable[[Session, Event], dict[str, Any] | None]
@@ -41,10 +43,10 @@ OnSend = Callable[[Session, Notification], dict[str, Any]]
 class RoomLine:
     """How one kind of event reaches the room.
 
-    `subject`: what it is about, and the event's key for its id. `build` writes the
-    line from the event's data at the change: {"summary": ..., plus what the bot
-    needs}; None if there is nothing to say. `on_send` adds what is only known when
-    the line goes out (the chat message a vote result replies to).
+    `subject`: what it is about, and the event's key for its id. `build` takes down
+    the facts at the change: {"facts": ..., plus what the bot needs}; None if there
+    is nothing to say. `on_send` adds what is only known when the post goes out (the
+    chat message a vote result replies to).
     """
 
     subject: tuple[str, str] | None
@@ -58,7 +60,7 @@ def who(member: User | None) -> str:
 
 def _anchor_line(db: Session, e: Event) -> dict[str, Any]:
     """The decision log's head, for members to keep (app/base/anchors.py)."""
-    return {"summary": en.FEED_ANCHOR.format(seq=e.data["seq"], hash=e.data["hash"])}
+    return {"facts": en.FEED_ANCHOR.format(seq=e.data["seq"], hash=e.data["hash"])}
 
 
 OWN_LINES: dict[str, RoomLine] = {
@@ -74,32 +76,59 @@ def lines(db: Session) -> dict[str, RoomLine]:
 
 
 def item(db: Session, n: Notification, line: RoomLine | None) -> dict[str, Any]:
-    """A room notification as the bot gets it."""
-    made = dict(n.details)
+    """A written room post as the bot gets it."""
+    made = {k: v for k, v in n.details.items() if k != "facts"}
     if line is not None and line.on_send is not None:
         made.update(line.on_send(db, n))
-    summary = str(made.pop("summary", ""))[:SUMMARY_MAX]
-    return {"id": n.id, "kind": n.kind, "at": n.created_at.isoformat(), "summary": summary, **made}
+    text = str(made.pop("text", ""))[:TEXT_MAX]
+    out = {"id": n.id, "kind": n.kind, "at": n.created_at.isoformat(), **made}
+    out.update(summary=text, text=text)
+    if "entry_id" in made:
+        out["line"] = text  # the post about that entry, which a quick fix replaces
+    return out
 
 
-def _due(db: Session, after: int | None, now: datetime, limit: int):
-    q = select(Notification).where(Notification.user_id.is_(None), Notification.send_at <= now)
+def due_ids(db: Session, after: int | None, limit: int = 100) -> list[int]:
+    """Room posts that are due after `after`, oldest first."""
+    q = select(Notification.id).where(
+        Notification.user_id.is_(None), Notification.send_at <= utcnow()
+    )
     if after is not None:
         q = q.where(Notification.id > after)
-    return db.scalars(q.order_by(Notification.id).limit(limit))
+    return list(db.scalars(q.order_by(Notification.id).limit(limit)))
 
 
-def since(db: Session, last_id: int | None, limit: int = 100) -> list[dict[str, Any]]:
-    """Due room lines after `last_id`, oldest first, written now and marked as sent."""
-    now = utcnow()
-    known = lines(db)
-    out = []
-    for n in _due(db, last_id, now, limit):
-        out.append(item(db, n, known.get(n.kind)))
-        if n.sent_at is None:
-            n.sent_at = now
+def _earlier_posts(db: Session, before: int) -> list[dict[str, str]]:
+    texts = db.scalars(
+        select(Notification.details["text"].astext)
+        .where(
+            Notification.user_id.is_(None),
+            Notification.id < before,
+            Notification.details.has_key("text"),
+        )
+        .order_by(Notification.id.desc())
+        .limit(HISTORY)
+    )
+    return [{"role": "assistant", "content": t} for t in reversed(list(texts))]
+
+
+async def written(db: Session, writer: outbox.Writer, notification_id: int) -> dict | None:
+    """The room post, written by the agent the first time and marked as sent.
+    None while the model can't write it; it is asked again later."""
+    n = db.get(Notification, notification_id)
+    if not n.details.get("text"):
+        facts, history = n.details.get("facts", ""), _earlier_posts(db, n.id)
+        db.commit()  # no open transaction while the model is thinking
+        text = await writer.write_message(db, facts, member=None, history=history)
+        if text is None:
+            return None
+        n = db.get(Notification, notification_id)
+        n.details = {**n.details, "text": text}
+    if n.sent_at is None:
+        n.sent_at = utcnow()
+    made = item(db, n, lines(db).get(n.kind))
     db.commit()
-    return out
+    return made
 
 
 def latest_id(db: Session) -> int:

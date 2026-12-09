@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta
 
 import pytest
-from tests.conftest import INTERNAL_TOKEN, SERVER
+from tests.conftest import INTERNAL_TOKEN, SERVER, says
 
 from app.base import community, members
 from app.base.models import utcnow
@@ -45,17 +45,20 @@ def test_nothing_goes_out_during_the_quiet_hours(client, db, nora):
     assert welcome.send_at > tonight
     assert line.send_at > tonight
     assert offered(client) == []
-    assert feed.since(db, None) == []
+    assert feed.due_ids(db, None) == []
     assert feed.latest_id(db) == 0
 
 
-def test_a_member_is_welcomed_once(client, db, nora):
+def test_a_member_is_welcomed_once(client, db, nora, fake_model):
     outbox.queue_welcome(db, nora)
     outbox.queue_welcome(db, nora)
     db.commit()
     (item,) = offered(client)
     assert item["recipients"] == [nora.matrix_user_id]
-    assert "Welcome to COMMONS, Nora" in item["text"]
+    fake_model.take(says("Welcome, Nora!"))
+    url = f"/internal/notifications/{item['id']}/text"
+    assert client.post(url, json={}, headers=AUTH).json()["text"] == "Welcome, Nora!"
+    assert "Nora has just become a member" in fake_model.seen[-1][-1].content
     assert client.post(f"/internal/notifications/{item['id']}/delivered", headers=AUTH).is_success
     assert offered(client) == []
 

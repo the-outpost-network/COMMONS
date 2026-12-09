@@ -29,7 +29,7 @@ from app.base.models import utcnow
 from app.i18n import en
 from app.notifications import outbox
 from app.notifications.models import Notification
-from app.notifications.outbox import DROP, render
+from app.notifications.outbox import DROP
 from app.rentals.models import Rentable, Rental
 
 log = logging.getLogger("commons.rentals.end_messages")
@@ -72,8 +72,8 @@ def message(db: Session, n: Notification, now: datetime, tz: ZoneInfo) -> dict[s
     rental = db.get(Rental, n.subject_id)
     if rental is None or rental.cancelled_at is not None:
         return DROP
-    text, html = render([[en.RENTAL_ENDED_MESSAGE.format(lower=rental.rentable.name.lower())]])
-    return {"text": text, "html": html}
+    end = f"{rental.ends_at.astimezone(tz):%H:%M}"
+    return {"facts": en.RENTAL_ENDED_FACTS.format(name=rental.rentable.name, end=end)}
 
 
 MESSAGES = {KIND: message}

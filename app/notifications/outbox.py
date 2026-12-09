@@ -6,11 +6,13 @@ and any fact that can't be read back later. The row exists exactly when the chan
 does, so a restart of the bot loses none. It is due at once, or when the
 community's quiet hours end.
 
-The text is written when the message goes out. Each feature says how its kinds
-read under the part "messages" (kind -> builder). A builder gets the row and
-returns what the bot needs, `WAIT` to try again later, or `DROP` when there is
-nothing left to say (the vote has ended, the member left). Private messages go
-out over /internal/notifications and the bot confirms each one; room lines go
+COMMONS' agent writes every message in its own words, when it goes out, after the
+chat so far (app/base/assistant.py `write_message`); the text is kept, so a message
+sent again says the same. Code only says what happened: each feature gives the
+facts of its kinds under the part "messages" (kind -> builder). A builder gets the
+row and returns {"facts": ..., plus what the bot needs}, `WAIT` to try again later,
+or `DROP` when there is nothing left to say (the vote has ended). Private messages
+go out over /internal/notifications and the bot confirms each one; room lines go
 out over /internal/events (app/notifications/feed.py).
 """
 
@@ -18,8 +20,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import datetime, time, timedelta
-from html import escape
-from typing import Any
+from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
@@ -41,26 +42,26 @@ DROP: dict[str, Any] = {}
 Builder = Callable[[Session, Notification, datetime, ZoneInfo], dict[str, Any] | None]
 
 
-class Bold(str):
-    """A line shown in bold where the chat app supports it."""
-
-
 Block = list[str]
 
 
-def render(blocks: list[Block]) -> tuple[str, str]:
-    """Plain text and escaped HTML of the same message; all values are escaped here."""
+class Writer(Protocol):
+    """COMMONS' agent (app/base/assistant.py)."""
+
+    async def write_message(
+        self,
+        db: Session,
+        facts: str,
+        *,
+        member: User | None,
+        history: list[dict[str, str]] | None = None,
+    ) -> str | None: ...
+
+
+def facts_text(blocks: list[Block]) -> str:
+    """Facts for the agent: lines in blocks, empty ones left out."""
     used = [[line for line in block if line] for block in blocks]
-    used = [block for block in used if block]
-    text = "\n\n".join("\n".join(block) for block in used)
-    parts = []
-    for block in used:
-        lines = [
-            f"<strong>{escape(line)}</strong>" if isinstance(line, Bold) else escape(line)
-            for line in block
-        ]
-        parts.append("<p>" + "<br>".join(lines) + "</p>")
-    return text, "".join(parts)
+    return "\n\n".join("\n".join(block) for block in used if block)
 
 
 def display_name(member: User | None) -> str:
@@ -164,17 +165,8 @@ def queue_welcome(db: Session, member: User) -> None:
 
 def _welcome(db: Session, n: Notification, now: datetime, tz: ZoneInfo) -> dict[str, Any]:
     """A new member's first private message, and an invite to the COMMONS room."""
-    text, html = render(
-        [
-            [Bold(en.WELCOME_HEAD.format(name=display_name(n.user))), en.WELCOME_INTRO],
-            [Bold(en.WELCOME_WHAT), *en.WELCOME_LINES],
-            [en.WELCOME_VOTES],
-            [en.WELCOME_HELP],
-        ]
-    )
     return {
-        "text": text,
-        "html": html,
+        "facts": en.WELCOME_FACTS.format(name=display_name(n.user)),
         "invite_to": community_room.current(db),
         "max_tries": WELCOME_WAIT_TRIES,
     }
@@ -186,8 +178,7 @@ BACKUP_FAILED = "backup.failed"
 def _backup_failed(db: Session, n: Notification, now: datetime, tz: ZoneInfo) -> dict[str, Any]:
     reason = n.details.get("reason", "other")
     reason_text = en.BACKUP_FAILED_REASONS.get(reason, en.BACKUP_FAILED_REASONS["other"])
-    text, html = render([[en.BACKUP_FAILED.format(reason=reason_text)]])
-    return {"text": text, "html": html}
+    return {"facts": en.BACKUP_FAILED.format(reason=reason_text)}
 
 
 OWN_MESSAGES: dict[str, Builder] = {WELCOME: _welcome, BACKUP_FAILED: _backup_failed}
@@ -224,33 +215,77 @@ def due(db: Session, now: datetime) -> list[Notification]:
     )
 
 
+def _made(db: Session, n: Notification, now: datetime, tz: ZoneInfo) -> dict[str, Any] | None:
+    """What the feature says about `n` now; DROP marks it as sent (the caller commits)."""
+    maker = builders(db).get(n.kind)
+    member = n.user
+    wanted = member is not None and member.is_active and not _switched_off(db, n)
+    made = maker(db, n, now, tz) if maker is not None and wanted else DROP
+    if made is not WAIT and (made is DROP or not made.get("facts")):
+        n.sent_at = now
+        return DROP
+    return made
+
+
 def pending(db: Session, *, now: datetime, tz: ZoneInfo) -> list[dict[str, Any]]:
-    """Private messages ready for the bot, oldest first. Ones with nothing left to say,
-    or of a kind their user switched off, are marked as sent (the caller commits)."""
-    build = builders(db)
+    """Private messages ready for the bot, oldest first, with their text once written.
+    Ones with nothing left to say, or of a kind their user switched off, are marked as
+    sent (the caller commits)."""
     ready: list[dict[str, Any]] = []
     for n in due(db, now):
-        member = n.user
-        maker = build.get(n.kind)
-        wanted = member is not None and member.is_active and not _switched_off(db, n)
-        made = maker(db, n, now, tz) if maker is not None and wanted else DROP
-        if made is WAIT:
+        made = _made(db, n, now, tz)
+        if made is WAIT or made is DROP:
             continue
-        if made is DROP or not made:
-            n.sent_at = now
-            continue
+        extras = {k: v for k, v in made.items() if k != "facts"}
         ready.append(
             {
                 "id": n.id,
-                "recipients": [member.matrix_user_id],
+                "recipients": [n.user.matrix_user_id],
                 "proposal_id": None,
                 "keys": [],
-                **made,
+                **extras,
+                "text": n.details.get("text"),
             }
         )
         if len(ready) >= MAX_PENDING:
             break
     return ready
+
+
+async def write(
+    db: Session,
+    writer: Writer,
+    notification_id: int,
+    history: list[dict[str, str]],
+    *,
+    now: datetime,
+    tz: ZoneInfo,
+) -> tuple[str | None, bool]:
+    """The private message's text, written by the agent the first time: (text, done).
+
+    done: there is nothing left to say (the vote ended meanwhile); None text and not
+    done: not now, ask again later.
+    """
+    n = db.get(Notification, notification_id)
+    if n is None or n.user_id is None or n.sent_at is not None:
+        return None, True
+    if n.details.get("text"):
+        return n.details["text"], False
+    made = _made(db, n, now, tz)
+    if made is DROP:
+        db.commit()
+        return None, True
+    if made is WAIT:
+        return None, False
+    member, facts = n.user, made["facts"]
+    db.commit()  # no open transaction while the model is thinking
+    text = await writer.write_message(db, facts, member=member, history=history)
+    if text is None:
+        return None, False
+    n = db.get(Notification, notification_id)
+    n.details = {**n.details, "text": text}
+    db.commit()
+    return text, False
 
 
 def mark_delivered(db: Session, notification_id: int, now: datetime) -> bool:

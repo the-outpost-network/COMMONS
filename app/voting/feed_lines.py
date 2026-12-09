@@ -23,10 +23,8 @@ def _vote_item(db: Session, e: Event) -> dict[str, Any] | None:
     if p is None:
         return None
     if e.kind == "proposal.opened":
-        text, html = vote_chat.announcement(db, p, timezone(db))
-        return {"summary": text, "text": text, "html": html, "proposal_id": p.id}
-    text, html = vote_chat.room_result(db, p)
-    return {"summary": text, "text": text, "html": html, "proposal_id": p.id}
+        return {"facts": vote_chat.announcement(db, p, timezone(db)), "proposal_id": p.id}
+    return {"facts": vote_chat.room_result(db, p), "proposal_id": p.id}
 
 
 def _reply_to_announcement(db: Session, n: Notification) -> dict[str, Any]:
