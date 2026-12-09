@@ -36,7 +36,7 @@ class RentalsChat(ChatPart):
         tz = community.timezone(db)
 
         def things_to_rent() -> str:
-            """All things members can rent (spaces, vehicles, tools), where they are kept, \
+            """All things members can rent (vehicles and tools), where they are kept, \
 who has them now and who has them next."""
             return chat_rental.listing(db, now, tz)
 

@@ -72,8 +72,8 @@ def box(clean_db):
         old = ResourceCategory(
             slug="old", name="Old thing", unit="x", kind="flow", archived_at=DAY_1
         )
-        theatre = Rentable(slug="theatre", name="Theatre", type="space")
-        db.add_all([sam, una, cy, idle, water, wood, old, theatre])
+        ladder = Rentable(slug="ladder", name="Ladder", type="tool")
+        db.add_all([sam, una, cy, idle, water, wood, old, ladder])
         db.flush()
 
         fixed = entry(water, sam, note="behind the old barn")
@@ -85,9 +85,9 @@ def box(clean_db):
             [
                 entry(water, sam, "correction", at=DAY_1, corrects_id=fixed.id),
                 entry(water, una, "correction", at=DAY_5, corrects_id=undone.id, void=True),
-                rental(theatre, sam, at=DAY_5, note="for my birthday"),
+                rental(ladder, sam, at=DAY_5, note="for my birthday"),
                 rental(
-                    theatre,
+                    ladder,
                     cy,
                     at=DAY_5 + timedelta(days=1),
                     cancelled_at=DAY_5 + timedelta(days=1),
@@ -114,7 +114,7 @@ def test_counts_only_what_really_happened(report_module, box):
     water, wood = r.categories
     assert (water.name, water.entries, water.corrections, water.undone) == ("Water", 1, 1, 1)
     assert (wood.name, wood.entries, wood.corrections, wood.undone) == ("Firewood", 1, 0, 0)
-    assert [(b.name, b.rentals, b.cancelled) for b in r.rentables] == [("Theatre", 1, 1)]
+    assert [(b.name, b.rentals, b.cancelled) for b in r.rentables] == [("Ladder", 1, 1)]
     # Reading + correction in chat; the use and the rental on the web.
     assert r.channels == {"matrix": 2, "web": 2, "sensor": 0}
 
@@ -225,7 +225,7 @@ def test_csv_is_machine_readable(report_module, box):
     rows = list(csv.DictReader(io.StringIO(report_module.to_csv(report(report_module, box)))))
     found = {(x["section"], x["item"], x["metric"]): x["value"] for x in rows}
     assert found["resource", "Water", "entries"] == "1"
-    assert found["rentable", "Theatre", "cancelled"] == "1"
+    assert found["rentable", "Ladder", "cancelled"] == "1"
     assert found["channel", "web", "share_percent"] == "50"
 
 

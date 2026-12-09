@@ -3,8 +3,7 @@
 The one place their rules live; the settings page (app/bookings/admin_places.py) goes
 through here. Names are unique where people choose between them: a space among the
 active spaces, a bed among the active beds of its space, a tent among the
-community's active tents. A space that is rented (the theatre) has its name,
-description and archiving managed under Things to rent; here only its spots change.
+community's active tents.
 """
 
 from __future__ import annotations
@@ -179,27 +178,21 @@ def create_space(db: Session, spec: SpaceSpec) -> Space:
 
 
 def update_space(db: Session, space: Space, spec: SpaceSpec) -> None:
-    """Change a space; one that is rented keeps the name and description it has there."""
-    if not space.rentable:
-        _space_name_taken(db, spec.name, space.id)
-        space.name = spec.name
-        space.description = spec.description
+    _space_name_taken(db, spec.name, space.id)
+    space.name = spec.name
+    space.description = spec.description
     space.camping_spots = spec.camping_spots
     space.parking_spots = spec.parking_spots
     db.flush()
 
 
 def archive_space(db: Session, space: Space) -> None:
-    if space.rentable:
-        raise PlacesError(en.PLACES_SPACE_IS_RENTED.format(name=space.name))
     if space.archived_at is None:
         space.archived_at = utcnow()
         db.flush()
 
 
 def restore_space(db: Session, space: Space) -> None:
-    if space.rentable:
-        raise PlacesError(en.PLACES_SPACE_IS_RENTED.format(name=space.name))
     if space.archived_at is None:
         return
     _space_name_taken(db, space.name, space.id)

@@ -39,7 +39,7 @@ def csrf(client) -> str:
 @pytest.fixture
 def things(db):
     for name, type_, where in (
-        ("Theatre", "space", None),
+        ("Ladder", "tool", None),
         ("Car", "vehicle", "the barn"),
         ("Saw", "tool", "the shed"),
     ):
@@ -102,7 +102,7 @@ def tomorrow_at(hour: int) -> datetime:
 
 def test_a_rental_shows_on_every_day_it_touches(db, things, ana):
     start = tomorrow_at(18)
-    rent(db, ana.member, things["theatre"], start, start + timedelta(days=2, hours=1))
+    rent(db, ana.member, things["ladder"], start, start + timedelta(days=2, hours=1))
     v = calendar_view.build(db, "month", start.date(), calendar_view.Filter(), STOCKHOLM)
     on = [d.day for w in v.weeks for d in w if d.items]
     assert on == [start.date() + timedelta(days=n) for n in range(3)]
@@ -116,7 +116,7 @@ def test_a_rental_shows_on_every_day_it_touches(db, things, ana):
 def test_an_end_at_midnight_does_not_spill_into_the_next_day(db, things, ana):
     start = tomorrow_at(20)
     midnight = datetime.combine(start.date() + timedelta(days=1), datetime.min.time(), STOCKHOLM)
-    rent(db, ana.member, things["theatre"], start, midnight)
+    rent(db, ana.member, things["ladder"], start, midnight)
     v = calendar_view.build(db, "week", start.date(), calendar_view.Filter(), STOCKHOLM)
     assert [d.day for w in v.weeks for d in w if d.items] == [start.date()]
 
@@ -155,17 +155,17 @@ def test_cancelled_rentals_do_not_show(db, things, ana):
 
 def test_filter_by_type_and_thing(db, things, ana):
     start = tomorrow_at(9)
-    for slug in ("car", "saw", "theatre"):
+    for slug in ("car", "saw", "ladder"):
         rent(db, ana.member, things[slug], start, start + H)
 
     def shown(flt):
         v = calendar_view.build(db, "week", start.date(), flt, STOCKHOLM)
         return sorted(i.rental.rentable.slug for d in v.weeks[0] for i in d.items)
 
-    assert shown(calendar_view.Filter()) == ["car", "saw", "theatre"]
-    assert shown(calendar_view.make_filter(db, "tool", None)) == ["saw"]
+    assert shown(calendar_view.Filter()) == ["car", "ladder", "saw"]
+    assert shown(calendar_view.make_filter(db, "tool", None)) == ["ladder", "saw"]
     assert shown(calendar_view.make_filter(db, None, "car")) == ["car"]
-    assert shown(calendar_view.make_filter(db, "boat", "nope")) == ["car", "saw", "theatre"]
+    assert shown(calendar_view.make_filter(db, "boat", "nope")) == ["car", "ladder", "saw"]
 
 
 @pytest.mark.parametrize("ends_at", ["given", None])
@@ -472,9 +472,9 @@ def test_with_things_to_rent_there_is_no_empty_note(ana, things):
 @pytest.mark.parametrize(
     ("data", "field"),
     [
-        ({"thing": "theatre", "start": "garbage"}, "start"),
-        ({"thing": "theatre", "end": "2020-01-01T10:00"}, "end"),
-        ({"thing": "theatre", "destination": "town"}, "destination"),
+        ({"thing": "ladder", "start": "garbage"}, "start"),
+        ({"thing": "ladder", "end": "2020-01-01T10:00"}, "end"),
+        ({"thing": "ladder", "destination": "town"}, "destination"),
         ({"thing": ""}, "thing"),
     ],
 )
@@ -491,7 +491,7 @@ def test_a_rental_error_marks_its_field(ana, things, data, field):
 
 def test_a_clash_is_about_the_whole_rental(ana, bob, things):
     day = (utcnow() + timedelta(days=2)).astimezone(ZoneInfo("Europe/Stockholm")).date()
-    form = {"thing": "theatre", "start": f"{day}T10:00", "end": f"{day}T12:00"}
+    form = {"thing": "ladder", "start": f"{day}T10:00", "end": f"{day}T12:00"}
     form |= {"note": "", "destination": ""}
     assert post(ana, "/calendar/rentals", form).status_code == 303
     r = bob.post("/calendar/rentals", data={"csrf_token": bob.token, **form})
@@ -499,5 +499,5 @@ def test_a_clash_is_about_the_whole_rental(ana, bob, things):
     assert 'class="alert-box"' in r.text
     assert 'aria-invalid="true"' not in r.text
     # Who has it and when, and the way to that day, filtered to the thing.
-    assert "Theatre is already rented then, by ana: " in r.text
-    assert f"day={day.isoformat()}&amp;thing=theatre" in r.text
+    assert "Ladder is already rented then, by ana: " in r.text
+    assert f"day={day.isoformat()}&amp;thing=ladder" in r.text

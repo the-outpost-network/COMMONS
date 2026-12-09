@@ -13,7 +13,7 @@ PERMISSIONS = (
     Permission(CONFIRM_BOOKINGS, "Confirm or decline bookings.", GOVERNING),
     Permission(
         BOOK_FOR_OTHERS,
-        "Book, change or cancel a stay for someone else or for people from outside.",
+        "Book, change or cancel a stay for another member.",
         GOVERNING,
     ),
 )

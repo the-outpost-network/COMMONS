@@ -14,7 +14,7 @@ from `arrives_on` up to the night before `leaves_on`.
   places. Declining needs a reason. Declining or cancelling frees the places.
 - Changing the days, a place or adding people makes a confirmed booking a request
   again; fewer people or leaving earlier does not.
-- The board can book for another member or for people from outside.
+- The board can book for another member.
 
 Two bookings at the same moment: the database refuses a member's second booking at
 the same time (`ex_booking_overlap`), and every place a booking takes is locked
@@ -32,12 +32,12 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.base import community
-from app.base.models import ConfigKV, External, Space, User, utcnow
+from app.base.models import ConfigKV, Space, User, utcnow
 from app.bookings.models import (
     NOTE_MAX,
     OVERLAP_CONSTRAINT,
@@ -374,29 +374,22 @@ def book(
     stay: Stay,
     *,
     member: User | None = None,
-    external: External | None = None,
     now: datetime | None = None,
 ) -> Booking:
-    """Book `stay` for the actor, or, with the right to, for another member or for
-    people from outside. A request until confirmed, unless the community books
-    without confirmation."""
+    """Book `stay` for the actor, or, with the right to, for another member. A
+    request until confirmed, unless the community books without confirmation."""
     now = now or utcnow()
-    if member is not None and external is not None:
-        raise BookingError(en.BOOKING_ONE_PERSON)
-    if external is None and (member is None or member.id == actor.id):
+    if member is None or member.id == actor.id:
         member = actor
         _check_actor(actor, BOOK, en.BOOKING_NOT_ALLOWED)
     else:
         _check_actor(actor, BOOK_FOR_OTHERS, en.BOOKING_NOT_FOR_OTHERS)
-        if member is not None and not member.is_active:
+        if not member.is_active:
             raise BookingError(en.BOOKING_MEMBER_DEACTIVATED)
-        if external is not None and external.archived_at is not None:
-            raise BookingError(en.BOOKING_EXTERNAL_ARCHIVED)
     _check_days(db, stay.arrives_on, stay.leaves_on, now, moved=True)
     _check_stay(db, stay, member)
     booking = Booking(
-        user_id=member.id if member else None,
-        external_id=external.id if external else None,
+        user_id=member.id,
         arrives_on=stay.arrives_on,
         leaves_on=stay.leaves_on,
         note=_text(stay.note, NOTE_MAX),
@@ -519,9 +512,8 @@ def remove_old_names(db: Session, now: datetime | None = None) -> int:
     """Remove who stayed, notes and reasons from bookings that ended long enough ago.
 
     The days, the people and the places stay, for the forecast. A member's own
-    tent or van would still say whose it was, so only its space stays. A person
-    from outside is removed with the last booking that names them. Returns how many
-    bookings lost their names.
+    tent or van would still say whose it was, so only its space stays. Returns how
+    many bookings lost their names.
     """
     now = now or utcnow()
     before = today(db, now) - timedelta(days=settings(db).names_kept_days)
@@ -529,9 +521,6 @@ def remove_old_names(db: Session, now: datetime | None = None) -> int:
     ids = list(db.scalars(old))
     if not ids:
         return 0
-    externals = set(db.scalars(select(Booking.external_id).where(Booking.id.in_(ids))).all()) - {
-        None
-    }
     own_tents = select(Tent.id).where(Tent.owner_id.is_not(None))
     db.execute(
         update(BookingPlace)
@@ -544,7 +533,6 @@ def remove_old_names(db: Session, now: datetime | None = None) -> int:
         .where(Booking.id.in_(ids))
         .values(
             user_id=None,
-            external_id=None,
             note=None,
             decline_reason=None,
             created_by=None,
@@ -554,10 +542,5 @@ def remove_old_names(db: Session, now: datetime | None = None) -> int:
             names_removed_at=now,
         )
     )
-    still_named = select(Booking.external_id).where(Booking.external_id.is_not(None))
-    if externals:
-        db.execute(
-            delete(External).where(External.id.in_(externals), External.id.not_in(still_named))
-        )
     db.expire_all()
     return len(ids)

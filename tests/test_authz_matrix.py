@@ -243,7 +243,7 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
     water = categories.create(
         db, categories.CategorySpec(slug="water", name="Water", unit="l", kind="stock")
     )
-    thing = rentables.create(db, rentables.ThingSpec(name="Thing", type="space"))
+    thing = rentables.create(db, rentables.ThingSpec(name="Thing", type="tool"))
     meadow = places.create_space(db, places.SpaceSpec(name="Meadow", camping_spots=4))
     bed = places.create_bed(db, meadow, places.BedSpec(name="Bunk 1", capacity=1))
     tent = places.create_community_tent(db, places.TentSpec(name="Bell tent", capacity=4))
@@ -322,7 +322,7 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
         db.refresh(row)
     after = (places.space_values(meadow), places.bed_values(bed), places.tent_values(tent))
     assert after == places_before
-    assert len(places.spaces(db)) == 2  # the meadow and the rentable space
+    assert len(places.spaces(db)) == 1
     assert len(places.community_tents(db)) == 1
     db.refresh(rental)
     assert (rental.starts_at, rental.ends_at, rental.note, rental.cancelled_at) == (rental_before)

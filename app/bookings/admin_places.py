@@ -69,9 +69,7 @@ def _list(
     )
 
 
-def _form(
-    request, current, *, title, action, fields, form, errors, locked=(), manage=None, status=200
-):
+def _form(request, current, *, title, action, fields, form, errors, manage=None, status=200):
     return _render(
         request,
         current,
@@ -80,7 +78,6 @@ def _form(
         title=title,
         action=action,
         fields=fields,
-        locked=locked,
         manage=manage,
         form=form,
         errors=errors,
@@ -160,11 +157,6 @@ def _tent_form(tent: Tent | None) -> dict[str, Any]:
     }
 
 
-def _space_locked(space: Space | None) -> tuple[str, ...]:
-    # A rented space's name and description are kept in step with Things to rent.
-    return ("name", "description") if space is not None and space.rentable else ()
-
-
 def _change(
     request: Request,
     db: DB,
@@ -190,7 +182,7 @@ def _booking_line(db: DB, booking: Booking) -> str:
     if booking.member is not None:
         who = members.member_name(booking.member)
     else:
-        who = booking.external.name if booking.external else en.PLACES_ARCHIVE_NAMES_REMOVED
+        who = en.PLACES_ARCHIVE_NAMES_REMOVED
     return en.PLACES_ARCHIVE_BOOKING.format(
         who=who,
         first=f"{booking.arrives_on:%-d %B %Y}",
@@ -289,7 +281,7 @@ def edit_space(request: Request, db: DB, current: MayManage, space_id: int) -> R
     return _form(
         request, current, title=en.PLACES_EDIT_SPACE.format(name=space.name),
         action=f"{HOME}/spaces/{space.id}", fields=SPACE_FIELDS, form=_space_form(space),
-        errors={}, locked=_space_locked(space),
+        errors={},
     )  # fmt: skip
 
 
@@ -298,8 +290,6 @@ async def update_space(request: Request, db: DB, current: MayManageChecked, spac
     """Admin: save a space's name, description and spots; logged as config.changed."""
     space = _found(places.get_space(db, space_id))
     form = await _submitted(request, SPACE_FIELDS)
-    if space.rentable:
-        form.update(name=space.name, description=space.description)
     spec, errors = _spec(places.SpaceSpec, form)
     before = places.space_values(space)
     if spec is not None:
@@ -312,7 +302,7 @@ async def update_space(request: Request, db: DB, current: MayManageChecked, spac
         return _form(
             request, current, title=en.PLACES_EDIT_SPACE.format(name=space.name),
             action=f"{HOME}/spaces/{space.id}", fields=SPACE_FIELDS, form=form, errors=errors,
-            locked=_space_locked(space), status=400,
+            status=400,
         )  # fmt: skip
     _log(request, db, current, _space_key(space), before, places.space_values(space))
     db.commit()

@@ -29,7 +29,6 @@
         <tr class="{{ 'archived' if not active }}">
           <td class="lead" data-label=""><b>{{ s.name }}</b>{% if not active %} <span class="st off">archived</span>{% endif %}
             {% if s.description %}<br><span class="muted">{{ s.description }}</span>{% endif %}
-            {% if s.rentable %}<br><span class="muted small">{{ en.PLACES_RENTED_SPACE }}</span>{% endif %}
             <span class="row-meta">{{ en.PLACES_SPOTS }}: {{ spots(s) }}</span></td>
           <td data-label="{{ en.PLACES_BEDS }}">
             {% for b in beds.get(s.id, []) %}
@@ -40,8 +39,7 @@
           </td>
           <td class="desk" data-label="{{ en.PLACES_SPOTS }}">{{ spots(s) }}</td>
           <td class="fit acts" data-label="">
-            {% if s.rentable %}<a class="btn sm secondary" href="/admin/places/spaces/{{ s.id }}/edit">Edit</a>
-            {% else %}{{ row_actions("/admin/places/spaces/" ~ s.id, active, false) }}{% endif %}
+            {{ row_actions("/admin/places/spaces/" ~ s.id, active, false) }}
           </td>
         </tr>
       {% endfor %}

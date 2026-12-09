@@ -1,11 +1,11 @@
-"""Rentals of rentable things (theatre, car, saw).
+"""Rentals of rentable things (car, saw).
 
 The web calendar and chat call these functions, with the same checks, as the
 member who rents. Callers commit; events go out after the commit
 (`app.base.events`), and the COMMONS room gets a line for each (`app.notifications.feed`).
 
 A member rents a thing now or for later. Every rental ends at its end, a
-space, a vehicle or a tool alike: after that it is in no list of what is out
+vehicle or a tool alike: after that it is in no list of what is out
 and the thing is free. A rental without an end lasts the community's rental
 length (2 hours by default) and gets that end at once, so the member is told
 it. Nobody has to tell COMMONS that something is back; at the end the member

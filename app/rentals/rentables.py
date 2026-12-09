@@ -1,6 +1,6 @@
-"""Rentable (theatre, car, saw) and the community's rental settings.
+"""Rentable (car, saw) and the community's rental settings.
 
-A rentable thing has a name, a type (space, vehicle or tool), where it is, and a
+A rentable thing has a name, a type (vehicle or tool), where it is, and a
 description. The type decides what a rental of it asks for: a vehicle rental
 can say where the member is going. The id (slug) is made from the name when the
 thing is created and never changes, so the decision log can refer to it.
@@ -21,15 +21,13 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Any
+from typing import Any, ClassVar
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import delete as sql_delete
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.base import community
 from app.base.models import ConfigKV, Space, utcnow
 from app.rentals.models import THING_TYPES, Rentable
 
@@ -65,12 +63,13 @@ class ThingSpec(BaseModel):
     """One rentable thing as written in community.yaml or sent by the admin form."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    types: ClassVar[tuple[str, ...]] = THING_TYPES
 
     name: str = Field(min_length=1, max_length=60)
     type: str
     location: str | None = Field(default=None, max_length=100)
     description: str = Field(default="", max_length=500)
-    # Only for things carried over from an older community.yaml (`spaces:`).
+    # Only for things carried over from an older community.yaml.
     slug: str | None = Field(default=None, max_length=32)
 
     @field_validator("name")
@@ -81,8 +80,8 @@ class ThingSpec(BaseModel):
     @field_validator("type")
     @classmethod
     def _type(cls, v: str) -> str:
-        if v not in THING_TYPES:
-            raise ValueError(f"must be {', '.join(THING_TYPES)}")
+        if v not in cls.types:
+            raise ValueError(f"must be {', '.join(cls.types[:-1])} or {cls.types[-1]}")
         return v
 
     @field_validator("location")
@@ -149,7 +148,7 @@ def slug_for(db: Session, name: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", ascii_.lower()).strip("-")[:28].strip("-")
     if not base or not base[0].isalpha():
         base = f"thing-{base}".strip("-")[:28]
-    # A space added under Places to sleep has an id too; a rented space shares its thing's.
+    # Spaces have ids from the same names; a space rented once shares its thing's.
     taken = set(db.scalars(select(Rentable.slug))) | set(db.scalars(select(Space.slug)))
     slug, n = base, 2
     while slug in taken or not SLUG_RE.match(slug):
@@ -170,29 +169,6 @@ def _apply(thing: Rentable, spec: ThingSpec) -> None:
     thing.description = spec.description
 
 
-def _mirror_space(db: Session, thing: Rentable) -> None:
-    """Keep the Base's `space` row of a rentable space in step with it.
-
-    Spaces are in the Base (Rentals and Events use them too); rentals still point at
-    `rentable` until Rentals moves onto `space`. A thing that stops being a space
-    has its space archived.
-    """
-    space = db.scalar(select(Space).where(Space.slug == thing.slug))
-    if thing.type != "space":
-        if space is not None and space.archived_at is None:
-            space.archived_at = utcnow()
-            db.flush()
-        return
-    if space is None:
-        space = Space(slug=thing.slug, property_id=community.main_property(db).id, rentable=True)
-        db.add(space)
-    space.name = thing.name
-    space.description = thing.description
-    space.position = thing.position
-    space.archived_at = thing.archived_at
-    db.flush()
-
-
 def create(db: Session, spec: ThingSpec) -> Rentable:
     _name_taken(db, spec.name, None)
     if spec.slug is not None and db.scalar(select(Rentable.id).where(Rentable.slug == spec.slug)):
@@ -202,7 +178,6 @@ def create(db: Session, spec: ThingSpec) -> Rentable:
     _apply(thing, spec)
     db.add(thing)
     db.flush()
-    _mirror_space(db, thing)
     return thing
 
 
@@ -211,7 +186,6 @@ def update(db: Session, thing: Rentable, spec: ThingSpec) -> None:
     _name_taken(db, spec.name, thing.id)
     _apply(thing, spec)
     db.flush()
-    _mirror_space(db, thing)
 
 
 def archive(db: Session, thing: Rentable) -> None:
@@ -219,26 +193,25 @@ def archive(db: Session, thing: Rentable) -> None:
     if thing.archived_at is None:
         thing.archived_at = utcnow()
         db.flush()
-        _mirror_space(db, thing)
 
 
 def restore(db: Session, thing: Rentable) -> None:
     if thing.archived_at is None:
         return
+    if thing.type not in THING_TYPES:
+        raise RentablesError(f"{thing.name} is a space; spaces are no longer rented")
     # Its name may have been taken in the meantime.
     for other in db.scalars(select(Rentable).where(Rentable.archived_at.is_(None))):
         if other.name.casefold() == thing.name.casefold():
             raise RentablesError(f"another thing is already called {other.name!r}")
     thing.archived_at = None
     db.flush()
-    _mirror_space(db, thing)
 
 
 def delete(db: Session, thing: Rentable) -> None:
     """Remove it for good, only while nobody has rented it."""
     try:
         with db.begin_nested():
-            db.execute(sql_delete(Space).where(Space.slug == thing.slug))
             db.delete(thing)
             db.flush()
     except IntegrityError as e:

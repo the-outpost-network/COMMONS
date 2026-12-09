@@ -145,7 +145,7 @@ def test_one_category_runs_low_and_the_others_do_not(seeded):
 def test_rentals_keep_the_rules_and_some_are_still_ahead(seeded):
     with make_sessionmaker(seeded)() as db:
         rentals = db.scalars(select(Rental)).all()
-    assert {b.rentable.type for b in rentals} == {"space", "vehicle", "tool"}
+    assert {b.rentable.type for b in rentals} == {"vehicle", "tool"}
     assert any(b.starts_at > datetime(2026, 11, 18, tzinfo=UTC) for b in rentals)
     assert any(b.cancelled_at for b in rentals)
     assert any(b.returned_at for b in rentals)
@@ -283,11 +283,7 @@ def test_an_older_community_file_still_gives_a_complete_demo(seed_demo, clean_db
     )
     run_seed(seed_demo, clean_db, older, tmp_path)
     with make_sessionmaker(clean_db)() as db:
-        assert {b.rentable.type for b in db.scalars(select(Rental))} == {
-            "space",
-            "vehicle",
-            "tool",
-        }
+        assert {b.rentable.type for b in db.scalars(select(Rental))} == {"vehicle", "tool"}
     earned = rows(
         clean_db,
         "SELECT DISTINCT r.slug FROM member_badge b JOIN badge_rule r ON r.id = b.badge_rule_id",

@@ -61,9 +61,9 @@
   text: "don't we already have a van?"
   does: [reply]
 - name: rents with everything said
-  text: "can I have the theatre on friday 18:00 to 20:00 for a rehearsal?"
+  text: "can I have the trailer on friday 18:00 to 20:00 to move a sofa?"
   does: [rent]
-  says: ["theatre"]
+  says: ["trailer"]
 - name: rents without a time
   text: "I need the van"
   does: [rent, reply]
@@ -112,7 +112,7 @@
   says: [nora]
   never: ["current state", "facts", "section"]
 - name: asks for what is free
-  text: "is anyone using the theatre right now"
+  text: "is anyone using the trailer right now"
   does: [reply]
 - name: asks about the place
   text: "where do I put cardboard"
@@ -127,12 +127,12 @@
   text: "thanks!"
   does: [reply]
 - name: changes their mind about a rental
-  chat: [{commons: "Rented for you: Theatre, in five days 18:00 to 20:00."}]
+  chat: [{commons: "Rented for you: Trailer, in five days 18:00 to 20:00."}]
   text: "hmm actually I won't need it"
   does: [end_rental]
-  says: ["theatre"]
+  says: ["trailer"]
 - name: asks if they could cancel
-  chat: [{commons: "Rented for you: Theatre, in five days 18:00 to 20:00."}]
+  chat: [{commons: "Rented for you: Trailer, in five days 18:00 to 20:00."}]
   text: "can I still cancel that later?"
   does: [reply, end_rental]
   never: ["cancelled:", "cancelled your"]

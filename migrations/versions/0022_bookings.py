@@ -41,7 +41,6 @@ def upgrade() -> None:
         "booking",
         sa.Column("id", sa.Integer(), primary_key=True),
         sa.Column("user_id", sa.Integer(), sa.ForeignKey("user.id")),
-        sa.Column("external_id", sa.Integer(), sa.ForeignKey("external.id")),
         sa.Column("arrives_on", sa.Date(), nullable=False),
         sa.Column("leaves_on", sa.Date(), nullable=False),
         _when("arrived_at"),
@@ -59,7 +58,7 @@ def upgrade() -> None:
         _when("names_removed_at"),
         sa.CheckConstraint("leaves_on > arrives_on", name="ck_booking_days"),
         sa.CheckConstraint(
-            "num_nonnulls(user_id, external_id) = 1 OR names_removed_at IS NOT NULL",
+            "user_id IS NOT NULL OR names_removed_at IS NOT NULL",
             name="ck_booking_for_whom",
         ),
         sa.CheckConstraint(
@@ -70,7 +69,7 @@ def upgrade() -> None:
             name="ck_booking_decline_reason",
         ),
     )
-    for column in ("user_id", "external_id", "arrives_on", "leaves_on"):
+    for column in ("user_id", "arrives_on", "leaves_on"):
         op.create_index(f"ix_booking_{column}", "booking", [column])
     op.execute(
         "ALTER TABLE booking ADD CONSTRAINT ex_booking_overlap EXCLUDE USING gist "

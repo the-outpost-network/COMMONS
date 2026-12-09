@@ -19,7 +19,7 @@ from datetime import date, datetime
 from sqlalchemy import Boolean, CheckConstraint, Date, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.base.models import Base, External, Space, User, UTCDateTime, utcnow
+from app.base.models import Base, Space, User, UTCDateTime, utcnow
 
 # Most people one bed, tent or van sleeps, and most spots one tent takes.
 MOST_PEOPLE = 20
@@ -87,15 +87,15 @@ class Booking(Base):
     A booking is a request until the board confirms it (`confirmed_at`), unless the
     community books without confirmation. A request holds its places. Declining or
     cancelling frees them. `arrived_at` and `left_at` are what really happened.
-    It is for a user, or for a person from outside entered by the board. When the
-    names are removed (`names_removed_at`), the days, the people and the places stay.
+    It is for a user. When the names are removed (`names_removed_at`), the days,
+    the people and the places stay.
     """
 
     __tablename__ = "booking"
     __table_args__ = (
         CheckConstraint("leaves_on > arrives_on", name="ck_booking_days"),
         CheckConstraint(
-            "num_nonnulls(user_id, external_id) = 1 OR names_removed_at IS NOT NULL",
+            "user_id IS NOT NULL OR names_removed_at IS NOT NULL",
             name="ck_booking_for_whom",
         ),
         CheckConstraint(
@@ -109,7 +109,6 @@ class Booking(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"), index=True)
-    external_id: Mapped[int | None] = mapped_column(ForeignKey("external.id"), index=True)
     arrives_on: Mapped[date] = mapped_column(Date, index=True)
     leaves_on: Mapped[date] = mapped_column(Date, index=True)
     arrived_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
@@ -127,7 +126,6 @@ class Booking(Base):
     names_removed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
     member: Mapped[User | None] = relationship(foreign_keys=[user_id])
-    external: Mapped[External | None] = relationship()
     places: Mapped[list[BookingPlace]] = relationship(
         back_populates="booking", cascade="all, delete-orphan", order_by="BookingPlace.id"
     )

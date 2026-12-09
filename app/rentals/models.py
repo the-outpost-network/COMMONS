@@ -15,13 +15,14 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.base.models import Base, User, UTCDateTime, utcnow
 
 # What a rentable thing is; decides what a rental of it asks for (a vehicle: where to).
-THING_TYPES = ("space", "vehicle", "tool")
+# Spaces were rented once; those things are archived and keep their rentals.
+THING_TYPES = ("vehicle", "tool")
 RENTAL_CHANNELS = ("web", "matrix")
 OVERLAP_CONSTRAINT = "ex_rental_overlap"
 
 
 class Rentable(Base):
-    """One rentable thing members can rent: the theatre, the car, the saw.
+    """One rentable thing members can rent: the car, the saw.
 
     Where it is belongs to the thing, never to a rental. Archived, never
     deleted once it has rentals.
@@ -29,7 +30,10 @@ class Rentable(Base):
 
     __tablename__ = "rentable"
     __table_args__ = (
-        CheckConstraint("type IN ('space', 'vehicle', 'tool')", name="ck_rentable_type"),
+        CheckConstraint(
+            "type IN ('vehicle', 'tool') OR (type = 'space' AND archived_at IS NOT NULL)",
+            name="ck_rentable_type",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

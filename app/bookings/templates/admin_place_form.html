@@ -5,7 +5,6 @@
   <section class="card" aria-label="{{ title }}">
     <div class="sect-h"><h2>{{ title }}</h2>
       <a class="back" href="/admin/places">{{ en.PLACES_BACK }}</a></div>
-    {% if locked %}<p class="muted">{{ en.PLACES_RENTED_SPACE_LOCKED }}</p>{% endif %}
     <form class="form" method="post" action="{{ action }}" novalidate>
       <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
       <div class="form-grid">
@@ -13,16 +12,14 @@
           {% set label, hint = en.PLACES_FIELDS[name] %}
           <label for="f-{{ name }}">{{ label }}</label>
           <div class="field">
-            {% if name in locked %}
-              <span id="f-{{ name }}">{{ form[name] or "–" }}</span>
-            {% elif name == "description" %}
+            {% if name == "description" %}
               <textarea class="inp {{ 'bad' if errors.get(name) }}" id="f-{{ name }}" name="{{ name }}" rows="3" {{ aria(name) }}>{{ form[name] }}</textarea>
             {% elif name == "name" %}
               <input class="inp {{ 'bad' if errors.get(name) }}" id="f-{{ name }}" name="{{ name }}" value="{{ form[name] }}" autocomplete="off" {{ aria(name) }}>
             {% else %}
               <input class="inp {{ 'bad' if errors.get(name) }}" id="f-{{ name }}" name="{{ name }}" value="{{ form[name] }}" type="number" inputmode="numeric" min="0" autocomplete="off" {{ aria(name) }}>
             {% endif %}
-            {{ err(name) }}{% if hint and not errors.get(name) and name not in locked %}<span class="hint">{{ hint }}</span>{% endif %}
+            {{ err(name) }}{% if hint and not errors.get(name) %}<span class="hint">{{ hint }}</span>{% endif %}
           </div>
         {% endfor %}
       </div>

@@ -190,18 +190,6 @@ class UserRole(Base):
     role: Mapped[Role] = relationship(lazy="joined")
 
 
-class External(Base):
-    """A person outside the community, kept as a contact. No account, no sign-in."""
-
-    __tablename__ = "external"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    name: Mapped[str] = mapped_column(String(100))
-    email: Mapped[str | None] = mapped_column(String(254))
-    phone: Mapped[str | None] = mapped_column(String(40))
-    archived_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
-
-
 class Session(Base):
     """A dashboard login. Only the SHA-256 of the cookie value is stored."""
 

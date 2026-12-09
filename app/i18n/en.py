@@ -210,7 +210,7 @@ RESOURCES_DELETE_EFFECTS = (
 # --- Calendar (app/calendar/calendar_page.py) ----------------------------------------
 CAL_NAV = "Calendar"
 CAL_TITLE = "Calendar"
-CAL_INTRO = "Who has which space, vehicle or tool when. Everyone sees every rental."
+CAL_INTRO = "Who has which vehicle or tool when. Everyone sees every rental."
 CAL_RENT = "Rent something"
 CAL_MONTH = "Month"
 CAL_WEEK = "Week"
@@ -241,9 +241,7 @@ CAL_PICK_THING = "Pick what you want to rent."
 CAL_CONFLICT = "{name} is already rented then, by {who}: {when}."
 CAL_CONFLICT_SEE = "See {day} in the calendar"
 CAL_NOTHING_TO_RENT = "Nothing can be rented yet."
-CAL_NOTHING_TO_RENT_ADMIN = (
-    "Add the spaces, vehicles and tools members rent, e.g. the theatre or the car."
-)
+CAL_NOTHING_TO_RENT_ADMIN = "Add the vehicles and tools members rent, e.g. the car or the saw."
 CAL_ADD_THING = "Add a thing to rent"
 CAL_BAD_TIME = "The {what} isn't a valid time."
 CAL_FIELDS = {
@@ -334,7 +332,7 @@ RENTABLE_EDIT_TITLE = "Edit thing"
 RENTABLE_DELETE_TITLE = "Delete thing"
 RENTABLE_BACK = "Back to things to rent"
 RENTABLE_INTRO = (
-    "Spaces, vehicles and tools members rent. Rentals of a vehicle can say where "
+    "Vehicles and tools members rent. Rentals of a vehicle can say where "
     "the member is going, so others can ask for an errand or come along."
 )
 RENTABLE_NOTE = (
@@ -351,7 +349,6 @@ RENTABLE_DONE = {
 }
 RENTABLE_TYPES = {"space": "Space", "vehicle": "Vehicle", "tool": "Tool"}
 RENTABLE_TYPE_HELP = {
-    "space": "Space: a room or area, e.g. the theatre",
     "vehicle": "Vehicle: rentals can say where to, e.g. the car",
     "tool": "Tool: something to borrow, e.g. the saw",
 }
@@ -385,11 +382,6 @@ PLACES_NO_SPOTS = "None"
 PLACES_NO_BEDS = "No beds."
 PLACES_ADD_BED = "Add a bed"
 PLACES_NO_SPACES = "No spaces yet. Add the rooms with beds and the meadows for tents and vans."
-PLACES_RENTED_SPACE = "Also rented: its name is changed under Things to rent."
-PLACES_RENTED_SPACE_LOCKED = (
-    "This space can also be rented, so its name and description are changed under "
-    "Things to rent. Here you set its beds and spots."
-)
 PLACES_NEW_SPACE = "Add a space"
 PLACES_EDIT_SPACE = "Edit {name}"
 PLACES_NEW_BED = "Add a bed to {space}"
@@ -430,7 +422,6 @@ PLACES_DONE = {
 PLACES_SPACE_NAME_TAKEN = "There is already a space called {name}"
 PLACES_BED_NAME_TAKEN = "{space} already has a bed called {name}"
 PLACES_TENT_NAME_TAKEN = "There is already a tent called {name}"
-PLACES_SPACE_IS_RENTED = "{name} can also be rented: archive or restore it under Things to rent"
 PLACES_SPACE_ARCHIVED = "{name} is archived: restore it first"
 PLACES_HAS_HISTORY = "Someone has slept in {name}: archive it instead"
 PLACES_DELETE_TITLE = "Delete a place"
@@ -469,9 +460,7 @@ BOOKING_NOT_ALLOWED = "your role does not include booking a stay"
 BOOKING_NOT_FOR_OTHERS = "your role does not include booking for someone else"
 BOOKING_NOT_CONFIRMER = "your role does not include confirming bookings"
 BOOKING_ONLY_YOURS = "only the person who booked it, or the board, can do that"
-BOOKING_ONE_PERSON = "a booking is for one member or for people from outside, not both"
 BOOKING_MEMBER_DEACTIVATED = "that membership is deactivated"
-BOOKING_EXTERNAL_ARCHIVED = "that contact is archived"
 BOOKING_LEAVE_BEFORE_ARRIVAL = "the day of leaving has to be after the day of arriving"
 BOOKING_IN_THE_PAST = "those days are already over"
 BOOKING_TOO_FAR = "stays can be booked at most two years ahead"

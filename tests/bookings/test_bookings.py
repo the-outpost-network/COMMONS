@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from tests.conftest import SERVER, sign_in
 
 from app.base import members
-from app.base.models import ConfigKV, DecisionLog, External
+from app.base.models import ConfigKV, DecisionLog
 from app.bookings import bookings, places, upkeep
 from app.bookings.bookings import Place, Stay
 from app.bookings.models import Booking, Tent, Van
@@ -349,7 +349,7 @@ def test_a_change_is_checked_like_a_booking(db, people, site):
 # --- booking for others --------------------------------------------------------------
 
 
-def test_the_board_books_for_a_member_and_for_people_from_outside(db, people, site):
+def test_the_board_books_for_other_members(db, people, site):
     with pytest.raises(bookings.NotAllowed, match="booking for someone else"):
         bookings.book(
             db, people["tom"], stay(1, 2, in_bed(site["single"])),
@@ -360,18 +360,15 @@ def test_the_board_books_for_a_member_and_for_people_from_outside(db, people, si
         member=people["nora"],
     )  # fmt: skip
     assert (for_nora.user_id, for_nora.created_by) == (people["nora"].id, people["bea"].id)
-    group = External(name="Choir from Lund", phone="+46 70 000 00 00")
-    db.add(group)
-    db.flush()
     choir = bookings.book(
         db, people["bea"],
         stay(1, 3, in_bed(site["double"], 2), Place(4, tent=site["bell"], space=site["meadow"])),
-        external=group,
+        member=people["tom"],
     )  # fmt: skip
     bookings.confirm(db, people["bea"], for_nora)
     bookings.confirm(db, people["bea"], choir)
     db.commit()
-    assert (choir.user_id, choir.people) == (None, 6)
+    assert (choir.user_id, choir.people) == (people["tom"].id, 6)
     assert nights(db, 1, 2) == [7, 6]
 
 
@@ -391,16 +388,13 @@ def test_once_someone_arrived_or_left_the_real_days_count(db, people, site):
 
 
 def test_old_names_are_removed_and_the_counts_stay(db, people, site):
-    group = External(name="Choir from Lund", email="choir@example.org")
-    db.add(group)
-    db.flush()
     noras = bookings.book(
         db, people["nora"], stay(1, 3, in_bed(site["single"]), note="with my dog")
     )
     van = own(db, people["tom"], Van, name="Bulli", capacity=2)
     toms = bookings.book(db, people["tom"], stay(1, 3, Place(2, van=van, space=site["meadow"])))
-    choir = bookings.book(db, people["bea"], stay(1, 2, in_bed(site["double"], 2)), external=group)
-    for b in (noras, toms, choir):
+    beas = bookings.book(db, people["bea"], stay(1, 2, in_bed(site["double"], 2)))
+    for b in (noras, toms, beas):
         bookings.confirm(db, people["bea"], b)
     db.commit()
     counted = nights(db, 1, 2)
@@ -411,12 +405,11 @@ def test_old_names_are_removed_and_the_counts_stay(db, people, site):
     db.commit()
 
     for b in db.scalars(select(Booking)):
-        assert (b.user_id, b.external_id, b.note, b.confirmed_by, b.created_by) == (None,) * 5
+        assert (b.user_id, b.note, b.confirmed_by, b.created_by) == (None,) * 4
         assert b.names_removed_at is not None
     assert [(p.van_id, p.space_id) for p in db.get(Booking, toms.id).places] == [
         (None, site["meadow"].id)
     ]
-    assert db.scalar(select(External.id)) is None
     assert nights(db, 1, 2) == counted == [5, 3]
     assert bookings.remove_old_names(db, later) == 0
 

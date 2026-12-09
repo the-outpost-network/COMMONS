@@ -35,7 +35,6 @@ from app.voting import governance
 ROOT = Path(__file__).resolve().parents[1]
 CASES = yaml.safe_load((ROOT / "tests/conversations.yaml").read_text())
 THINGS = {
-    "space": ("Theatre", "Workshop", "Sauna", "Guest room", "Big kitchen", "Greenhouse"),
     "vehicle": ("Van", "Car", "Trailer", "Cargo bike"),
     "tool": ("Saw", "Chainsaw", "Wood splitter", "Lawn mower", "Ladder", "Drill"),
 }
@@ -107,7 +106,7 @@ def world(db, log_signer):
     )  # fmt: skip
     evening = datetime.combine(now.date() + timedelta(days=5), time(17), UTC)
     cal.rent(
-        db, people["Adrian"], things["Theatre"], evening, evening + timedelta(hours=2),
+        db, people["Adrian"], things["Trailer"], evening, evening + timedelta(hours=2),
         channel="web",
     )  # fmt: skip
     vote = governance.open_proposal(
