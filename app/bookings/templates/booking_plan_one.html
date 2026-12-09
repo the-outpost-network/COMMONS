@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block content %}
+  <section class="page-head"><div>
+    <a class="back" href="/planning?start={{ b.arrives_on.isoformat() }}">{{ en.PLAN_TITLE }}</a>
+    <h1 class="page-title">{{ en.PLAN_ONE_TITLE.format(name=who(b.member) if b.member else en.PLAN_SOMEONE) }}</h1>
+  </div></section>
+  {% if error %}<div class="alert-box" role="alert"><span aria-hidden="true">!</span><span>{{ error }}</span></div>{% endif %}
+
+  <section class="card" aria-label="{{ en.PLAN_ONE_TITLE.format(name=who(b.member) if b.member else en.PLAN_SOMEONE) }}">
+    <p><strong>{{ en.BOOKINGS_DAYS.format(arrives=b.arrives_on, leaves=b.leaves_on) }}</strong>
+      <span class="small muted">{{ count(nights, en.BOOKINGS_ONE_NIGHT, en.BOOKINGS_N_NIGHTS) }} · {{ count(b.people, en.BOOKINGS_ONE_PERSON, en.BOOKINGS_N_PEOPLE) }}</span></p>
+    <p>{{ where }}</p>
+    {% if b.note %}<p><span class="muted">{{ en.PLAN_NOTE }}:</span> {{ b.note }}</p>{% endif %}
+    <p><span class="tag">{% if b.cancelled_at %}{{ en.BOOKING_STATE["cancelled"] }}{% elif b.declined_at %}{{ en.BOOKING_STATE_DECLINED.format(reason=b.decline_reason or "") }}{% elif b.confirmed_at %}{{ en.BOOKING_STATE["confirmed"] }}{% else %}{{ en.BOOKING_STATE["requested"] }}{% endif %}</span></p>
+    {% if is_request and is_open %}
+    <div class="actions">
+      <form method="post" action="/planning/{{ b.id }}/confirm">
+        <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+        <button class="btn" type="submit">{{ en.PLAN_CONFIRM }}</button>
+      </form>
+    </div>
+    <form class="form" method="post" action="/planning/{{ b.id }}/decline">
+      <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+      <div class="field"><label for="reason">{{ en.PLAN_REASON }}</label>
+        <input class="inp" id="reason" name="reason" maxlength="200" required autocomplete="off">
+        <span class="hint">{{ en.PLAN_REASON_HINT }}</span></div>
+      <div class="actions"><button class="btn danger" type="submit">{{ en.PLAN_DECLINE }}</button></div>
+    </form>
+    {% endif %}
+  </section>
+
+  {% if may_move %}
+  <section class="card" aria-labelledby="h-move">
+    <div class="sect-h"><h2 id="h-move">{{ en.PLAN_MOVE }}</h2></div>
+    {% if options %}
+    <p class="muted">{{ en.PLAN_MOVE_INTRO.format(name=who(b.member)) }}</p>
+    <form class="form" method="post" action="/planning/{{ b.id }}/move" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+      <fieldset class="choices stacked">
+        <legend class="sr">{{ en.PLAN_MOVE }}</legend>
+        {% for o in options %}<label><input type="radio" name="place" value="{{ o.key }}" required> {{ o.label }}</label>{% endfor %}
+      </fieldset>
+      <div class="actions"><button class="btn secondary" type="submit">{{ en.PLAN_MOVE_BUTTON }}</button></div>
+    </form>
+    {% else %}<span class="empty">{{ en.PLAN_NOTHING_TO_MOVE_TO }}</span>{% endif %}
+  </section>
+  {% endif %}
+{% endblock %}

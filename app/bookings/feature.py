@@ -10,7 +10,15 @@ from fastapi import FastAPI
 
 from app.base.features import Feature, NavLink
 from app.base.permissions import MANAGE_SETTINGS
-from app.bookings import admin_places, booking_page, chat, permissions, upkeep
+from app.bookings import (
+    admin_places,
+    booking_page,
+    chat,
+    messages,
+    permissions,
+    plan_page,
+    upkeep,
+)
 from app.i18n import en
 
 
@@ -29,7 +37,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 FEATURE = Feature(
     name="bookings",
-    routers=(admin_places.router, booking_page.router),
+    routers=(admin_places.router, booking_page.router, plan_page.router),
     nav=(NavLink("/bookings", en.BOOKINGS_NAV, "bookings", 15),),
     settings=(NavLink("/admin/places", en.PLACES_TITLE, "places", 25, MANAGE_SETTINGS),),
     lifespan=_lifespan,
@@ -37,5 +45,6 @@ FEATURE = Feature(
         "permissions": permissions.PERMISSIONS,
         "member_export": upkeep.export,
         "chat": chat.CHAT,
+        "messages": messages.MESSAGES,
     },
 )

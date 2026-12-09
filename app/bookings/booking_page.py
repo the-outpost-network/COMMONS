@@ -22,11 +22,12 @@ from app.base.auth import DB, CsrfChecked, CurrentSession, SignedIn
 from app.base.models import User
 from app.bookings import bookings, finding, places
 from app.bookings.models import MOST_PEOPLE, Booking
-from app.bookings.permissions import CONFIRM_BOOKINGS
+from app.bookings.permissions import BOOK_FOR_OTHERS, CONFIRM_BOOKINGS
 from app.i18n import en
 
 router = APIRouter(prefix="/bookings")
 HOME = "/bookings"
+PLANNING = "/planning"
 TEXT_MAX = 300
 
 
@@ -38,19 +39,19 @@ def _render(request: Request, current: CurrentSession, template: str, status=200
             "current": current,
             "nav": "bookings",
             "who": members.member_name,
-            "count": _count,
+            "count": counted,
             **context,
         },
         status_code=status,
     )
 
 
-def _count(n: int, one: str, many: str) -> str:
+def counted(n: int, one: str, many: str) -> str:
     """ "1 night", "3 nights"."""
     return one if n == 1 else many.format(n=n)
 
 
-def _sentence(message: str) -> str:
+def as_sentence(message: str) -> str:
     return message[:1].upper() + message[1:] + ("" if message.endswith(".") else ".")
 
 
@@ -75,8 +76,22 @@ def _booking(db: DB, booking_id: int, member: User) -> Booking:
     if booking is None:
         raise HTTPException(status_code=404)
     if booking.user_id != member.id:
-        raise HTTPException(status_code=403, detail=_sentence(en.BOOKING_ONLY_YOURS))
+        raise HTTPException(status_code=403, detail=as_sentence(en.BOOKING_ONLY_YOURS))
     return booking
+
+
+def for_whom(db: DB, current: CurrentSession, raw: str | None) -> User:
+    """The member a stay is booked for: the signed-in one, or with the right to,
+    another active member."""
+    raw = (raw or "").strip()
+    if not raw or raw == str(current.member.id):
+        return current.member
+    if not current.member.may(BOOK_FOR_OTHERS):
+        raise HTTPException(status_code=403, detail=as_sentence(en.BOOKING_NOT_FOR_OTHERS))
+    member = members.get(db, int(raw)) if raw.isdigit() else None
+    if member is None or not member.is_active:
+        raise HTTPException(status_code=404)
+    return member
 
 
 def _state(booking: Booking) -> tuple[str, str]:
@@ -128,6 +143,7 @@ def my_bookings(request: Request, db: DB, current: SignedIn, done: str | None = 
         form={"arrives": "", "leaves": "", "people": "1"},
         today=today,
         done=en.BOOKING_DONE.get(done or ""),
+        waiting=len(bookings.requests(db)) if current.member.may(CONFIRM_BOOKINGS) else None,
     )
 
 
@@ -136,7 +152,7 @@ def my_bookings(request: Request, db: DB, current: SignedIn, done: str | None = 
 
 def _choose(
     request, db, current, *, arrives, leaves, people, booking=None, error=None, status=200,
-    note=None, chosen="", share=False,
+    note=None, chosen="", share=False, member=None,
 ) -> Response:  # fmt: skip
     a, l_, n = _day(arrives), _day(leaves), _people(people)
     form = {"arrives": arrives or "", "leaves": leaves or "", "people": people or "1"}
@@ -146,10 +162,10 @@ def _choose(
     elif n is None:
         problem = en.BOOKING_PICK_PEOPLE.format(most=MOST_PEOPLE)
     elif l_ <= a:
-        problem = _sentence(en.BOOKING_LEAVE_BEFORE_ARRIVAL)
+        problem = as_sentence(en.BOOKING_LEAVE_BEFORE_ARRIVAL)
     elif l_ <= bookings.today(db) or (booking is None and a < bookings.today(db)):
-        problem = _sentence(en.BOOKING_IN_THE_PAST)
-    member = current.member
+        problem = as_sentence(en.BOOKING_IN_THE_PAST)
+    member = member or current.member
     options, nearest, shared = [], None, []
     if problem is None:
         options = finding.options(db, member, a, l_, n, without=booking)
@@ -177,7 +193,9 @@ def _choose(
         arrives_on=a,
         leaves_on=l_,
         people=n,
-        camping=bool(places.camping_spaces(db)),
+        camping=bool(places.camping_spaces(db)) and member.id == current.member.id,
+        member=member,
+        for_other=member.id != current.member.id,
         note=booking.note if note is None and booking is not None else (note or ""),
         chosen=chosen,
         share=share,
@@ -190,9 +208,14 @@ def _choose(
 def choose_place(
     request: Request, db: DB, current: SignedIn,
     arrives: str | None = None, leaves: str | None = None, people: str | None = None,
+    member: str | None = None,
 ) -> Response:  # fmt: skip
-    """The places free on every night for these days and people."""
-    return _choose(request, db, current, arrives=arrives, leaves=leaves, people=people)
+    """The places free on every night for these days and people; with the right to,
+    for another member (`member`)."""
+    return _choose(
+        request, db, current, arrives=arrives, leaves=leaves, people=people,
+        member=for_whom(db, current, member),
+    )  # fmt: skip
 
 
 async def _form(request: Request) -> dict[str, str]:
@@ -200,7 +223,7 @@ async def _form(request: Request) -> dict[str, str]:
     return {
         k: (v[:TEXT_MAX] if isinstance(v, str) else "")
         for k in ("arrives", "leaves", "people", "place", "note", "share", "kind", "name",
-                  "capacity", "spots_needed")
+                  "capacity", "spots_needed", "member")
         for v in [raw.get(k, "")]
     }  # fmt: skip
 
@@ -230,22 +253,25 @@ def _stay(db, member, form, booking=None) -> bookings.Stay:
 
 @router.post("")
 async def book(request: Request, db: DB, current: CsrfChecked) -> Response:
-    """Book the chosen place as the signed-in member."""
+    """Book the chosen place for the signed-in member, or another one (`member`)."""
     form = await _form(request)
+    member = for_whom(db, current, form["member"])
     try:
-        bookings.book(db, current.member, _stay(db, current.member, form))
+        bookings.book(db, current.member, _stay(db, member, form), member=member)
     except bookings.NotAllowed as e:
         db.rollback()
-        raise HTTPException(status_code=403, detail=_sentence(str(e))) from None
+        raise HTTPException(status_code=403, detail=as_sentence(str(e))) from None
     except bookings.BookingError as e:
         db.rollback()
         return _choose(
             request, db, current, arrives=form["arrives"], leaves=form["leaves"],
-            people=form["people"], error=_sentence(str(e)), status=409
+            people=form["people"], error=as_sentence(str(e)), status=409
             if isinstance(e, bookings.Taken) else 400, note=form["note"], chosen=form["place"],
-            share=form["share"] == "on",
+            share=form["share"] == "on", member=member,
         )  # fmt: skip
     db.commit()
+    if member.id != current.member.id:
+        return RedirectResponse(f"{PLANNING}?done=booked_for", status_code=303)
     done = "requested" if bookings.settings(db).needs_confirmation else "booked"
     return RedirectResponse(f"{HOME}?done={done}", status_code=303)
 
@@ -268,7 +294,7 @@ async def add_own(request: Request, db: DB, current: CsrfChecked) -> Response:
         message = str(e) if isinstance(e, places.PlacesError) else en.BOOKING_OWN_BAD
         return _choose(
             request, db, current, arrives=form["arrives"], leaves=form["leaves"],
-            people=form["people"], error=_sentence(message), status=400,
+            people=form["people"], error=as_sentence(message), status=400,
         )  # fmt: skip
     db.commit()
     return RedirectResponse(f"{HOME}/new?{back}#places", status_code=303)
@@ -305,13 +331,13 @@ async def change(request: Request, db: DB, current: CsrfChecked, booking_id: int
         )
     except bookings.NotAllowed as e:
         db.rollback()
-        raise HTTPException(status_code=403, detail=_sentence(str(e))) from None
+        raise HTTPException(status_code=403, detail=as_sentence(str(e))) from None
     except bookings.BookingError as e:
         db.rollback()
         return _choose(
             request, db, current, booking=_booking(db, booking_id, current.member),
             arrives=form["arrives"], leaves=form["leaves"], people=form["people"],
-            error=_sentence(str(e)), status=409 if isinstance(e, bookings.Taken) else 400,
+            error=as_sentence(str(e)), status=409 if isinstance(e, bookings.Taken) else 400,
             note=form["note"], chosen=form["place"], share=form["share"] == "on",
         )  # fmt: skip
     db.commit()
@@ -338,7 +364,7 @@ def cancel(request: Request, db: DB, current: CsrfChecked, booking_id: int) -> R
         bookings.cancel(db, current.member, booking)
     except bookings.NotAllowed as e:
         db.rollback()
-        raise HTTPException(status_code=403, detail=_sentence(str(e))) from None
+        raise HTTPException(status_code=403, detail=as_sentence(str(e))) from None
     except bookings.BookingError:
         db.rollback()
         return RedirectResponse(HOME, status_code=303)

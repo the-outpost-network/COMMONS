@@ -15,7 +15,9 @@
   </table></div>
 {% endmacro %}
 {% block content %}
-  <section class="page-head"><div><h1 class="page-title">{{ en.BOOKINGS_TITLE }}</h1></div></section>
+  <section class="page-head"><div><h1 class="page-title">{{ en.BOOKINGS_TITLE }}</h1></div>
+    {% if waiting is not none %}<a class="btn secondary" href="/planning">{{ en.PLAN_TITLE }}{% if waiting %} <span class="tag">{{ en.PLAN_WAITING.format(n=waiting) }}</span>{% endif %}</a>{% endif %}
+  </section>
   {% if done %}<div class="ok-box" role="status">{{ done }}</div>{% endif %}
   <section class="card" aria-labelledby="h-new">
     <div class="sect-h"><h2 id="h-new">{{ en.BOOKINGS_NEW }}</h2></div>
