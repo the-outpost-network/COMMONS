@@ -1,4 +1,4 @@
-"""Rentals: renting spaces, vehicles and tools."""
+"""Rentals: renting vehicles and tools."""
 
 from __future__ import annotations
 

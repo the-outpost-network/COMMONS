@@ -78,12 +78,11 @@ DEFAULT_CAST = (
 )
 # One generic thing for each type the community file has none of.
 FALLBACK_THINGS = {
-    "space": {"name": "Meeting room", "type": "space"},
     "vehicle": {"name": "Shared car", "type": "vehicle"},
     "tool": {"name": "Ladder", "type": "tool"},
 }
-RENTAL_NOTES = {"space": "group meeting", "vehicle": "weekly shop", "tool": "small repairs"}
-RENTAL_HOURS = {"space": 3, "vehicle": 4, "tool": 4}
+RENTAL_NOTES = {"vehicle": "weekly shop", "tool": "small repairs"}
+RENTAL_HOURS = {"vehicle": 4, "tool": 4}
 
 # Days are counted back from the demo day (-1 is yesterday), `hour` is local time.
 # `ballots` has one character per member, in cast order (repeated for a longer
@@ -285,9 +284,8 @@ def _seed_rentals(d: _Demo, things: list[Rentable]) -> None:
     for index, thing in enumerate(things):
         starts = d.at(-3 + index % 2, 10)
         member, rental = d.rent(thing, starts, starts - timedelta(days=1))
-        if thing.type != "space":
-            ends = rental.ends_at or starts + timedelta(hours=RENTAL_HOURS[thing.type])
-            calendar.return_item(d.db, member, rental, now=ends - timedelta(minutes=30))
+        ends = rental.ends_at or starts + timedelta(hours=RENTAL_HOURS[thing.type])
+        calendar.return_item(d.db, member, rental, now=ends - timedelta(minutes=30))
         if thing.type not in ahead:
             ahead.add(thing.type)
             d.rent(thing, d.at(1, 14), d.at(-1, 9))
@@ -385,7 +383,7 @@ def _seed_votes(d: _Demo, signer: decision_log.Signer) -> int:
 
 def demo_config(config: community.CommunityFile) -> community.CommunityFile:
     """The community's file, plus a generic thing for each type it has none of."""
-    types = {thing.type for thing in rental_file.all_things(config)}
+    types = {thing.type for thing in rental_file.things(config)}
     extra = [ThingSpec(**spec) for kind, spec in FALLBACK_THINGS.items() if kind not in types]
     return config.model_copy(update={"rentable": [*config.rentable, *extra]})
 

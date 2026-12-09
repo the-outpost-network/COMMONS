@@ -15,7 +15,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from tests.conftest import SERVER, sign_in
 
-from app.base import audit, members
+from app.base import audit, community, members
 from app.base.models import DecisionLog, Space
 from app.bookings import places
 from app.bookings.models import Bed, Tent, Van
@@ -110,25 +110,23 @@ def test_an_archived_space_takes_no_new_beds(db, school):
     assert places.create_bed(db, school, places.BedSpec(name="Cot", capacity=1)).space is school
 
 
-def test_a_rented_space_keeps_its_name_from_things_to_rent(db):
-    theatre = rentables.create(db, rentables.ThingSpec(name="Theatre", type="space"))
-    space = db.scalar(select(Space).where(Space.slug == theatre.slug))
-    places.update_space(
-        db, space, places.SpaceSpec(name="Renamed", description="x", camping_spots=3)
+def test_a_space_that_was_rented_is_changed_here_like_any_other(db):
+    sauna = Space(
+        slug="sauna", name="Sauna", rentable=True, property_id=community.main_property(db).id
     )
-    assert (space.name, space.description, space.camping_spots) == ("Theatre", "", 3)
-    with pytest.raises(places.PlacesError, match="under Things to rent"):
-        places.archive_space(db, space)
-    # A change under Things to rent keeps the spots set here.
-    rentables.update(db, theatre, rentables.ThingSpec(name="Big theatre", type="space"))
-    assert (space.name, space.camping_spots) == ("Big theatre", 3)
+    db.add(sauna)
+    db.flush()
+    places.update_space(
+        db, sauna, places.SpaceSpec(name="Lake sauna", description="x", camping_spots=3)
+    )
+    assert (sauna.name, sauna.description, sauna.camping_spots) == ("Lake sauna", "x", 3)
+    places.archive_space(db, sauna)
+    assert sauna.archived_at is not None
 
 
-def test_a_new_thing_to_rent_never_takes_over_a_space_added_here(db, school):
-    thing = rentables.create(db, rentables.ThingSpec(name="School", type="space"))
+def test_a_new_thing_to_rent_never_takes_a_space_id(db, school):
+    thing = rentables.create(db, rentables.ThingSpec(name="School", type="tool"))
     assert thing.slug == "school-2"
-    db.refresh(school)
-    assert (school.rentable, school.name) == (False, "School")
 
 
 def test_the_database_refuses_impossible_places(db, school):
@@ -256,24 +254,6 @@ def test_edit_logs_old_and_new_and_no_change_logs_nothing(admin, db, school, bun
         "Changed the bed Bunk 1: sleeps",
         "Changed the tent Bell: name",
     ]
-
-
-def test_a_rented_space_shows_its_name_without_a_field(admin, db):
-    rentables.create(db, rentables.ThingSpec(name="Theatre", type="space"))
-    db.commit()
-    space = db.scalar(select(Space).where(Space.slug == "theatre"))
-    page = admin.get(f"/admin/places/spaces/{space.id}/edit").text
-    assert "changed under Things to rent" in page
-    assert 'name="name"' not in page
-    r = post(
-        admin,
-        f"/admin/places/spaces/{space.id}",
-        {"name": "Hacked", "camping_spots": "2", "parking_spots": "0"},
-    )
-    assert r.status_code == 303
-    db.refresh(space)
-    assert (space.name, space.camping_spots) == ("Theatre", 2)
-    assert post(admin, f"/admin/places/spaces/{space.id}/archive").status_code == 409
 
 
 def test_archive_restore_delete_are_logged(admin, db, school, bunk, bell):

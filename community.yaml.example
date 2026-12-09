@@ -48,17 +48,15 @@ resource_categories:
     forecast_horizon_days: 60     # DRAFT
     aliases: [wood, logs, woodshed]               # DRAFT
 
-# Things members rent (spaces, vehicles, tools). Seeded once; after that admins manage them under
-# Community settings -> Things to rent.
-#   type:     "space" (theatre, workshop), "vehicle" (the car: a rental can say
-#             where to) or "tool" (the saw)
+# Things members rent (vehicles and tools). Seeded once; after that admins manage them under
+# Community settings -> Things to rent. Spaces are not rented: add them under
+# Community settings -> Places to sleep.
+#   type:     "vehicle" (the car: a rental can say where to) or "tool" (the saw)
 #   location: where it is (optional)
-# The id is made from the name. (An older file's `spaces:` list still works:
-# each entry becomes a thing of type "space", and the older names `bookable:`
-# and `bookings:` are still read.)
+# The id is made from the name. (An older file still works: an entry of type
+# "space" or a `spaces:` list adds a space, and the older names `bookable:` and
+# `bookings:` are still read.)
 rentable:                    # DRAFT
-  - {name: Theatre, type: space}
-  - {name: Workshop, type: space}
   - {name: Car, type: vehicle, location: the barn}
   - {name: Saw, type: tool, location: the workshop}
 

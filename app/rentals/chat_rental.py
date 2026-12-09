@@ -1,7 +1,7 @@
 """Rentals from chat: what the rental tools do (app/rentals/chat.py).
 
 Everything the web calendar can do with a member's own rentals works here too, for
-spaces, vehicles and tools alike: rent a thing now or later, until an end or for the
+vehicles and tools alike: rent a thing now or later, until an end or for the
 community's rental length, with a note and, for a vehicle, where to; ask who has a thing
 or had it last; give a thing back early, change until when one has it, cancel a rental.
 

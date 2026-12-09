@@ -1,0 +1,16 @@
+{% extends "settings_base.html" %}
+{% block settings %}
+  <section class="card" aria-label="{{ title }}">
+    <h2>{{ title }}</h2>
+    <p>{{ en.PLACES_ARCHIVE_UPCOMING }}</p>
+    <ul>{% for line in upcoming %}<li>{{ line }}</li>{% endfor %}</ul>
+    <div class="actions">
+      <form method="post" action="{{ action }}/archive">
+        <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+        <input type="hidden" name="anyway" value="yes">
+        <button class="btn" type="submit">{{ en.PLACES_ARCHIVE_YES }}</button>
+      </form>
+      <a class="btn secondary" href="/admin/places">Cancel</a>
+    </div>
+  </section>
+{% endblock %}

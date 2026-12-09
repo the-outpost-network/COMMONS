@@ -11,8 +11,8 @@ from sqlalchemy.exc import DBAPIError, IntegrityError, StatementError
 
 from app.base import community, members
 from app.base.db import make_engine, make_sessionmaker, upgrade_database
-from app.base.models import Community, ConfigKV, Role, User, UserRole
-from app.rentals.models import Rental
+from app.base.models import Community, ConfigKV, Role, User, UserRole, utcnow
+from app.rentals.models import Rentable, Rental
 
 # The identity tables as they were before Alembic and before `member` became `user`.
 LEGACY_IDENTITY = """
@@ -107,9 +107,11 @@ def test_foreign_keys_enforced(file_db):
 
 def test_the_built_in_roles_start_with_what_they_could_do_before(file_db):
     rights = {r.slug: {p.permission for p in r.permissions} for r in file_db.query(Role)}
-    assert rights["member"] == {"log", "rent", "propose", "vote"}
-    assert rights["board"] == rights["member"] | {"cancel_votes"}
-    assert rights["visitor"] == {"log", "rent"}
+    assert rights["member"] == {"log", "rent", "propose", "vote", "book"}
+    assert rights["board"] == rights["member"] | {
+        "cancel_votes", "confirm_bookings", "book_for_others",
+    }  # fmt: skip
+    assert rights["visitor"] == {"log", "rent", "book"}
     assert rights["admin"] > rights["board"]
     assert {"manage_members", "manage_settings"} <= rights["admin"]
 
@@ -267,7 +269,7 @@ def test_migrations_adopt_a_database_built_before_alembic(pg_engine):
 
     with pg_engine.connect() as connection:
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            "0021_rental_ends_at_end_time"
+            "0023_vehicles_and_tools"
         )
         assert connection.execute(text("SELECT name FROM community")).scalar_one() == "The Outpost"
         assert connection.execute(text("SELECT amount FROM resource_entry")).scalar_one() == 2400
@@ -294,7 +296,6 @@ def test_resource_migration_rejects_partial_schema(pg_engine):
 def test_the_base_tables_migration_keeps_people_roles_place_and_record(clean_db, log_signer):
     """Down to the member tables and up again: same people, roles, place; the record verifies."""
     from app.base import decision_log
-    from app.rentals import rentables
 
     with make_sessionmaker(clean_db)() as db:
         ada = members.add_member(db, "@ada:x.test", "Ada", ("admin",), signer=log_signer)
@@ -302,7 +303,8 @@ def test_the_base_tables_migration_keeps_people_roles_place_and_record(clean_db,
         members.grant_role(db, nora, "board", ada.id, signer=log_signer, channel="web")
         db.add(Community(name="The Outpost"))
         community.main_property(db).timezone = "Europe/Stockholm"
-        rentables.create(db, rentables.ThingSpec(name="Hall", type="space"))
+        # A space rented before spaces were no longer rented.
+        db.add(Rentable(slug="hall", name="Hall", type="space", archived_at=utcnow()))
         db.commit()
         head = decision_log.verify_db(db)
     assert head.ok
@@ -345,14 +347,13 @@ def test_the_rentals_migration_renames_and_keeps_everything(clean_db, log_signer
 
     from app.badges.models import BadgeRule
     from app.base import decision_log
-    from app.base.models import utcnow
     from app.notifications.models import EventFeed
     from app.rentals import rentables, rentals
 
     with make_sessionmaker(clean_db)() as db:
         ada = members.add_member(db, "@ada:x.test", "Ada", ("admin",), signer=log_signer)
         nora = members.add_member(db, "@nora:x.test", "Nora", signer=log_signer)
-        hall = rentables.create(db, rentables.ThingSpec(name="Hall", type="space"))
+        hall = rentables.create(db, rentables.ThingSpec(name="Hall", type="tool"))
         db.add(ConfigKV(key="rentals", value_json={"open_rental_hours": 5}))
         db.add(
             BadgeRule(slug="kept", name="Kept", rule_json={"count": "rentals_honoured", "min": 1})
@@ -414,6 +415,64 @@ def test_the_places_migration_adds_and_removes_only_its_tables(clean_db):
     assert tables() == set()
     _upgrade_to(clean_db, "head")
     assert tables() == {"bed", "tent", "van"}
+
+
+def test_the_bookings_migration_adds_its_tables_and_rights_and_takes_them_away(clean_db):
+    def state() -> tuple[set[str], set[tuple[str, str]]]:
+        with clean_db.connect() as connection:
+            tables = connection.execute(
+                text(
+                    "SELECT tablename FROM pg_tables"
+                    " WHERE tablename IN ('booking', 'booking_place')"
+                )
+            )
+            rights = connection.execute(
+                text(
+                    "SELECT role.slug, permission FROM role_permission JOIN role"
+                    " ON role.id = role_id WHERE permission LIKE '%book%'"
+                )
+            )
+            return set(tables.scalars()), {tuple(r) for r in rights}
+
+    after = state()
+    assert after[0] == {"booking", "booking_place"}
+    assert ("visitor", "book") in after[1]
+    assert ("board", "confirm_bookings") in after[1]
+    assert ("member", "confirm_bookings") not in after[1]
+    _downgrade_to(clean_db, "0021_rental_ends_at_end_time")
+    assert state() == (set(), set())
+    _upgrade_to(clean_db, "head")
+    assert state() == after
+
+
+def test_rented_spaces_are_archived_and_outside_contacts_go(clean_db):
+    """Up from 0022: a rented space is archived with its rental, a car stays."""
+    _downgrade_to(clean_db, "0022_bookings")
+    with clean_db.begin() as connection:
+        connection.exec_driver_sql(
+            "INSERT INTO \"user\" (id, matrix_user_id, created_at) VALUES (1, '@ana:x.test', now())"
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO rentable (id, slug, name, type, description, position, created_at)"
+            " VALUES (1, 'hall', 'Hall', 'space', '', 1, now()),"
+            " (2, 'car', 'Car', 'vehicle', '', 2, now())"
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO rental (rentable_id, user_id, starts_at, ends_at, blocks_until,"
+            " channel, created_at) VALUES (1, 1, now(), now() + interval '1 hour',"
+            " now() + interval '1 hour', 'web', now())"
+        )
+    _upgrade_to(clean_db, "head")
+    with clean_db.connect() as connection:
+        archived = connection.execute(
+            text("SELECT slug, archived_at IS NOT NULL FROM rentable ORDER BY id")
+        ).all()
+        rentals = connection.execute(text("SELECT count(*) FROM rental")).scalar_one()
+        external = connection.execute(text("SELECT to_regclass('external')")).scalar_one()
+    assert archived == [("hall", True), ("car", False)]
+    assert (rentals, external) == (1, None)
+    with pytest.raises(IntegrityError, match="ck_rentable_type"), clean_db.begin() as connection:
+        connection.exec_driver_sql("UPDATE rentable SET archived_at = NULL WHERE slug = 'hall'")
 
 
 def test_the_guards_name_the_user_table_after_the_migration(clean_db):

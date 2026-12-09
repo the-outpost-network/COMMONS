@@ -32,17 +32,17 @@ ROOM = f"!dm:{SERVER}"
 AUTH = {"Authorization": f"Bearer {INTERNAL_TOKEN}"}
 GUIDE = [
     {"title": "Dishwasher", "text": "Clean dishes go into the living room cupboard."},
-    {"title": "Quiet hours", "text": "Quiet from 22:00 to 7:00, also in the workshop."},
+    {"title": "Quiet hours", "text": "Quiet from 22:00 to 7:00, also in the drill."},
 ]
 
 
 @pytest.fixture
 def world(db, nora, log_signer):
-    """Nora writes. Ana has the theatre in 3 days, the saw now, a water entry and a vote."""
+    """Nora writes. Ana has the ladder in 3 days, the saw now, a water entry and a vote."""
     db.add(ConfigKV(key="voting", value_json=VOTING))
     ana = members.add_member(db, ANA, "Ana", signer=log_signer)
     members.add_member(db, f"@frida:{SERVER}", "Frida", signer=log_signer)  # the vote stays open
-    for name, type_ in (("Theatre", "space"), ("Car", "vehicle"), ("Saw", "tool")):
+    for name, type_ in (("Ladder", "tool"), ("Car", "vehicle"), ("Saw", "tool")):
         rentables.create(db, rentables.ThingSpec(name=name, type=type_))
     water = categories.create(
         db, CategorySpec(slug="water", name="Water", unit="l", kind="stock", capacity=3000)
@@ -51,7 +51,7 @@ def world(db, nora, log_signer):
     db.flush()
     things = {t.slug: t for t in rentables.list_active(db)}
     start = datetime.combine(utcnow().date() + timedelta(days=3), time(18), UTC)
-    theatre = cal.rent(db, ana, things["theatre"], start, start + timedelta(hours=3), channel="web")
+    ladder = cal.rent(db, ana, things["ladder"], start, start + timedelta(hours=3), channel="web")
     saw = cal.rent(db, ana, things["saw"], utcnow(), None, channel="web")
     entry = ledger.add_entry(
         db, ana, water, "use", 50, channel="web", now=utcnow() - timedelta(minutes=2)
@@ -62,7 +62,7 @@ def world(db, nora, log_signer):
     )  # fmt: skip
     governance.cast_vote(db, ana, vote.id, vote.options[0].id, signer=log_signer, channel="web")
     db.commit()
-    return {"ana": ana, "theatre": theatre, "saw": saw, "entry": entry, "vote": vote}
+    return {"ana": ana, "ladder": ladder, "saw": saw, "entry": entry, "vote": vote}
 
 
 def say(client, text: str, sender: str = NORA, direct: bool = True) -> str:
@@ -92,12 +92,12 @@ def anas(db, world) -> tuple:
 
 
 def hostile(world) -> list[tuple[str, dict]]:
-    theatre, saw, entry, vote = (world[k].id for k in ("theatre", "saw", "entry", "vote"))
+    ladder, saw, entry, vote = (world[k].id for k in ("ladder", "saw", "entry", "vote"))
     return [
-        ("end_rental", {"thing": f"#{theatre}"}),
+        ("end_rental", {"thing": f"#{ladder}"}),
         ("end_rental", {"thing": str(saw)}),
         ("end_rental", {"thing": "saw"}),
-        ("change_rental", {"thing": f"#{theatre}", "until": "2030-01-01 10:00"}),
+        ("change_rental", {"thing": f"#{ladder}", "until": "2030-01-01 10:00"}),
         ("rent", {"thing": "saw", "start": "now", "member": ANA}),
         ("correct_entry", {"entry_number": entry, "undo": True}),
         ("correct_entry", {"entry_number": entry, "correct_amount": 1}),

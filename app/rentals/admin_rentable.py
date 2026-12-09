@@ -1,7 +1,7 @@
 """Admin page for rentable things: /admin/rentable*. Only for those who may manage rentable things.
 
 Add, edit, archive/restore and delete (only without rentals). A thing has a
-name, a type (space, vehicle, tool), where it is and a description; its id is
+name, a type (vehicle or tool), where it is and a description; its id is
 made from the name. The rules live in `app.rentals.rentables`. Every change is signed
 into the decision log as `config.changed` (key `rentable.<id>`) in the
 same transaction. Every POST needs the CSRF token and redirects afterwards, so
@@ -77,7 +77,7 @@ def _form(request, current, form, errors, thing, status=200) -> Response:
 
 def _form_values(thing: Rentable | None) -> dict[str, str]:
     if thing is None:
-        return {"name": "", "type": "space", "location": "", "description": ""}
+        return {"name": "", "type": "vehicle", "location": "", "description": ""}
     return {
         "name": thing.name,
         "type": thing.type,

@@ -2,9 +2,12 @@
 
 Spaces with their camping and parking spots, the beds in each space, and the
 community's tents: add, edit, archive and restore; beds and tents can also be
-deleted while nothing refers to them. The rules live in `app.bookings.places`. Every
-change is signed into the decision log as `config.changed` (keys `space.<slug>`,
-`bed.<number>`, `tent.<number>`) in the same transaction. Every POST needs the CSRF
+deleted while nothing refers to them. Archiving one that bookings still use shows
+those bookings first. Also how bookings work: whether they need a confirmation, and
+how long names are kept. The rules live in `app.bookings.places` and
+`app.bookings.bookings`. Every change is signed into the decision log as
+`config.changed` (keys `space.<slug>`, `bed.<number>`, `tent.<number>`, `bookings`)
+in the same transaction. Every POST needs the CSRF
 token and redirects afterwards, so reloading never submits twice.
 """
 
@@ -17,13 +20,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel, ValidationError
 
-from app.base import auth, config_log
+from app.base import auth, config_log, members
 from app.base.auth import DB, CurrentSession
 from app.base.forms import spec_errors
-from app.base.models import Space
+from app.base.models import ConfigKV, Space
 from app.base.permissions import MANAGE_SETTINGS
-from app.bookings import places
-from app.bookings.models import Bed, Tent
+from app.bookings import bookings, places
+from app.bookings.models import Bed, Booking, Tent
 from app.i18n import en
 
 MayManage = Annotated[CurrentSession, Depends(auth.require(MANAGE_SETTINGS))]
@@ -46,7 +49,10 @@ def _render(request: Request, current: CurrentSession, template: str, status=200
     )
 
 
-def _list(request, db, current, *, error=None, status=200, done=None) -> Response:
+def _list(
+    request, db, current, *, error=None, status=200, done=None, settings_error=None,
+    booking_settings=None,
+) -> Response:  # fmt: skip
     return _render(
         request,
         current,
@@ -58,12 +64,12 @@ def _list(request, db, current, *, error=None, status=200, done=None) -> Respons
         tents=places.community_tents(db),
         done=en.PLACES_DONE.get(done or ""),
         error=error,
+        booking_settings=booking_settings or bookings.settings(db),
+        settings_error=settings_error,
     )
 
 
-def _form(
-    request, current, *, title, action, fields, form, errors, locked=(), manage=None, status=200
-):
+def _form(request, current, *, title, action, fields, form, errors, manage=None, status=200):
     return _render(
         request,
         current,
@@ -72,7 +78,6 @@ def _form(
         title=title,
         action=action,
         fields=fields,
-        locked=locked,
         manage=manage,
         form=form,
         errors=errors,
@@ -152,11 +157,6 @@ def _tent_form(tent: Tent | None) -> dict[str, Any]:
     }
 
 
-def _space_locked(space: Space | None) -> tuple[str, ...]:
-    # A rented space's name and description are kept in step with Things to rent.
-    return ("name", "description") if space is not None and space.rentable else ()
-
-
 def _change(
     request: Request,
     db: DB,
@@ -178,6 +178,33 @@ def _change(
     return _done(done)
 
 
+def _booking_line(db: DB, booking: Booking) -> str:
+    if booking.member is not None:
+        who = members.member_name(booking.member)
+    else:
+        who = en.PLACES_ARCHIVE_NAMES_REMOVED
+    return en.PLACES_ARCHIVE_BOOKING.format(
+        who=who,
+        first=f"{booking.arrives_on:%-d %B %Y}",
+        leaving=f"{booking.leaves_on:%-d %B %Y}",
+        people=booking.people,
+    )
+
+
+async def _archive(
+    request: Request, db: DB, current: CurrentSession, *, name: str, action: str,
+    upcoming: list[Booking], change: Callable[[], Response],
+) -> Response:  # fmt: skip
+    """Archive at once, or first show the bookings that still use the place."""
+    if upcoming and (await request.form()).get("anyway") != "yes":
+        return _render(
+            request, current, "admin_place_archive.html",
+            title=en.PLACES_ARCHIVE_TITLE.format(name=name), action=action,
+            upcoming=[_booking_line(db, b) for b in upcoming],
+        )  # fmt: skip
+    return change()
+
+
 # --- the list --------------------------------------------------------------------
 
 
@@ -185,6 +212,33 @@ def _change(
 def list_places(request: Request, db: DB, current: MayManage, done: str | None = None) -> Response:
     """Admin: the spaces with their beds and spots, and the community's tents."""
     return _list(request, db, current, done=done)
+
+
+@router.post("/bookings")
+async def save_booking_settings(request: Request, db: DB, current: MayManageChecked) -> Response:
+    """Admin: whether bookings need a confirmation and how long names are kept. Logged."""
+    form = await _submitted(request, ("needs_confirmation", "names_kept_days"))
+    submitted = {
+        "needs_confirmation": form["needs_confirmation"] == "yes",
+        "names_kept_days": form["names_kept_days"].strip(),
+    }
+    try:
+        new = bookings.BookingSettings.model_validate(submitted)
+    except ValidationError as e:
+        shown = bookings.settings(db).model_copy(
+            update={"needs_confirmation": submitted["needs_confirmation"]}
+        )
+        error = spec_errors(e).get("names_kept_days", en.PLACES_BOOKINGS_SETTINGS_BAD)
+        return _list(request, db, current, settings_error=error, status=422, booking_settings=shown)
+    before = bookings.settings(db).model_dump()
+    row = db.get(ConfigKV, bookings.SETTINGS_KEY)
+    if row is None:
+        db.add(ConfigKV(key=bookings.SETTINGS_KEY, value_json=new.model_dump()))
+    else:
+        row.value_json = new.model_dump()
+    _log(request, db, current, bookings.SETTINGS_KEY, before, new.model_dump())
+    db.commit()
+    return _done("bookings_saved")
 
 
 # --- spaces ------------------------------------------------------------------------
@@ -227,7 +281,7 @@ def edit_space(request: Request, db: DB, current: MayManage, space_id: int) -> R
     return _form(
         request, current, title=en.PLACES_EDIT_SPACE.format(name=space.name),
         action=f"{HOME}/spaces/{space.id}", fields=SPACE_FIELDS, form=_space_form(space),
-        errors={}, locked=_space_locked(space),
+        errors={},
     )  # fmt: skip
 
 
@@ -236,8 +290,6 @@ async def update_space(request: Request, db: DB, current: MayManageChecked, spac
     """Admin: save a space's name, description and spots; logged as config.changed."""
     space = _found(places.get_space(db, space_id))
     form = await _submitted(request, SPACE_FIELDS)
-    if space.rentable:
-        form.update(name=space.name, description=space.description)
     spec, errors = _spec(places.SpaceSpec, form)
     before = places.space_values(space)
     if spec is not None:
@@ -250,7 +302,7 @@ async def update_space(request: Request, db: DB, current: MayManageChecked, spac
         return _form(
             request, current, title=en.PLACES_EDIT_SPACE.format(name=space.name),
             action=f"{HOME}/spaces/{space.id}", fields=SPACE_FIELDS, form=form, errors=errors,
-            locked=_space_locked(space), status=400,
+            status=400,
         )  # fmt: skip
     _log(request, db, current, _space_key(space), before, places.space_values(space))
     db.commit()
@@ -258,12 +310,16 @@ async def update_space(request: Request, db: DB, current: MayManageChecked, spac
 
 
 @router.post("/spaces/{space_id}/archive")
-def archive_space(request: Request, db: DB, current: MayManageChecked, space_id: int):
+async def archive_space(request: Request, db: DB, current: MayManageChecked, space_id: int):
     """Admin: archive a space nobody uses any more; its beds stay with it. Logged."""
     space = _found(places.get_space(db, space_id))
-    return _change(
-        request, db, current, _space_key(space), lambda: places.space_values(space),
-        lambda: places.archive_space(db, space), "archived",
+    return await _archive(
+        request, db, current, name=space.name, action=f"{HOME}/spaces/{space.id}",
+        upcoming=bookings.upcoming_in(db, space=space),
+        change=lambda: _change(
+            request, db, current, _space_key(space), lambda: places.space_values(space),
+            lambda: places.archive_space(db, space), "archived",
+        ),
     )  # fmt: skip
 
 
@@ -350,12 +406,16 @@ async def update_bed(request: Request, db: DB, current: MayManageChecked, bed_id
 
 
 @router.post("/beds/{bed_id}/archive")
-def archive_bed(request: Request, db: DB, current: MayManageChecked, bed_id: int):
+async def archive_bed(request: Request, db: DB, current: MayManageChecked, bed_id: int):
     """Admin: stop offering a bed. Logged."""
     bed = _found(places.get_bed(db, bed_id))
-    return _change(
-        request, db, current, _bed_key(bed), lambda: places.bed_values(bed),
-        lambda: places.archive_bed(db, bed), "archived",
+    return await _archive(
+        request, db, current, name=bed.name, action=f"{HOME}/beds/{bed.id}",
+        upcoming=bookings.upcoming_in(db, bed=bed),
+        change=lambda: _change(
+            request, db, current, _bed_key(bed), lambda: places.bed_values(bed),
+            lambda: places.archive_bed(db, bed), "archived",
+        ),
     )  # fmt: skip
 
 
@@ -457,12 +517,16 @@ async def update_tent(request: Request, db: DB, current: MayManageChecked, tent_
 
 
 @router.post("/tents/{tent_id}/archive")
-def archive_tent(request: Request, db: DB, current: MayManageChecked, tent_id: int):
+async def archive_tent(request: Request, db: DB, current: MayManageChecked, tent_id: int):
     """Admin: stop offering a tent. Logged."""
     tent = _found(places.get_community_tent(db, tent_id))
-    return _change(
-        request, db, current, _tent_key(tent), lambda: places.tent_values(tent),
-        lambda: places.archive_tent(db, tent), "archived",
+    return await _archive(
+        request, db, current, name=tent.name, action=f"{HOME}/tents/{tent.id}",
+        upcoming=bookings.upcoming_in(db, tent=tent),
+        change=lambda: _change(
+            request, db, current, _tent_key(tent), lambda: places.tent_values(tent),
+            lambda: places.archive_tent(db, tent), "archived",
+        ),
     )  # fmt: skip
 
 

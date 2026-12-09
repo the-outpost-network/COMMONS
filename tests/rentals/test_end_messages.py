@@ -24,7 +24,7 @@ AUTH = {"Authorization": f"Bearer {INTERNAL_TOKEN}"}
 
 @pytest.fixture
 def things(db):
-    for name, type_ in (("Theatre", "space"), ("Van", "vehicle"), ("Saw", "tool")):
+    for name, type_ in (("Ladder", "tool"), ("Van", "vehicle"), ("Saw", "tool")):
         rentables.create(db, rentables.ThingSpec(name=name, type=type_))
     db.commit()
     return {t.slug: t for t in rentables.list_active(db)}
@@ -86,8 +86,11 @@ def test_none_when_given_back_early_or_cancelled(db, things, ana):
     assert end_messages.queue_due(db, T + 7 * H) == 0
 
 
-def test_none_for_a_space(db, things, ana):
-    take(db, ana, things["theatre"])
+def test_none_for_a_space_rented_once(db, things, ana):
+    hall = things["ladder"]
+    take(db, ana, hall)
+    hall.type, hall.archived_at = "space", T
+    db.commit()
     assert end_messages.queue_due(db, T + H) == 0
 
 

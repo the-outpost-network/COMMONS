@@ -12,7 +12,9 @@ import re
 from datetime import timedelta
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from tests.conftest import SERVER, sign_in
 
 from app.base import community, decision_log, members
@@ -118,21 +120,23 @@ def space(db, slug: str) -> Space | None:
     return db.scalar(select(Space).where(Space.slug == slug))
 
 
-def test_a_rentable_space_is_also_a_space_of_the_place(db):
-    hall = rentables.create(db, ThingSpec(name="Hall", type="space", description="Big"))
-    assert (space(db, "hall").name, space(db, "hall").description) == ("Hall", "Big")
-    assert space(db, "hall").rentable
-    assert space(db, "hall").property_id == community.main_property(db).id
-    rentables.update(db, hall, ThingSpec(name="Great hall", type="space"))
-    assert space(db, "hall").name == "Great hall"
-    rentables.archive(db, hall)
-    assert space(db, "hall").archived_at is not None
-    rentables.restore(db, hall)
-    assert space(db, "hall").archived_at is None
-    rentables.update(db, hall, ThingSpec(name="Great hall", type="tool"))
-    assert space(db, "hall").archived_at is not None  # no longer a space
-    rentables.delete(db, hall)
-    assert space(db, "hall") is None
+def test_spaces_are_not_rented(db):
+    with pytest.raises(ValidationError, match="must be vehicle or tool"):
+        ThingSpec(name="Hall", type="space")
+    hall = rentables.create(db, ThingSpec(name="Hall", type="tool"))
+    hall.type = "space"
+    with pytest.raises(IntegrityError, match="ck_rentable_type"), db.begin_nested():
+        db.flush()
+    hall.archived_at = utcnow()
+    db.flush()
+    with pytest.raises(rentables.RentablesError, match="spaces are no longer rented"):
+        rentables.restore(db, hall)
+
+
+def test_a_thing_gets_no_id_a_space_has(db):
+    db.add(Space(slug="sauna", name="Sauna", property_id=community.main_property(db).id))
+    db.flush()
+    assert rentables.create(db, ThingSpec(name="Sauna", type="tool")).slug == "sauna-2"
 
 
 def test_vehicles_and_tools_are_not_spaces(db, saw):
@@ -187,7 +191,7 @@ def test_add_a_car_logs_who_and_what(admin, db):
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        ({"type": "boat"}, "Must be space, vehicle, tool"),
+        ({"type": "boat"}, "Must be vehicle or tool"),
         ({"name": ""}, "Required."),
         ({"name": "x" * 61}, "At most 60 characters."),
         ({"name": "saw"}, "already called"),

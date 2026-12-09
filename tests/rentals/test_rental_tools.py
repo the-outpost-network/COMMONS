@@ -25,8 +25,8 @@ AUTH = {"Authorization": f"Bearer {INTERNAL_TOKEN}"}
 @pytest.fixture
 def things(db):
     for name, type_, where in (
-        ("Theatre", "space", None),
-        ("Workshop", "space", None),
+        ("Ladder", "tool", None),
+        ("Drill", "tool", None),
         ("Car", "vehicle", "the barn"),
         ("Saw", "tool", None),
     ):
@@ -74,8 +74,9 @@ def rentals(db) -> list[Rental]:
 
 def test_rent_now_without_an_end_and_give_back(client, db, nora, ana, things, fake_model):
     result = use(client, fake_model, "rent", thing="saw", start="now")
-    # No end given: the community's rental length ends it, and the reply says when.
-    assert re.match(r"Rented for you: Saw, until \d\d:\d\d\. ", result)
+    # No end given: the community's rental length ends it, and the reply says when
+    # (with the day, when the two hours go past midnight).
+    assert re.match(r"Rented for you: Saw, until (\w+ \d+ \w+ \d{4}, )?\d\d:\d\d\. ", result)
     assert result.endswith(en.CHAT_RENT_LONGER_HINT)
     [b] = rentals(db)
     assert (b.user_id, b.channel) == (nora.id, "matrix")
@@ -103,7 +104,7 @@ def test_rent_later_with_note_and_destination(client, db, nora, things, fake_mod
 
 
 def test_only_a_vehicle_has_a_destination(client, db, nora, things, fake_model):
-    use(client, fake_model, "rent", thing="workshop", start=at(day(5), 10),
+    use(client, fake_model, "rent", thing="drill", start=at(day(5), 10),
         until=at(day(5), 12), destination="town")  # fmt: skip
     assert rentals(db)[0].destination is None
 
@@ -112,11 +113,11 @@ def test_a_taken_time_names_the_holder_and_the_next_free_time(
     client, db, nora, ana, things, fake_model
 ):
     a, b = cal.day_range(day(20), day(22), UTC)
-    cal.rent(db, ana, things["theatre"], a, b, channel="web")
+    cal.rent(db, ana, things["ladder"], a, b, channel="web")
     db.commit()
-    result = use(client, fake_model, "rent", thing="theatre", start=at(day(21), 0),
+    result = use(client, fake_model, "rent", thing="ladder", start=at(day(21), 0),
                  until=at(day(24), 0))  # fmt: skip
-    assert "Theatre is rented by Ana then" in result
+    assert "Ladder is rented by Ana then" in result
     assert "Nothing was rented. It is free " in result
     assert len(rentals(db)) == 1
 
@@ -155,16 +156,16 @@ def test_there_is_no_way_to_rent_for_someone_else(client, db, nora, ana, things,
 
 def test_rent_names_the_things_there_are(client, db, nora, things, fake_model):
     use(client, fake_model, "things_to_rent")
-    assert "Theatre, Workshop, Car, Saw." in fake_model.described["rent"]
+    assert "Ladder, Drill, Car, Saw." in fake_model.described["rent"]
 
 
 def test_my_rentals_and_things_to_rent(client, db, nora, ana, things, fake_model):
     assert use(client, fake_model, "my_rentals") == en.CHAT_RENT_MINE_NONE
-    use(client, fake_model, "rent", thing="theatre", start=at(day(3), 10), until=at(day(3), 12))
+    use(client, fake_model, "rent", thing="ladder", start=at(day(3), 10), until=at(day(3), 12))
     use(client, fake_model, "rent", ANA, thing="saw", start="now")
     mine = use(client, fake_model, "my_rentals")
     assert mine.startswith("Your rentals:\n- #")
-    assert "Theatre" in mine
+    assert "Ladder" in mine
     assert "Saw" not in mine
     listed = use(client, fake_model, "things_to_rent")
     assert "- Car (vehicle, kept in the barn)." in listed
@@ -200,14 +201,14 @@ def test_giving_back_needs_your_own_rental(client, db, nora, ana, things, fake_m
 
 
 def test_cancel_my_rental_and_never_someone_elses(client, db, nora, ana, things, fake_model):
-    use(client, fake_model, "rent", thing="theatre", start=at(day(3), 10), until=at(day(3), 12))
-    use(client, fake_model, "rent", ANA, thing="workshop", start=at(day(4), 10),
+    use(client, fake_model, "rent", thing="ladder", start=at(day(3), 10), until=at(day(3), 12))
+    use(client, fake_model, "rent", ANA, thing="drill", start=at(day(4), 10),
         until=at(day(4), 12))  # fmt: skip
     theirs = rentals(db)[1]
     assert use(client, fake_model, "end_rental", thing=str(theirs.id)) == (
         en.CHAT_RENT_NOT_YOURS.format(ref=theirs.id)
     )
-    assert use(client, fake_model, "end_rental", thing="theatre").startswith("Cancelled: Theatre")
+    assert use(client, fake_model, "end_rental", thing="ladder").startswith("Cancelled: Ladder")
     mine, theirs = rentals(db)
     assert (mine.cancelled_at is not None, mine.cancelled_by) == (True, nora.id)
     assert theirs.cancelled_at is None
@@ -215,15 +216,15 @@ def test_cancel_my_rental_and_never_someone_elses(client, db, nora, ana, things,
 
 def test_several_rentals_are_listed_to_choose(client, db, nora, things, fake_model):
     for offset in (3, 5):
-        use(client, fake_model, "rent", thing="theatre", start=at(day(offset), 10),
+        use(client, fake_model, "rent", thing="ladder", start=at(day(offset), 10),
             until=at(day(offset), 12))  # fmt: skip
-    result = use(client, fake_model, "end_rental", thing="theatre")
+    result = use(client, fake_model, "end_rental", thing="ladder")
     assert result.startswith("You have more than one:")
     assert result.count("- #") == 2
     assert all(b.cancelled_at is None for b in rentals(db))
     first = rentals(db)[0]
     assert use(client, fake_model, "end_rental", thing=f"#{first.id}").startswith(
-        "Cancelled: Theatre"
+        "Cancelled: Ladder"
     )
 
 
@@ -277,8 +278,8 @@ def test_names_match_loosely_but_not_too_loosely(said, name, same):
 
 
 def test_two_things_named_asks_which(db, things):
-    assert chat_rental.thing_named(db, "the theatre or the workshop") == (
-        en.CHAT_RENT_WHICH.format(names="Workshop or Theatre")
+    assert chat_rental.thing_named(db, "the ladder or the drill") == (
+        en.CHAT_RENT_WHICH.format(names="Ladder or Drill")
     )
 
 

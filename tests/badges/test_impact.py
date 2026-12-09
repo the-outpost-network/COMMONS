@@ -57,7 +57,7 @@ def world(db):
     wood = categories.create(
         db, categories.CategorySpec(slug="firewood", name="Firewood", unit="m³", kind="stock")
     )
-    for name, type_ in (("Theatre", "space"), ("Saw", "tool")):
+    for name, type_ in (("Ladder", "tool"), ("Saw", "tool")):
         rentables.create(db, rentables.ThingSpec(name=name, type=type_))
     db.commit()
     things = {t.slug: t for t in rentables.list_active(db)}
@@ -124,16 +124,16 @@ def test_streak_restarts_after_a_gap(db, world, nora):
 def test_every_rental_that_took_place_counts(db, world, nora):
     now = utcnow()
     past = now - 3 * D
-    space_done = cal.rent(db, nora, world["theatre"], past, past + H, channel="web", now=past - H)
+    space_done = cal.rent(db, nora, world["ladder"], past, past + H, channel="web", now=past - H)
     space_now = cal.rent(
-        db, nora, world["theatre"], now - H, now + H, channel="web", now=now - 2 * H
+        db, nora, world["ladder"], now - H, now + H, channel="web", now=now - 2 * H
     )
     early = cal.rent(db, nora, world["saw"], past, past + 2 * H, channel="web", now=past - H)
     cal.return_item(db, nora, early, now=past + H)
     never_given_back = cal.rent(
         db, nora, world["saw"], now - 5 * H, None, channel="web", now=now - 6 * H
     )
-    cancelled = cal.rent(db, nora, world["theatre"], now + D, now + D + H, channel="web", now=now)
+    cancelled = cal.rent(db, nora, world["ladder"], now + D, now + D + H, channel="web", now=now)
     cal.cancel(db, nora, cancelled, now=now)
     db.commit()
     assert rental_contributions.took_place(space_done, now) == past + H
@@ -303,7 +303,7 @@ def test_page_shows_my_badges_entries_and_rentals(app, client, db, world, fake_m
     cal.rent(
         db,
         ana.member,
-        world["theatre"],
+        world["ladder"],
         utcnow() - 3 * H,
         utcnow() - 2 * H,
         channel="web",
@@ -322,7 +322,7 @@ def test_page_shows_my_badges_entries_and_rentals(app, client, db, world, fake_m
     assert "Not counted yet" in html  # Voter
     assert "Water: reading 812 l" in html
     assert "1 of the 1 water entries in the last 30 days were yours." in html
-    assert "Theatre" in html
+    assert "Ladder" in html
     assert "rehearsal" in html
     assert "1 rentals so far" in html
     assert db.scalar(select(func.count()).select_from(MemberBadge)) == 1
@@ -334,7 +334,7 @@ def test_page_never_shows_another_members_data(app, client, db, world, fake_matr
     cal.rent(
         db,
         frida,
-        world["theatre"],
+        world["ladder"],
         utcnow() + D,
         utcnow() + D + H,
         channel="web",

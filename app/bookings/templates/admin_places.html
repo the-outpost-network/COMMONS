@@ -29,7 +29,6 @@
         <tr class="{{ 'archived' if not active }}">
           <td class="lead" data-label=""><b>{{ s.name }}</b>{% if not active %} <span class="st off">archived</span>{% endif %}
             {% if s.description %}<br><span class="muted">{{ s.description }}</span>{% endif %}
-            {% if s.rentable %}<br><span class="muted small">{{ en.PLACES_RENTED_SPACE }}</span>{% endif %}
             <span class="row-meta">{{ en.PLACES_SPOTS }}: {{ spots(s) }}</span></td>
           <td data-label="{{ en.PLACES_BEDS }}">
             {% for b in beds.get(s.id, []) %}
@@ -40,8 +39,7 @@
           </td>
           <td class="desk" data-label="{{ en.PLACES_SPOTS }}">{{ spots(s) }}</td>
           <td class="fit acts" data-label="">
-            {% if s.rentable %}<a class="btn sm secondary" href="/admin/places/spaces/{{ s.id }}/edit">Edit</a>
-            {% else %}{{ row_actions("/admin/places/spaces/" ~ s.id, active, false) }}{% endif %}
+            {{ row_actions("/admin/places/spaces/" ~ s.id, active, false) }}
           </td>
         </tr>
       {% endfor %}
@@ -75,5 +73,27 @@
       <span class="empty">{{ en.PLACES_NO_TENTS }}</span>
     {% endif %}
     <span class="small muted">{{ en.PLACES_NOTE }}</span>
+  </section>
+
+  <section class="card tight" aria-label="{{ en.PLACES_BOOKINGS }}">
+    <div class="sect-h"><h2>{{ en.PLACES_BOOKINGS }}</h2></div>
+    <form class="form" method="post" action="/admin/places/bookings" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+      <div class="form-grid">
+        {% set label, hint = en.PLACES_BOOKINGS_SETTINGS["needs_confirmation"] %}
+        <label for="f-needs_confirmation">{{ label }}</label>
+        <div class="field">
+          <input id="f-needs_confirmation" name="needs_confirmation" type="checkbox" value="yes" {{ "checked" if booking_settings.needs_confirmation }}>
+          <span class="hint">{{ hint }}</span>
+        </div>
+        {% set label, hint = en.PLACES_BOOKINGS_SETTINGS["names_kept_days"] %}
+        <label for="f-names_kept_days">{{ label }}</label>
+        <div class="field">
+          <input class="inp {{ 'bad' if settings_error }}" id="f-names_kept_days" name="names_kept_days" value="{{ booking_settings.names_kept_days }}" type="number" inputmode="numeric" min="30" autocomplete="off" {% if settings_error %}aria-invalid="true" aria-describedby="e-names_kept_days"{% endif %}>
+          {% if settings_error %}<span class="err" id="e-names_kept_days" role="alert">{{ settings_error }}</span>{% else %}<span class="hint">{{ hint }}</span>{% endif %}
+        </div>
+      </div>
+      <div class="actions"><button class="btn" type="submit">Save</button></div>
+    </form>
   </section>
 {% endblock %}

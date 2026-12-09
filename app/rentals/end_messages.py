@@ -2,8 +2,8 @@
 
 A rental ends at its end time, and nobody has to tell COMMONS that the thing is
 back. So that the member knows it is no longer theirs, they get one private
-message at that time, for a vehicle or a tool; a space needs none. Not when they
-gave it back early or it was cancelled: then they ended it themselves.
+message at that time (not for one of the spaces that were rented once). Not when
+they gave it back early or it was cancelled: then they ended it themselves.
 
 The message is a `rental_end` row in the chat outbox (`app.notifications.outbox`),
 written by a background check in the same transaction that finds the end, once

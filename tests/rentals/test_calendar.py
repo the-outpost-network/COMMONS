@@ -28,9 +28,9 @@ H = timedelta(hours=1)
 
 @pytest.fixture
 def things(db):
-    """The DRAFT Outpost set: the theatre, the car and the saw."""
+    """The DRAFT Outpost set: the ladder, the car and the saw."""
     for name, type_, where in (
-        ("Theatre", "space", None),
+        ("Ladder", "tool", None),
         ("Car", "vehicle", "the barn"),
         ("Saw", "tool", None),
     ):
@@ -86,40 +86,40 @@ def rent(db, member, thing, start_h, end_h=None, **kw):
 
 
 def test_overlapping_rental_rejected_with_what_is_in_the_way(db, things, ana, bob):
-    theatre = things["theatre"]
-    first = rent(db, ana, theatre, 24, 48)
+    ladder = things["ladder"]
+    first = rent(db, ana, ladder, 24, 48)
     db.commit()
-    with pytest.raises(cal.Conflict, match="Theatre is already rented") as e:
-        rent(db, bob, theatre, 36, 60)
+    with pytest.raises(cal.Conflict, match="Ladder is already rented") as e:
+        rent(db, bob, ladder, 36, 60)
     assert [b.id for b in e.value.blocking] == [first.id]
     db.rollback()
     assert len(db.scalars(select(Rental)).all()) == 1
 
 
 def test_back_to_back_rentals_do_not_clash(db, things, ana, bob):
-    rent(db, ana, things["theatre"], 24, 48)
-    rent(db, bob, things["theatre"], 48, 50)
-    rent(db, bob, things["theatre"], 20, 24)
+    rent(db, ana, things["ladder"], 24, 48)
+    rent(db, bob, things["ladder"], 48, 50)
+    rent(db, bob, things["ladder"], 20, 24)
     db.commit()
 
 
 def test_other_things_are_independent(db, things, ana, bob):
-    rent(db, ana, things["theatre"], 24, 48)
+    rent(db, ana, things["ladder"], 24, 48)
     rent(db, bob, things["saw"], 24, 48)
     db.commit()
 
 
-def test_whole_day_theatre_rental_from_chat_dates(db, things, ana, bob):
-    """Two members rent the theatre for overlapping days; one gets it."""
+def test_whole_day_ladder_rental_from_chat_dates(db, things, ana, bob):
+    """Two members rent the ladder for overlapping days; one gets it."""
     start, end = cal.day_range(date(2026, 12, 1), date(2026, 12, 13), STOCKHOLM)
-    cal.rent(db, ana, things["theatre"], start, end, channel="matrix", now=NOW)
+    cal.rent(db, ana, things["ladder"], start, end, channel="matrix", now=NOW)
     db.commit()
     start2, end2 = cal.day_range(date(2026, 12, 13), date(2026, 12, 14), STOCKHOLM)
     with pytest.raises(cal.Conflict):
-        cal.rent(db, bob, things["theatre"], start2, end2, channel="web", now=NOW)
+        cal.rent(db, bob, things["ladder"], start2, end2, channel="web", now=NOW)
     db.rollback()
     start3, end3 = cal.day_range(date(2026, 12, 14), date(2026, 12, 14), STOCKHOLM)
-    cal.rent(db, bob, things["theatre"], start3, end3, channel="web", now=NOW)
+    cal.rent(db, bob, things["ladder"], start3, end3, channel="web", now=NOW)
     db.commit()
 
 
@@ -127,12 +127,12 @@ def test_concurrent_overlapping_rentals_one_wins(app, things, ana, bob):
     """Two sessions rent at the same moment; the database lets exactly one through."""
     flushed = threading.Event()
     results: dict[str, object] = {}
-    theatre_id = things["theatre"].id
+    ladder_id = things["ladder"].id
 
     def first():
         with app.state.sessionmaker() as s:
             cal.rent(
-                s, s.get(User, ana.id), s.get(Rentable, theatre_id), NOW + 24 * H,
+                s, s.get(User, ana.id), s.get(Rentable, ladder_id), NOW + 24 * H,
                 NOW + 48 * H, channel="web", now=NOW,
             )  # fmt: skip
             flushed.set()  # row written, not committed: the second insert must wait
@@ -145,7 +145,7 @@ def test_concurrent_overlapping_rentals_one_wins(app, things, ana, bob):
         with app.state.sessionmaker() as s:
             try:
                 cal.rent(
-                    s, s.get(User, bob.id), s.get(Rentable, theatre_id), NOW + 30 * H,
+                    s, s.get(User, bob.id), s.get(Rentable, ladder_id), NOW + 30 * H,
                     NOW + 40 * H, channel="matrix", now=NOW,
                 )  # fmt: skip
                 s.commit()
@@ -162,22 +162,22 @@ def test_concurrent_overlapping_rentals_one_wins(app, things, ana, bob):
 
 
 def test_cancelled_rental_frees_the_time(db, things, ana, bob):
-    b = rent(db, ana, things["theatre"], 24, 48)
+    b = rent(db, ana, things["ladder"], 24, 48)
     cal.cancel(db, ana, b, now=NOW)
-    rent(db, bob, things["theatre"], 24, 48)
+    rent(db, bob, things["ladder"], 24, 48)
     db.commit()
 
 
 def test_failed_rental_keeps_earlier_events_of_the_transaction(db, things, ana, bob, heard):
-    rent(db, ana, things["theatre"], 24, 48)
+    rent(db, ana, things["ladder"], 24, 48)
     with pytest.raises(cal.Conflict):
-        rent(db, bob, things["theatre"], 30, 40)
+        rent(db, bob, things["ladder"], 30, 40)
     db.commit()
     assert [e.kind for e in heard] == ["rental.created"]
 
 
 def test_rental_rolled_back_announces_nothing(db, things, ana, heard):
-    rent(db, ana, things["theatre"], 24, 48)  # its savepoint is released, not committed
+    rent(db, ana, things["ladder"], 24, 48)  # its savepoint is released, not committed
     assert heard == []
     db.rollback()
     db.commit()
@@ -215,7 +215,7 @@ def test_a_rental_with_an_end_blocks_exactly_until_it(db, things, ana, bob):
     db.commit()
 
 
-@pytest.mark.parametrize("thing", ["theatre", "car", "saw"])
+@pytest.mark.parametrize("thing", ["ladder", "car", "saw"])
 @pytest.mark.parametrize("end_h", [2, None])
 def test_nobody_has_it_one_minute_after_its_end(db, things, ana, thing, end_h):
     """Nobody gave it back: it is gone from what is out, like a space."""
@@ -341,18 +341,18 @@ def test_times(db, things, ana, start_h, end_h, message):
 
 def test_too_far_ahead_and_naive_times_rejected(db, things, ana):
     with pytest.raises(cal.RentalError, match="two years"):
-        rent(db, ana, things["theatre"], 24 * 800, 24 * 801)
+        rent(db, ana, things["ladder"], 24 * 800, 24 * 801)
     with pytest.raises(cal.RentalError, match="timezone"):
         cal.rent(
-            db, ana, things["theatre"], datetime(2026, 12, 1, 10),  # noqa: DTZ001
+            db, ana, things["ladder"], datetime(2026, 12, 1, 10),  # noqa: DTZ001
             channel="web", now=NOW,
         )  # fmt: skip
 
 
 def test_deactivated_member_and_archived_thing(db, things, ana, ada, log_signer):
-    rentables.archive(db, things["theatre"])
+    rentables.archive(db, things["ladder"])
     with pytest.raises(cal.RentalError, match="can't be rented"):
-        rent(db, ana, things["theatre"], 1, 2)
+        rent(db, ana, things["ladder"], 1, 2)
     members.deactivate(db, ana, ada.id, signer=log_signer, channel="web")
     with pytest.raises(cal.NotAllowed):
         rent(db, ana, things["saw"], 1, 2)
@@ -385,7 +385,7 @@ def test_removing_the_end_gives_the_rental_length_from_the_start(db, things, ana
 
 
 def test_a_started_rental_keeps_its_start_and_no_change_is_quiet(db, things, ana, heard):
-    b = rent(db, ana, things["theatre"], 0, 2)
+    b = rent(db, ana, things["ladder"], 0, 2)
     db.commit()
     with pytest.raises(cal.RentalError, match="start stays"):
         cal.change(db, ana, b, starts_at=NOW + H, now=NOW + timedelta(minutes=5))
@@ -427,7 +427,7 @@ def test_given_back_or_cancelled_rentals_cant_change(db, things, ana):
 
 
 def test_cancel_rules(db, things, ana, bob):
-    b = rent(db, ana, things["theatre"], 24, 48)
+    b = rent(db, ana, things["ladder"], 24, 48)
     with pytest.raises(cal.NotAllowed):
         cal.cancel(db, bob, b, now=NOW)
     started = rent(db, ana, things["saw"], 0, 2)
@@ -436,7 +436,7 @@ def test_cancel_rules(db, things, ana, bob):
 
 
 def test_admin_cancel_is_logged_with_reason(db, things, ana, ada, log_signer, heard):
-    b = rent(db, ana, things["theatre"], 24, 48)
+    b = rent(db, ana, things["ladder"], 24, 48)
     db.commit()
     cal.admin_cancel(db, ada, b, "  double booked by mistake ", log_signer, now=NOW)
     db.commit()
@@ -445,13 +445,13 @@ def test_admin_cancel_is_logged_with_reason(db, things, ana, ada, log_signer, he
     ).one()
     assert entry.actor_user_id == ada.id
     assert entry.payload_json["reason"] == "double booked by mistake"
-    assert entry.payload_json["rentable"] == "theatre"
+    assert entry.payload_json["rentable"] == "ladder"
     assert heard[-1].data["by_admin"] is True
     assert dl.verify_db(db).ok
 
 
 def test_admin_cancel_needs_admin_and_reason(db, things, ana, bob, ada, log_signer):
-    b = rent(db, ana, things["theatre"], 24, 48)
+    b = rent(db, ana, things["ladder"], 24, 48)
     with pytest.raises(cal.NotAllowed):
         cal.admin_cancel(db, bob, b, "mine now", log_signer, now=NOW)
     with pytest.raises(cal.RentalError, match="reason"):
@@ -462,7 +462,7 @@ def test_admin_cancel_needs_admin_and_reason(db, things, ana, bob, ada, log_sign
 
 
 def test_rentals_are_never_deleted_and_who_rented_what_stays(db, things, ana, bob):
-    b = rent(db, ana, things["theatre"], 24, 48)
+    b = rent(db, ana, things["ladder"], 24, 48)
     db.commit()
     for sql, match in [
         ("DELETE FROM rental", "never deleted"),
