@@ -8,8 +8,9 @@ and the link stops working the moment it is revoked, replaced or the member is
 deactivated. The box is only reachable on the LAN/VPN, so the link only works
 for phones that are.
 
-The feed holds only the member's own rentals for now; choosing what it shows
-is a later setting. It is written by hand (RFC 5545) instead of with a library:
+The feed holds only the member's own rentals, and what the other features add for
+them (their `calendar` part), such as their own stays as all-day entries; choosing
+what it shows is a later setting. It is written by hand (RFC 5545) instead of with a library:
 a few lines of escaping and folding, tested, and no new dependency.
 """
 
@@ -18,12 +19,14 @@ from __future__ import annotations
 import logging
 import re
 import secrets
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.base import community, features
 from app.base.auth import hash_token
+from app.base.features import AllDayEntry
 from app.base.models import User, utcnow
 from app.calendar.models import CalendarToken
 from app.i18n import en
@@ -107,6 +110,26 @@ def _utc(t: datetime) -> str:
     return t.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
+def _day(d: date) -> str:
+    return d.strftime("%Y%m%d")
+
+
+def _all_day(entry: AllDayEntry, host: str, now: datetime) -> list[str]:
+    """Whole days: DTEND is the day after the last one (RFC 5545 3.6.1)."""
+    return [
+        "BEGIN:VEVENT",
+        f"UID:{entry.uid}@{host}",
+        f"DTSTAMP:{_utc(now)}",
+        f"LAST-MODIFIED:{_utc(entry.changed)}",
+        f"DTSTART;VALUE=DATE:{_day(entry.first)}",
+        f"DTEND;VALUE=DATE:{_day(entry.last + timedelta(days=1))}",
+        f"SUMMARY:{_escape(entry.summary)}",
+        f"DESCRIPTION:{_escape(entry.description)}",
+        "TRANSP:TRANSPARENT",
+        "END:VEVENT",
+    ]
+
+
 def rentals_for(db: Session, member: User, now: datetime) -> list[Rental]:
     """The member's rentals in the feed: not cancelled, ended 30 days ago or later."""
     q = select(Rental).where(
@@ -153,6 +176,10 @@ def ics(db: Session, member: User, host: str, *, now: datetime | None = None) ->
             event.append(f"LOCATION:{_escape(thing.location)}")
         event += ["TRANSP:OPAQUE", "END:VEVENT"]
         lines += event
+    since = (now - PAST).astimezone(community.timezone(db)).date()
+    for source in features.parts(db, "calendar"):
+        for entry in source.phone(db, member, since):
+            lines += _all_day(entry, host, now)
     lines.append("END:VCALENDAR")
     return "".join(_fold(line) + "\r\n" for line in lines)
 

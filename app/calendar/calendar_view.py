@@ -1,4 +1,5 @@
-"""What the calendar page shows: days, and the rentals on each day.
+"""What the calendar page shows: days, the rentals on each day, and what other
+features add to a day (their `calendar` part, e.g. who stays on the property).
 
 Pure reading; the page (app/calendar/calendar_page.py) renders it. All days are days in
 the community's time zone, so a rental from 23:00 to 01:00 shows on both days,
@@ -18,7 +19,9 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.base.models import utcnow
+from app.base import features
+from app.base.features import CalendarSource, DayLine
+from app.base.models import User, utcnow
 from app.rentals import rentables
 from app.rentals import rentals as cal
 from app.rentals.models import THING_TYPES, Rentable, Rental
@@ -44,6 +47,7 @@ class Day:
     in_month: bool
     is_today: bool
     items: list[Item] = field(default_factory=list)
+    lines: list[DayLine] = field(default_factory=list)
 
     @property
     def shown(self) -> list[Item]:
@@ -56,17 +60,32 @@ class Day:
 
 @dataclass
 class Filter:
-    """Which rentals to show: all, one type, or one thing."""
+    """What to show: everything, one type of rental, one thing, or what one other
+    feature adds (`source`, e.g. the stays)."""
 
     type: str | None = None
     thing: Rentable | None = None
+    source: str | None = None
 
     def query(self) -> dict[str, str]:
         if self.thing is not None:
             return {"thing": self.thing.slug}
         if self.type is not None:
             return {"type": self.type}
+        if self.source is not None:
+            return {"type": self.source}
         return {}
+
+    @property
+    def rentals(self) -> bool:
+        return self.source is None
+
+    def shows(self, source: CalendarSource) -> bool:
+        return self.query() == {} or self.source == source.key
+
+
+def sources(db: Session) -> list[CalendarSource]:
+    return features.parts(db, "calendar")
 
 
 def make_filter(db: Session, type_: str | None, thing: str | None) -> Filter:
@@ -77,6 +96,8 @@ def make_filter(db: Session, type_: str | None, thing: str | None) -> Filter:
             return Filter(thing=found)
     if type_ in THING_TYPES:
         return Filter(type=type_)
+    if any(s.key == type_ for s in sources(db)):
+        return Filter(source=type_)
     return Filter()
 
 
@@ -151,6 +172,18 @@ class View:
         return f"{self.anchor:%B %Y}"
 
 
+def add_lines(db: Session, days_: list[Day], member: User, flt: Filter) -> None:
+    """What the other features have on these days, as `member` may see it."""
+    first, last = days_[0].day, days_[-1].day
+    for source in sources(db):
+        if not flt.shows(source):
+            continue
+        found = source.days(db, member, first, last)
+        for d in days_:
+            if d.day in found:
+                d.lines.append(found[d.day])
+
+
 def build(
     db: Session,
     kind: str,
@@ -158,8 +191,10 @@ def build(
     flt: Filter,
     tz: ZoneInfo,
     *,
+    member: User | None = None,
     now: datetime | None = None,
 ) -> View:
+    """Without `member`, only the rentals: everyone may see those."""
     now = now or utcnow()
     today = now.astimezone(tz).date()
     if kind == "week":
@@ -178,12 +213,17 @@ def build(
         nxt = next_month
     all_days = days(first, last, month, today)
     start, end = local_range(first, last, tz)
-    place(all_days, rentals_between(db, start, end, flt), tz)
+    if flt.rentals:
+        place(all_days, rentals_between(db, start, end, flt), tz)
+    if member is not None:
+        add_lines(db, all_days, member, flt)
     weeks = [all_days[i : i + 7] for i in range(0, len(all_days), 7)]
     holders = [
         b
         for t in rentables.list_active(db)
-        if (flt.thing is None or t.id == flt.thing.id) and (flt.type in (None, t.type))
+        if flt.rentals
+        and (flt.thing is None or t.id == flt.thing.id)
+        and (flt.type in (None, t.type))
         for b in cal.who_has(db, t, now)
     ]
     had_last = None
