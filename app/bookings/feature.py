@@ -18,6 +18,7 @@ from app.bookings import (
     permissions,
     plan_page,
     upkeep,
+    who_is_here,
 )
 from app.i18n import en
 
@@ -46,5 +47,7 @@ FEATURE = Feature(
         "member_export": upkeep.export,
         "chat": chat.CHAT,
         "messages": messages.MESSAGES,
+        "calendar": who_is_here.CALENDAR,
+        "board_sections": who_is_here.board_section,
     },
 )

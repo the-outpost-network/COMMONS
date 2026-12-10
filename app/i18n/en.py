@@ -321,7 +321,7 @@ PHONE_DONE = {
     "created": "Your new link is ready.",
     "revoked": "Your link no longer works.",
 }
-ICS_CALENDAR_NAME = "Commons: my rentals"
+ICS_CALENDAR_NAME = "Commons: my rentals and stays"
 ICS_GOING_TO = " → {destination}"
 ICS_RENTED_IN = "Rented in Commons."
 
@@ -574,6 +574,31 @@ BOOKING_STATE = {
     "cancelled": "Cancelled",
 }
 BOOKING_STATE_DECLINED = "Declined: {reason}"
+# Who is here, and who is coming: the calendar, the board, the phone link and chat.
+HERE_FILTER = "Stays"
+HERE_ONE = "1 person here"
+HERE_N = "{n} people here"
+HERE_ASKING = "+{n} asking"
+HERE_ARRIVES = "arrives"
+HERE_LEAVES = "leaves"
+HERE_REQUESTED = "asking for a place"
+HERE_LINE = "{name}, {people}"
+HERE_TODAY = "Here today"
+HERE_COMING = "Coming next"
+HERE_NOBODY_DAY = "Nobody here."
+HERE_NOBODY_TODAY = "Nobody has a stay booked for today."
+HERE_NOBODY_COMING = "Nobody is booked to arrive in the next two weeks."
+HERE_ALL_STAYS = "All stays"
+HERE_ON_DAY = "{day:%a %-d %b}"
+HERE_FROM_TO = "{first:%a %-d %b} to {last:%a %-d %b}"
+ICS_STAY = "Stay: {where}"
+ICS_STAY_ASKING = " (waiting for confirmation)"
+ICS_STAY_BOOKED_IN = "Booked in Commons."
+CHAT_HERE_NOBODY = "Nobody has a stay booked from {first:%A %-d %B} to {last:%A %-d %B %Y}."
+CHAT_HERE_STAYS = "Stays from {first:%A %-d %B} to {last:%A %-d %B %Y}:"
+CHAT_HERE_STAY = "- {line}, {days}"
+CHAT_HERE_PER_DAY = "People here each day: {days}"
+CHAT_HERE_TOO_LONG = "That is more than {n} days. Ask for a shorter time."
 BOOKING_DONE = {
     "requested": "Booked. It's a request until it is confirmed; your place is held for you.",
     "booked": "Booked.",

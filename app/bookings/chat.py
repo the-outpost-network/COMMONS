@@ -1,16 +1,18 @@
 """Bookings in the chat: what Bookings adds to the assistant (app/base/chat_parts.py).
 
-Tools to see one's own bookings and what is free, and to book, change and cancel a
-stay, always as the member who is writing, through `app.bookings.bookings` with the
-same checks as the web. The model gives days as YYYY-MM-DD and the place in the
-member's words; code reads both and answers in its own words. A place that isn't
-clear, or isn't free, books nothing: the answer says what is free instead.
+Tools to see who is on the property when (app/bookings/presence.py decides what each
+person may see; in a shared room only what every member may), one's own bookings and
+what is free, and to book, change and cancel a stay, always as the member who is
+writing, through `app.bookings.bookings` with the same checks as the web. The model
+gives days as YYYY-MM-DD and the place in the member's words; code reads both and
+answers in its own words. A place that isn't clear, or isn't free, books nothing: the
+answer says what is free instead.
 """
 
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, timedelta
 
 from langchain_core.tools import BaseTool
 from sqlalchemy.orm import Session
@@ -19,13 +21,15 @@ from app.base import members
 from app.base.assistant_tools import tool
 from app.base.chat_parts import ChatPart, Turn
 from app.base.models import User
-from app.bookings import bookings, finding, places
+from app.bookings import bookings, finding, places, who_is_here
 from app.bookings.finding import Option
 from app.bookings.models import MOST_PEOPLE, Booking, Tent, Van
 from app.bookings.permissions import BOOK, CONFIRM_BOOKINGS
 from app.i18n import en
 
 BOOKING_NUMBER = re.compile(r"#?(\d+)")
+# Who is here: the longest time one question looks at.
+MOST_DAYS_ASKED = 62
 _WORD = re.compile(r"[^\W_]+")
 # Words that say the member brings it, as in "my own tent" or "with our van".
 _OWN = {"my", "own", "our", "mine"}
@@ -332,16 +336,45 @@ def cancel(db: Session, member: User, booking: Booking) -> str:
     return en.CHAT_BOOK_CANCELLED.format(days=days_text(booking.arrives_on, booking.leaves_on))
 
 
+def here(db: Session, viewer: User | None, first: str, last: str, today: date) -> str:
+    try:
+        a = _day(first) if first.strip() else today
+        b = _day(last) if last.strip() else a + timedelta(days=who_is_here.COMING_DAYS)
+    except ValueError as e:
+        return str(e)
+    if b < a:
+        a, b = b, a
+    if (b - a).days > MOST_DAYS_ASKED:
+        return en.CHAT_HERE_TOO_LONG.format(n=MOST_DAYS_ASKED)
+    return who_is_here.chat_answer(db, viewer, a, b)
+
+
 class BookingsChat(ChatPart):
     # After the rentals' tools: "book the van" is a rental.
     position = 35
 
     def tools(self, db: Session, turn: Turn) -> list[BaseTool]:
         member = turn.member
-        if member is None or not member.may(BOOK):
+        if member is None:
             return []
         if not (places.beds_by_space(db) or places.camping_spaces(db)):
             return []
+        # In a shared room everyone reads the answer: only what every member may see.
+        viewer = member if turn.direct else None
+
+        def who_is_here(first: str = "", last: str = "") -> str:
+            """Who stays on the property on which days, and how many people each day. \
+Without days: today and the next two weeks.
+
+            Args:
+                first: The first day to look at, YYYY-MM-DD. Empty for today.
+                last: The last day to look at, YYYY-MM-DD. Empty for two weeks after the \
+first day. The same as first for one day.
+            """
+            return here(db, viewer, first, last, bookings.today(db, turn.now))
+
+        if not member.may(BOOK):
+            return [tool(who_is_here)]
 
         def my_stays() -> str:
             """The member's own stays (bookings) on the property that aren't over: days, \
@@ -433,6 +466,7 @@ at once.
             return cancel(db, member, picked)
 
         return [
+            tool(who_is_here),
             tool(my_stays),
             tool(free_places),
             tool(plan_stay),

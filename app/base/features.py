@@ -16,6 +16,7 @@ import contextlib
 import importlib
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -23,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.base.models import ConfigKV
+from app.base.models import ConfigKV, User
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -77,6 +78,39 @@ class PageSection:
 
     template: str
     data: Any = None
+
+
+@dataclass(frozen=True)
+class DayLine:
+    """What a feature shows on one day of the calendar, besides the rentals."""
+
+    text: str  # short enough for a day of the month view
+    details: tuple[str, ...] = ()  # the week view lists these under it
+    href: str | None = None
+
+
+@dataclass(frozen=True)
+class AllDayEntry:
+    """An entry of whole days in a member's phone calendar."""
+
+    uid: str  # phones recognise an entry by it: never change it for the same thing
+    first: date
+    last: date  # included
+    summary: str
+    description: str
+    changed: datetime
+
+
+@dataclass(frozen=True)
+class CalendarSource:
+    """A feature's `calendar` part: what it adds to the calendar and the phone link."""
+
+    key: str  # the calendar's filter: /calendar?type=<key>
+    label: str
+    # The days from first to last (included) that have something, as `member` may see them.
+    days: Callable[[Session, User, date, date], dict[date, DayLine]]
+    # The member's own entries that end on the given day or later.
+    phone: Callable[[Session, User, date], list[AllDayEntry]]
 
 
 def key(name: str) -> str:

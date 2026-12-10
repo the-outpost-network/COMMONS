@@ -37,6 +37,7 @@
   --c-space: #5B6339; --c-space-soft: #E5E8D5;
   --c-vehicle: #3C6A8A; --c-vehicle-soft: #DBE7F1;
   --c-tool: #6B5391; --c-tool-soft: #EBE2F5;
+  --c-stays: #2F6F62; --c-stays-soft: #DCEDE8;
   --font-display: "Newsreader", Georgia, serif;
   --font-body: "Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, Menlo, Consolas, monospace;
@@ -371,6 +372,7 @@ ul.plain li:last-child { border-bottom: none; padding-bottom: 0; }
 .chip .dot { width: 10px; height: 10px; border-radius: 50%; margin-right: 7px; flex: none; background: var(--c-space); }
 .chip .dot.vehicle { background: var(--c-vehicle); }
 .chip .dot.tool { background: var(--c-tool); }
+.chip .dot.stays { background: var(--c-stays); }
 .cal-filters { display: flex; flex-direction: column; gap: var(--s-2); }
 .chip.on { background: var(--c-brand-soft); border-color: var(--c-brand); color: var(--c-brand-ink); font-weight: 600; }
 .cal-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); }
@@ -410,6 +412,12 @@ ul.plain li:last-child { border-bottom: none; padding-bottom: 0; }
 .cal-item .sep { display: none; }
 .cal-item .t { color: var(--c-ink-muted); margin-right: 2px; }
 .cal-item .dest, .cal-item .note { color: var(--c-ink-muted); }
+/* Who stays on the property: one teal line a day; the week lists the names. */
+.cal-line { display: block; font-size: var(--fs-sm); line-height: 1.35; padding: 3px 6px; border-radius: 4px; text-decoration: none; background: var(--c-stays-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.cal-line:hover { color: var(--c-ink); filter: brightness(.97); }
+.cal-line.full { white-space: normal; padding: 6px var(--s-2); }
+.cal-line.full a { text-decoration: none; }
+.cal-line.full ul { margin: 4px 0 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
 /* Week */
 /* Empty past days fold away (a note says how many), on every screen; the days
    left share the width. */
@@ -469,7 +477,8 @@ dl.facts dd { margin: 0; }
   .cal-day > .day { grid-column: 1; grid-row: 1; justify-content: flex-start; height: auto; min-height: var(--tap); padding: 0; border-radius: 0; background: none; color: var(--c-ink); font-size: var(--fs-md); }
   .cal-day.today > .day { background: none; color: var(--c-brand-ink); }
   .cal-day .day .wd { display: inline; color: var(--c-ink-muted); font-weight: 400; margin-right: 4px; }
-  .cal-day > .cal-item, .cal-day > .more, .cal-day > .extra > .cal-item { grid-column: 2; }
+  .cal-day > .cal-item, .cal-day > .cal-line, .cal-day > .more, .cal-day > .extra > .cal-item { grid-column: 2; }
+  .cal-day > .cal-line { padding: 6px var(--s-2); min-height: var(--tap); display: flex; align-items: center; }
   .cal-day .cal-item { padding: 6px var(--s-2); min-height: var(--tap); display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; }
   .cal-day .cal-item .l1, .cal-day .cal-item .l2 { display: contents; }
   .cal-day .cal-item .by { display: contents; white-space: normal; }
