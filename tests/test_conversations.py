@@ -22,7 +22,7 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.outputs import LLMResult
 from tests.conftest import SERVER, VOTING
 
-from app.base import community, members
+from app.base import community, drafts, members
 from app.base.assistant import Assistant
 from app.base.llm import chat_model
 from app.base.models import ConfigKV, utcnow
@@ -137,8 +137,8 @@ def world(db, log_signer):
 # The tools that change something; the others only look things up.
 ACTIONS = {
     "log_entry", "correct_entry", "rent", "change_rental", "end_rental",
-    "vote", "start_vote", "cancel_vote", "change_my_name",
-    "plan_stay", "change_stay", "cancel_stay",
+    "vote", "draft_vote", "open_vote", "cancel_vote", "change_my_name",
+    "plan_stay", "book_stay", "change_stay", "cancel_stay",
 }  # fmt: skip
 
 
@@ -173,6 +173,22 @@ def turns(case: dict, vote_id: int) -> list[dict[str, str]]:
 def test_conversation(db, settings, log_signer, world, case):
     if not LLM_URL:
         pytest.skip("set COMMONS_TEST_LLM_URL (and COMMONS_TEST_LLM_KEY) to run")
+
+    if "draft" in case:
+        # What COMMONS wrote down in the chat's last message, waiting for the yes.
+        adrian = members.get_by_matrix_id(db, f"@adrian:{SERVER}")
+        tomorrow = utcnow().date() + timedelta(days=1)
+        plain = next(t["slug"] for t in VOTING["types"] if not t.get("amount"))
+        details = {
+            "vote": {"question": "Should we paint the barn red?", "options": ["Yes", "No"],
+                     "vote_type": plain, "why": "", "amount": None,
+                     "amount_unknown": False, "anonymous": False},
+            "stay": {"arrive": tomorrow.isoformat(),
+                     "leave": (tomorrow + timedelta(days=3)).isoformat(), "people": 1,
+                     "place": "guest room", "note": "", "share": False},
+        }[case["draft"]]  # fmt: skip
+        drafts.save(db, adrian, case["draft"], details, utcnow() - timedelta(minutes=1))
+        db.commit()
 
     if case.get("vote_has_ended"):
         ended = world["vote"].closes_at

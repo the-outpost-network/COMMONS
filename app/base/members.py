@@ -31,7 +31,17 @@ from sqlalchemy.orm import Session
 
 from app.base import decision_log, features
 from app.base.matrix_oauth import USER_ID_RE
-from app.base.models import MEMBER, AuthEvent, Invite, Role, RolePermission, User, UserRole, utcnow
+from app.base.models import (
+    MEMBER,
+    AuthEvent,
+    ChatDraft,
+    Invite,
+    Role,
+    RolePermission,
+    User,
+    UserRole,
+    utcnow,
+)
 from app.base.models import Session as WebSession
 from app.base.permissions import MANAGE_MEMBERS
 
@@ -328,8 +338,8 @@ def delete_member(db: Session, member: User, acting: User) -> None:
     that records an action refers to `member.id`, so the database refuses the
     delete (``HasHistory``) once they have done anything, e.g. created an invite
     or granted a role. Members with history are deactivated instead, so the
-    record stays attributed. Their own roles, sessions and sign-in history go
-    with them. Never the last admin, never yourself. The caller commits.
+    record stays attributed. Their own roles, sessions, sign-in history and chat
+    drafts go with them. Never the last admin, never yourself. The caller commits.
     """
     if member.id == acting.id:
         raise CannotDeleteSelf("you can't delete your own membership")
@@ -339,6 +349,7 @@ def delete_member(db: Session, member: User, acting: User) -> None:
             db.execute(delete(WebSession).where(WebSession.user_id == member.id))
             db.execute(delete(AuthEvent).where(AuthEvent.user_id == member.id))
             db.execute(delete(UserRole).where(UserRole.user_id == member.id))
+            db.execute(delete(ChatDraft).where(ChatDraft.user_id == member.id))
             db.execute(delete(User).where(User.id == member.id))
     except IntegrityError as e:
         raise HasHistory(f"{member.matrix_user_id} has records in COMMONS") from e
