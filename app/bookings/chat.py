@@ -166,6 +166,14 @@ def _pick(options: list[Option], place: str) -> list[Option]:
     return [o for o in options if _words(o.label) >= said - _FILLER]
 
 
+def _alike(picked: list[Option], place: str) -> bool:
+    """ "A single bed in the guest room" names Single bed 1 and Single bed 2: when the
+    member gave no number and the options differ only by theirs, any of them will do."""
+    if not picked or any(c.isdigit() for c in place):
+        return False
+    return len({"".join(c for c in o.label if not c.isdigit()) for o in picked}) == 1
+
+
 def _is_own(option: Option, kind: str) -> bool:
     """The option is the member's own tent, or their van."""
     sleeps_in = option.places[0].sleeps_in
@@ -228,7 +236,7 @@ def _choose(
         return en.CHAT_BOOK_WHERE + "\n" + free(db, member, arrives_on, leaves_on, people, without)
     options = finding.options(db, member, arrives_on, leaves_on, people, without=without)
     picked = _pick(options, place)
-    if len(picked) == 1:
+    if len(picked) == 1 or _alike(picked, place):
         return picked[0]
     if len(picked) > 1:
         return en.CHAT_BOOK_WHICH.format(options="\n".join(f"- {o.label}" for o in picked))
@@ -403,22 +411,23 @@ the 10th.
                 return en.CHAT_BOOK_OVER.format(days=days_text(a, l_))
             return free(db, member, a, l_, people)
 
-        def plan_stay(
-            arrive: str, leave: str, people: int, place: str, note: str = "", share: bool = False
-        ) -> str:
-            """Plan the member's stay on the property: the nights they sleep here and \
+        def book_stay(
+            arrive: str, leave: str, people: int = 1, place: str = "", note: str = "",
+            share: bool = False,
+        ) -> str:  # fmt: skip
+            """Book the member's stay on the property: the nights they sleep here and \
 where, in a bed, one of our tents, or their own tent or van. Staying overnight, never \
-renting a vehicle or tool. Tell the member the days, the number of nights, the people \
-and the place, and send it when they agree.
+renting a vehicle or tool. Without a place, or if it isn't free, nothing is booked and \
+the answer says what is free.
 
             Args:
                 arrive: The day of arriving, YYYY-MM-DD.
                 leave: The day of leaving, YYYY-MM-DD. "Until the 10th" means leaving on \
-the 10th.
+the 10th. Three nights from the 11th means leaving on the 14th.
                 people: How many come, the member included.
-                place: Where they sleep, in the member's words, e.g. "my own tent", \
-"the guest room", "Bunk 1". Empty if they haven't said.
-                note: Anything for the board, in the member's own words, if they said it.
+                place: Where they sleep, in the member's own words: a room, a bed, one \
+of our tents, or their own tent or van. Empty unless the member said where.
+                note: Words the member wrote for the board. Empty unless they wrote some.
                 share: True if the member offers to share their place with others.
             """
             try:
@@ -469,7 +478,7 @@ at once.
             tool(who_is_here),
             tool(my_stays),
             tool(free_places),
-            tool(plan_stay),
+            tool(book_stay),
             tool(change_stay),
             tool(cancel_stay),
         ]

@@ -1198,6 +1198,17 @@ CHAT_PROPOSE_TYPES = "The community's vote types: {types}."
 CHAT_LEDGER_RESOURCES = "The community's resources: {resources}."
 CHAT_RENT_THINGS = "The things members can rent: {things}."
 CHAT_PROPOSE_REFUSED = "I didn't open the vote: {reason}."
+CHAT_PROPOSE_DRAFT = (
+    "Not open yet. The draft: \u201c{question}\u201d ({options}), {kind}{amount}. Once it "
+    "opens, everyone is told and it can't be changed, so it opens only after the member "
+    "has seen it and said yes."
+)
+CHAT_PROPOSE_AMOUNT = ", {amount}"
+CHAT_PROPOSE_NO_DRAFT = "Nothing opened: there is no draft vote yet."
+CHAT_PROPOSE_NOT_SEEN = (
+    "Nothing opened: the member hasn't seen this draft yet. Show it to them; it can open "
+    "once they say yes in their next message."
+)
 CHAT_PROPOSE_DONE = (
     "Opened vote #{id}: \u201c{question}\u201d ({options}). It closes {when}, and everyone "
     "is told about it."

@@ -1,7 +1,9 @@
-"""The voting tools in the chat: see votes, vote, start one, cancel one, as the member."""
+"""The voting tools in the chat: see votes, vote, draft one and open it once the member
+has seen the draft, cancel one, as the member."""
 
 from __future__ import annotations
 
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -9,7 +11,7 @@ from sqlalchemy import delete, func, select
 from tests.conftest import INTERNAL_TOKEN, SERVER, VOTING, calls, says
 
 from app.base import members
-from app.base.models import ConfigKV, DecisionLog, Role, RolePermission, utcnow
+from app.base.models import ChatDraft, ConfigKV, DecisionLog, Role, RolePermission, utcnow
 from app.i18n import en
 from app.voting import governance
 from app.voting.models import Proposal, Vote
@@ -76,6 +78,14 @@ def ballot(client, fake_model, sender=BEN, **args) -> str:
     return post(client, sender)
 
 
+def start(client, fake_model, sender=BEN, **args) -> str:
+    """The member's draft in one message, opened after their yes in the next."""
+    drafted = use(client, fake_model, "draft_vote", sender, **args)
+    if not drafted.startswith("Not open yet"):
+        return drafted
+    return use(client, fake_model, "open_vote", sender)
+
+
 def ballots(db, member=None):
     query = select(Vote).where(Vote.superseded_at.is_(None))
     if member is not None:
@@ -98,7 +108,7 @@ def type_named(*, amount: bool) -> str:
 
 def test_who_is_offered_which_voting_tool(client, db, log_signer, people, fake_model):
     direct = offered(client, fake_model)
-    assert {"votes", "vote", "start_vote"} <= set(direct)
+    assert {"votes", "vote", "draft_vote", "open_vote"} <= set(direct)
     assert "cancel_vote" not in direct
     # In a shared room a ballot would show the choice: there is no vote tool there.
     room = offered(client, fake_model, direct=False)
@@ -108,10 +118,10 @@ def test_who_is_offered_which_voting_tool(client, db, log_signer, people, fake_m
     assert "cancel_vote" in offered(client, fake_model, CARA)
 
 
-def test_start_vote_names_the_vote_types(client, db, people, fake_model):
+def test_draft_vote_names_the_vote_types(client, db, people, fake_model):
     offered(client, fake_model)
     types = ", ".join(t["name"] for t in VOTING["types"])
-    assert fake_model.described["start_vote"].endswith(en.CHAT_PROPOSE_TYPES.format(types=types))
+    assert fake_model.described["draft_vote"].endswith(en.CHAT_PROPOSE_TYPES.format(types=types))
 
 
 # --- votes ------------------------------------------------------------------------------
@@ -213,47 +223,94 @@ def test_ballots_never_reach_the_model_but_vote_messages_do(
         assert private not in read
 
 
-# --- start_vote ---------------------------------------------------------------------------
+# --- draft_vote and open_vote ---------------------------------------------------------------
 
 
-def test_start_vote_opens_it_as_the_member(client, db, people, fake_model):
-    result = use(client, fake_model, "start_vote", question="Where do we celebrate new year?",
-                 options="Sauna, Big kitchen", anonymous=True)  # fmt: skip
+def test_a_draft_opens_nothing_and_says_what_it_would_be(client, db, people, fake_model):
+    result = use(client, fake_model, "draft_vote", question="Where do we celebrate new year?",
+                 options="Sauna, Big kitchen")  # fmt: skip
+    assert result.startswith("Not open yet. The draft: “Where do we celebrate new year?”")
+    assert "Sauna / Big kitchen" in result
+    assert proposals(db) == []
+    assert db.scalar(select(func.count()).select_from(DecisionLog).where(
+        DecisionLog.kind == "proposal.opened")) == 0  # fmt: skip
+
+
+def test_open_vote_opens_the_draft_after_the_members_next_message(client, db, people, fake_model):
+    use(client, fake_model, "draft_vote", question="Where do we celebrate new year?",
+        options="Sauna, Big kitchen", anonymous=True)  # fmt: skip
+    result = use(client, fake_model, "open_vote")
     (p,) = proposals(db)
     assert result.startswith(f"Opened vote #{p.id}: “Where do we celebrate new year?”")
     assert "Sauna / Big kitchen" in result
     assert (p.created_by, p.anonymous) == (people["ben"].id, True)
     assert [o.label for o in p.options] == ["Sauna", "Big kitchen"]
+    assert use(client, fake_model, "open_vote") == en.CHAT_PROPOSE_NO_DRAFT  # used up
+
+
+def test_a_draft_never_opens_in_the_message_that_wrote_it(client, db, people, fake_model):
+    """However wrong the model reads a message, a vote can't go to everyone before the
+    member has seen it."""
+    fake_model.steps.clear()
+    fake_model.take(
+        calls("draft_vote", question="Buy another theater?"), calls("open_vote"), says("Done.")
+    )
+    post(client)
+    assert fake_model.tool_results()[-1] == en.CHAT_PROPOSE_NOT_SEEN
+    assert proposals(db) == []
+
+
+def test_open_vote_without_a_draft_opens_nothing(client, db, people, fake_model):
+    assert use(client, fake_model, "open_vote") == en.CHAT_PROPOSE_NO_DRAFT
+    assert proposals(db) == []
+
+
+def test_only_the_members_own_latest_draft_opens(client, db, people, fake_model):
+    use(client, fake_model, "draft_vote", question="Buy a new pump?")
+    use(client, fake_model, "draft_vote", question="Buy two new pumps?")
+    assert use(client, fake_model, "open_vote", ANNA) == en.CHAT_PROPOSE_NO_DRAFT
+    use(client, fake_model, "open_vote")
+    assert [p.question for p in proposals(db)] == ["Buy two new pumps?"]
+
+
+def test_a_draft_from_yesterday_does_not_open(client, db, people, fake_model):
+    use(client, fake_model, "draft_vote", question="Buy a new pump?")
+    draft = db.scalar(select(ChatDraft))
+    draft.created_at = utcnow() - timedelta(days=1, minutes=1)
+    db.commit()
+    assert use(client, fake_model, "open_vote") == en.CHAT_PROPOSE_NO_DRAFT
+    assert proposals(db) == []
 
 
 def test_without_options_it_is_yes_or_no(client, db, people, fake_model):
-    use(client, fake_model, "start_vote", question="Buy another theatre?", options="only one")
+    start(client, fake_model, question="Buy another theatre?", options="only one")
     (p,) = proposals(db)
     assert [o.label for o in p.options] == list(en.VOTES_DEFAULT_OPTIONS)
 
 
 def test_the_reason_and_amount_are_kept(client, db, people, fake_model):
-    use(client, fake_model, "start_vote", question="Buy a second chainsaw?",
-        vote_type=type_named(amount=True), reason="the old one keeps breaking",
-        amount=6000)  # fmt: skip
+    start(client, fake_model, question="Buy a second chainsaw?",
+          vote_type=type_named(amount=True), reason="the old one keeps breaking",
+          amount=6000)  # fmt: skip
     (p,) = proposals(db)
     assert (p.amount, p.why) == (Decimal(6000), "the old one keeps breaking")
 
 
 def test_an_amount_only_counts_for_a_vote_type_with_one(client, db, people, fake_model):
-    use(client, fake_model, "start_vote", question="Paint the barn?",
-        vote_type=type_named(amount=False), amount=500)  # fmt: skip
+    start(client, fake_model, question="Paint the barn?",
+          vote_type=type_named(amount=False), amount=500)  # fmt: skip
     assert proposals(db)[0].amount is None
 
 
 def test_the_same_question_is_not_opened_twice(client, db, people, fake_model):
-    use(client, fake_model, "start_vote", question="Buy a new pump?")
-    assert "already open" in use(client, fake_model, "start_vote", question="buy a new pump?")
-    assert use(client, fake_model, "start_vote", question="  ") == en.CHAT_PROPOSE_WHAT
+    start(client, fake_model, question="Buy a new pump?")
+    assert "already open" in use(client, fake_model, "draft_vote", question="buy a new pump?")
+    assert use(client, fake_model, "draft_vote", question="  ") == en.CHAT_PROPOSE_WHAT
     assert len(proposals(db)) == 1
 
 
 def test_a_member_without_the_right_cannot_start_a_vote(client, db, log_signer, people, fake_model):
+    use(client, fake_model, "draft_vote", question="Buy a new pump?")
     member = db.scalar(select(Role).where(Role.slug == "member"))
     db.execute(
         delete(RolePermission).where(
@@ -261,8 +318,10 @@ def test_a_member_without_the_right_cannot_start_a_vote(client, db, log_signer, 
         )
     )
     db.commit()
-    assert "start_vote" not in offered(client, fake_model)
-    use(client, fake_model, "start_vote", question="Buy a new pump?")
+    tools = offered(client, fake_model)
+    assert "draft_vote" not in tools
+    assert "open_vote" not in tools
+    use(client, fake_model, "open_vote")
     assert proposals(db) == []
 
 
