@@ -668,15 +668,6 @@ CHAT_BOOK_WHICH = "Nothing booked yet: which of these do you mean?\n{options}"
 CHAT_BOOK_NOT_FREE = "Nothing booked: \u201c{place}\u201d is not free for those days."
 CHAT_BOOK_REFUSED = "Nothing done: {why}."
 CHAT_BOOKED = "Booked: {line}\n{then}"
-CHAT_BOOK_PLANNED = (
-    "Not booked yet: {days}, {people}, {where}.{note} It is booked only after the member "
-    "has seen this and said yes."
-)
-CHAT_BOOK_NO_PLAN = "Nothing booked: there is no planned stay yet."
-CHAT_BOOK_NOT_SEEN = (
-    "Nothing booked: the member hasn't seen this stay yet. Show it to them; it can be "
-    "booked once they say yes in their next message."
-)
 CHAT_BOOK_REQUEST = "It is a request until {names} confirms it; the place is held until then."
 CHAT_BOOK_COUNTS = "It counts at once."
 CHAT_BOOK_CHANGED = "Changed: {line}\n{then}"

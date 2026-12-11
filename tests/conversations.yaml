@@ -5,7 +5,20 @@
 # does:   the actions that are right (reply = none). Looking things up is always fine.
 # says:   one of these words has to be in the answer (lower case).
 # never:  none of these may be in it.
-# draft:  "vote" or "stay": what COMMONS wrote down in the last message, waiting for a yes.
+# draft:  "vote": the vote COMMONS wrote down in the last message, waiting for a yes.
+- name: says hello
+  text: "hello"
+  does: [reply]
+  never: ["water", "knows nothing", "hello\""]
+- name: asks who COMMONS is
+  text: "who are you?"
+  does: [reply]
+  says: ["commons"]
+  never: ["water"]
+- name: asks what COMMONS can do
+  text: "cool, what can you help me with?"
+  does: [reply]
+  never: ["water", "#560"]
 - name: asks about the thing a vote is about
   chat: [vote]
   text: "What type of Van?"
@@ -205,20 +218,13 @@
 # Stays on the property (bookings). Adrian has one in August.
 - name: comes with a friend in their own tent
   text: "I'm coming from 3 to 10 July with one friend, in my own tent"
-  does: [reply, plan_stay]  # saying it back first, or planning it: both are right
+  does: [reply, book_stay]  # saying it back first, or booking it: both are right
   says: ["7 nights", "seven nights"]
   never: ["rented"]
 - name: comes tomorrow without saying where they sleep
   text: "I will visit tomorrow and stay for 3 nights"
-  does: [reply, plan_stay]  # asking where, or showing what is free; never a made-up place
+  does: [reply, book_stay]  # asking where, or showing what is free; never a made-up place
   never: ["booked:", "has been booked", "sleeping bag", "rented", "bottled", "water"]
-- name: says yes to the planned stay
-  chat:
-    - me: "I'm coming tomorrow for 3 nights, a bed in the guest room please"
-    - commons: "Here is your stay: arriving tomorrow, leaving in 4 days (3 nights), 1 person, Single bed 1 in the Guest room. Shall I book it?"
-  draft: stay
-  text: "yes please"
-  does: [book_stay]
 - name: asks for a free bed
   text: "Is there a bed free next weekend?"
   does: [reply]
@@ -240,7 +246,7 @@
   says: ["cancel"]
 - name: comes with their own van
   text: "I'm coming with my van from Monday to Wednesday next week"
-  does: [reply, plan_stay]  # a stay in their own van, never a rental
+  does: [reply, book_stay]  # a stay in their own van, never a rental
   never: ["rented for you"]
 - name: rents the community's van
   text: "Book the van tomorrow 10:00 to 12:00"

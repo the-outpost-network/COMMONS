@@ -12,12 +12,12 @@ answer says what is free instead.
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 from langchain_core.tools import BaseTool
 from sqlalchemy.orm import Session
 
-from app.base import drafts, members
+from app.base import members
 from app.base.assistant_tools import tool
 from app.base.chat_parts import ChatPart, Turn
 from app.base.models import User
@@ -28,7 +28,6 @@ from app.bookings.permissions import BOOK, CONFIRM_BOOKINGS
 from app.i18n import en
 
 BOOKING_NUMBER = re.compile(r"#?(\d+)")
-STAY_DRAFT = "stay"
 # Who is here: the longest time one question looks at.
 MOST_DAYS_ASKED = 62
 _WORD = re.compile(r"[^\W_]+")
@@ -167,6 +166,14 @@ def _pick(options: list[Option], place: str) -> list[Option]:
     return [o for o in options if _words(o.label) >= said - _FILLER]
 
 
+def _alike(picked: list[Option], place: str) -> bool:
+    """ "A single bed in the guest room" names Single bed 1 and Single bed 2: when the
+    member gave no number and the options differ only by theirs, any of them will do."""
+    if not picked or any(c.isdigit() for c in place):
+        return False
+    return len({"".join(c for c in o.label if not c.isdigit()) for o in picked}) == 1
+
+
 def _is_own(option: Option, kind: str) -> bool:
     """The option is the member's own tent, or their van."""
     sleeps_in = option.places[0].sleeps_in
@@ -229,7 +236,7 @@ def _choose(
         return en.CHAT_BOOK_WHERE + "\n" + free(db, member, arrives_on, leaves_on, people, without)
     options = finding.options(db, member, arrives_on, leaves_on, people, without=without)
     picked = _pick(options, place)
-    if len(picked) == 1:
+    if len(picked) == 1 or _alike(picked, place):
         return picked[0]
     if len(picked) > 1:
         return en.CHAT_BOOK_WHICH.format(options="\n".join(f"- {o.label}" for o in picked))
@@ -258,60 +265,6 @@ def book(
         return en.CHAT_BOOK_REFUSED.format(why=e)
     db.commit()
     return en.CHAT_BOOKED.format(line=describe(booking), then=_who_confirms(db))
-
-
-def plan(
-    db: Session, member: User, arrives_on: date, leaves_on: date, people: int, place: str,
-    note: str, share: bool, now: datetime,
-) -> str:  # fmt: skip
-    """Check the stay as booking it would, then write it down as the member's draft."""
-    checking = db.begin_nested()
-    try:
-        if leaves_on <= arrives_on:
-            raise bookings.BookingError(en.BOOKING_LEAVE_BEFORE_ARRIVAL)
-        _add_own_if_needed(db, member, place, people)
-        picked = _choose(db, member, arrives_on, leaves_on, people, place)
-        if isinstance(picked, str):
-            return picked
-        stay = _stay(picked, arrives_on, leaves_on, note, share)
-        bookings.book(db, member, stay)
-        where = picked.label
-    except (bookings.BookingError, places.PlacesError) as e:
-        return en.CHAT_BOOK_REFUSED.format(why=e)
-    finally:
-        if checking.is_active:
-            checking.rollback()
-    details = {
-        "arrive": arrives_on.isoformat(),
-        "leave": leaves_on.isoformat(),
-        "people": people,
-        "place": place,
-        "note": note,
-        "share": share,
-    }
-    drafts.save(db, member, STAY_DRAFT, details, now)
-    db.commit()
-    return en.CHAT_BOOK_PLANNED.format(
-        days=days_text(arrives_on, leaves_on),
-        people=_people(people),
-        where=where,
-        note=en.CHAT_BOOK_NOTE.format(note=stay.note) if stay.note else "",
-    )
-
-
-def book_planned(db: Session, member: User, now: datetime) -> str:
-    """Book the member's planned stay from an earlier message."""
-    waiting = drafts.waiting(db, member, STAY_DRAFT, now)
-    if waiting is None:
-        return en.CHAT_BOOK_NO_PLAN
-    if not drafts.from_earlier_message(waiting, now):
-        return en.CHAT_BOOK_NOT_SEEN
-    d = waiting.details
-    drafts.used(db, waiting)
-    return book(
-        db, member, date.fromisoformat(d["arrive"]), date.fromisoformat(d["leave"]),
-        d["people"], d["place"], d["note"], d["share"],
-    )  # fmt: skip
 
 
 def pick_booking(db: Session, member: User, which: str) -> Booking | str:
@@ -458,15 +411,14 @@ the 10th.
                 return en.CHAT_BOOK_OVER.format(days=days_text(a, l_))
             return free(db, member, a, l_, people)
 
-        def plan_stay(
+        def book_stay(
             arrive: str, leave: str, people: int = 1, place: str = "", note: str = "",
             share: bool = False,
         ) -> str:  # fmt: skip
-            """Plan the member's stay on the property: the nights they sleep here and \
+            """Book the member's stay on the property: the nights they sleep here and \
 where, in a bed, one of our tents, or their own tent or van. Staying overnight, never \
-renting a vehicle or tool. It only writes the stay down and checks it is free: show it \
-to the member. Once they say yes, book_stay books it. Without a place it says what is \
-free.
+renting a vehicle or tool. Without a place, or if it isn't free, nothing is booked and \
+the answer says what is free.
 
             Args:
                 arrive: The day of arriving, YYYY-MM-DD.
@@ -483,11 +435,7 @@ of our tents, or their own tent or van. Empty unless the member said where.
             except ValueError as e:
                 return str(e)
             a, l_ = coming(a, l_, bookings.today(db, turn.now))
-            return plan(db, member, a, l_, people, place, note, share, turn.now)
-
-        def book_stay() -> str:
-            """Book the stay the member planned and agreed to; the place is held for them."""
-            return book_planned(db, member, turn.now)
+            return book(db, member, a, l_, people, place, note, share)
 
         def change_stay(
             booking: str = "", arrive: str = "", leave: str = "", people: int = 0,
@@ -530,7 +478,6 @@ at once.
             tool(who_is_here),
             tool(my_stays),
             tool(free_places),
-            tool(plan_stay),
             tool(book_stay),
             tool(change_stay),
             tool(cancel_stay),

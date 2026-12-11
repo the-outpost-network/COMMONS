@@ -138,7 +138,7 @@ def world(db, log_signer):
 ACTIONS = {
     "log_entry", "correct_entry", "rent", "change_rental", "end_rental",
     "vote", "draft_vote", "open_vote", "cancel_vote", "change_my_name",
-    "plan_stay", "book_stay", "change_stay", "cancel_stay",
+    "book_stay", "change_stay", "cancel_stay",
 }  # fmt: skip
 
 
@@ -174,20 +174,14 @@ def test_conversation(db, settings, log_signer, world, case):
     if not LLM_URL:
         pytest.skip("set COMMONS_TEST_LLM_URL (and COMMONS_TEST_LLM_KEY) to run")
 
-    if "draft" in case:
-        # What COMMONS wrote down in the chat's last message, waiting for the yes.
+    if case.get("draft") == "vote":
+        # The vote COMMONS wrote down in the chat's last message, waiting for the yes.
         adrian = members.get_by_matrix_id(db, f"@adrian:{SERVER}")
-        tomorrow = utcnow().date() + timedelta(days=1)
         plain = next(t["slug"] for t in VOTING["types"] if not t.get("amount"))
-        details = {
-            "vote": {"question": "Should we paint the barn red?", "options": ["Yes", "No"],
-                     "vote_type": plain, "why": "", "amount": None,
-                     "amount_unknown": False, "anonymous": False},
-            "stay": {"arrive": tomorrow.isoformat(),
-                     "leave": (tomorrow + timedelta(days=3)).isoformat(), "people": 1,
-                     "place": "guest room", "note": "", "share": False},
-        }[case["draft"]]  # fmt: skip
-        drafts.save(db, adrian, case["draft"], details, utcnow() - timedelta(minutes=1))
+        details = {"question": "Should we paint the barn red?", "options": ["Yes", "No"],
+                   "vote_type": plain, "why": "", "amount": None, "amount_unknown": False,
+                   "anonymous": False}  # fmt: skip
+        drafts.save(db, adrian, "vote", details, utcnow() - timedelta(minutes=1))
         db.commit()
 
     if case.get("vote_has_ended"):

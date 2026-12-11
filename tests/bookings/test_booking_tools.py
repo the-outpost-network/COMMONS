@@ -17,7 +17,6 @@ from app.base import members
 from app.bookings import bookings, places
 from app.bookings.bookings import Place, Stay
 from app.bookings.models import Booking, Tent, Van
-from app.i18n import en
 from app.rentals import rentables
 from app.rentals.models import Rental
 
@@ -65,11 +64,7 @@ def use(client, fake_model, tool: str, **args) -> str:
 
 
 def stay(client, fake_model, **args) -> str:
-    """The stay planned in one message and booked after the member's yes in the next."""
-    planned = use(client, fake_model, "plan_stay", **args)
-    if not planned.startswith("Not booked yet"):
-        return planned
-    return use(client, fake_model, "book_stay")
+    return use(client, fake_model, "book_stay", **args)
 
 
 def booked(db) -> list[Booking]:
@@ -82,14 +77,14 @@ def test_the_tools_are_offered_once_there_are_places(client, db, nora, fake_mode
     client.post(
         "/internal/assistant", json={"sender": NORA, "room_id": ROOM, "text": "hi"}, headers=AUTH
     )
-    assert "plan_stay" not in fake_model.tools[-1]
+    assert "book_stay" not in fake_model.tools[-1]
     places.create_space(db, places.SpaceSpec(name="Meadow", camping_spots=2))
     db.commit()
     fake_model.take(says("Hi"))
     client.post(
         "/internal/assistant", json={"sender": NORA, "room_id": ROOM, "text": "hi"}, headers=AUTH
     )
-    stays = {"my_stays", "free_places", "plan_stay", "book_stay", "change_stay", "cancel_stay"}
+    stays = {"my_stays", "free_places", "book_stay", "change_stay", "cancel_stay"}
     assert stays <= set(fake_model.tools[-1])
 
 
@@ -148,13 +143,27 @@ def test_without_a_place_nothing_is_booked_and_what_is_free_is_said(
     assert booked(db) == []
 
 
-def test_words_that_fit_several_places_are_asked_about(client, db, nora, site, fake_model):
+def test_any_of_alike_places_will_do(client, db, nora, site, fake_model):
     said = stay(client, fake_model, arrive=str(day(3)), leave=str(day(4)),
-               people=1, place="a single bed")  # fmt: skip
+               people=1, place="a single bed in the guest room")  # fmt: skip
+    assert said.startswith("Booked: ")
+    assert [p.bed.name for p in booked(db)[0].places] == ["Single bed 1"]
+
+
+def test_words_that_fit_different_places_are_asked_about(client, db, nora, site, fake_model):
+    places.create_bed(db, site["guest"], places.BedSpec(name="Double bed", capacity=2))
+    db.commit()
+    said = stay(client, fake_model, arrive=str(day(3)), leave=str(day(4)),
+               people=1, place="a bed in the guest room")  # fmt: skip
     assert said.startswith("Nothing booked yet: which of these do you mean?")
     assert "Single bed 1" in said
-    assert "Single bed 2" in said
+    assert "Double bed" in said
     assert booked(db) == []
+
+
+def test_a_number_picks_that_one(client, db, nora, site, fake_model):
+    stay(client, fake_model, arrive=str(day(3)), leave=str(day(4)), place="single bed 2")
+    assert [p.bed.name for p in booked(db)[0].places] == ["Single bed 2"]
 
 
 def test_a_taken_place_says_what_is_free_and_the_nearest_days(
@@ -226,48 +235,3 @@ def test_a_changed_place_must_be_free(client, db, nora, site, fake_model, log_si
     said = use(client, fake_model, "change_stay", place="Single bed 2")
     assert said.startswith("Nothing booked: “Single bed 2” is not free")
     assert [p.bed.name for p in booked(db)[0].places] == ["Single bed 1"]
-
-
-# --- planned first, booked after the member's yes --------------------------------------
-
-
-def test_a_plan_books_nothing_and_says_what_it_would_be(client, db, nora, site, fake_model):
-    said = use(client, fake_model, "plan_stay", arrive=str(day(3)), leave=str(day(6)),
-               place="Single bed 1")  # fmt: skip
-    assert said.startswith("Not booked yet: arriving")
-    assert "(3 nights), 1 person, Single bed 1 in Guest room." in said
-    assert booked(db) == []
-
-
-def test_a_plan_is_never_booked_in_the_message_that_made_it(client, db, nora, site, fake_model):
-    """However wrong the model reads a message, nothing is booked before the member has
-    seen it."""
-    fake_model.steps.clear()
-    fake_model.take(
-        calls("plan_stay", arrive=str(day(3)), leave=str(day(6)), place="my own tent"),
-        calls("book_stay"),
-        says("Done."),
-    )
-    client.post(
-        "/internal/assistant", json={"sender": NORA, "room_id": ROOM, "text": "…"}, headers=AUTH
-    )
-    assert fake_model.tool_results()[-1] == en.CHAT_BOOK_NOT_SEEN
-    assert booked(db) == []
-    # Planning with "my own tent" adds no tent until the stay is booked.
-    assert db.scalars(select(Tent).where(Tent.owner_id.is_not(None))).all() == []
-
-
-def test_book_stay_without_a_plan_books_nothing(client, db, nora, site, fake_model):
-    assert use(client, fake_model, "book_stay") == en.CHAT_BOOK_NO_PLAN
-    assert booked(db) == []
-
-
-def test_a_place_taken_since_the_plan_is_not_booked(client, db, nora, site, fake_model):
-    use(client, fake_model, "plan_stay", arrive=str(day(3)), leave=str(day(6)),
-        place="Single bed 1")  # fmt: skip
-    bea = members.get_by_matrix_id(db, f"@bea:{SERVER}")
-    bookings.book(db, bea, Stay(day(3), day(6), (Place(1, bed=site["one"]),)))
-    db.commit()
-    said = use(client, fake_model, "book_stay")
-    assert said.startswith("Nothing booked")
-    assert [b.user_id for b in booked(db)] == [bea.id]
