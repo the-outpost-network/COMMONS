@@ -29,7 +29,7 @@ ADMIN = f"@ada:{SERVER}"
 
 @pytest.fixture
 def people(db, log_signer):
-    """Nora and Tom are members, Bea is on the board, Vic a visitor, Ada an admin."""
+    """Nora and Tom are members, Bea is on the board, Vic a visitor."""
     made = {
         "nora": members.add_member(db, f"@nora:{SERVER}", "Nora", signer=log_signer),
         "tom": members.add_member(db, f"@tom:{SERVER}", "Tom", signer=log_signer),
@@ -295,6 +295,30 @@ def test_without_confirmation_a_booking_counts_at_once(db, people, site):
     assert nights(db, 1, 1) == [1]
 
 
+def test_a_stay_booked_by_who_may_confirm_counts_at_once(db, people, site):
+    """The board would only confirm its own stay: it is confirmed by booking it."""
+    beas = bookings.book(db, people["bea"], stay(1, 3, in_bed(site["single"])))
+    assert beas.is_confirmed
+    assert beas.confirmed_by == people["bea"].id
+    for_nora = bookings.book(
+        db, people["bea"], stay(1, 3, in_bed(site["double"])), member=people["nora"]
+    )
+    assert for_nora.is_confirmed
+    assert for_nora.confirmed_by == people["bea"].id
+    db.commit()
+    assert nights(db, 1, 2) == [2, 2]
+
+
+def test_a_stay_changed_by_who_may_confirm_stays_confirmed(db, people, site):
+    beas = bookings.book(db, people["bea"], stay(1, 3, in_bed(site["single"])))
+    assert not bookings.change(db, people["bea"], beas, stay(2, 5, in_bed(site["single"])))
+    assert beas.is_confirmed
+    noras = bookings.book(db, people["nora"], stay(1, 3, in_bed(site["double"])))
+    assert not noras.is_confirmed
+    assert not bookings.change(db, people["bea"], noras, stay(1, 4, in_bed(site["double"])))
+    assert noras.confirmed_by == people["bea"].id
+
+
 def test_without_the_right_to_book_nobody_books(db, people, site):
     db.execute(text("DELETE FROM role_permission WHERE permission = 'book'"))
     db.expire_all()
@@ -365,8 +389,6 @@ def test_the_board_books_for_other_members(db, people, site):
         stay(1, 3, in_bed(site["double"], 2), Place(4, tent=site["bell"], space=site["meadow"])),
         member=people["tom"],
     )  # fmt: skip
-    bookings.confirm(db, people["bea"], for_nora)
-    bookings.confirm(db, people["bea"], choir)
     db.commit()
     assert (choir.user_id, choir.people) == (people["tom"].id, 6)
     assert nights(db, 1, 2) == [7, 6]
@@ -393,8 +415,8 @@ def test_old_names_are_removed_and_the_counts_stay(db, people, site):
     )
     van = own(db, people["tom"], Van, name="Bulli", capacity=2)
     toms = bookings.book(db, people["tom"], stay(1, 3, Place(2, van=van, space=site["meadow"])))
-    beas = bookings.book(db, people["bea"], stay(1, 2, in_bed(site["double"], 2)))
-    for b in (noras, toms, beas):
+    bookings.book(db, people["bea"], stay(1, 2, in_bed(site["double"], 2)))
+    for b in (noras, toms):
         bookings.confirm(db, people["bea"], b)
     db.commit()
     counted = nights(db, 1, 2)

@@ -109,8 +109,8 @@ def where(booking: Booking) -> str:
     return ", ".join(bookings.place_name(p) for p in booking.places)
 
 
-def _who_confirms(db) -> str:
-    if not bookings.settings(db).needs_confirmation:
+def _who_confirms(db, actor) -> str:
+    if bookings.counts_at_once(db, actor):
         return en.BOOKING_COUNTS_AT_ONCE
     names = [members.member_name(m) for m in members.who_may(db, CONFIRM_BOOKINGS)]
     return en.BOOKING_NEEDS_CONFIRMING.format(names=", ".join(names) or en.BOOKING_THE_BOARD)
@@ -199,7 +199,7 @@ def _choose(
         note=booking.note if note is None and booking is not None else (note or ""),
         chosen=chosen,
         share=share,
-        who_confirms=_who_confirms(db),
+        who_confirms=_who_confirms(db, current.member),
         action=f"{HOME}/{booking.id}" if booking else HOME,
     )
 
@@ -272,7 +272,7 @@ async def book(request: Request, db: DB, current: CsrfChecked) -> Response:
     db.commit()
     if member.id != current.member.id:
         return RedirectResponse(f"{PLANNING}?done=booked_for", status_code=303)
-    done = "requested" if bookings.settings(db).needs_confirmation else "booked"
+    done = "booked" if bookings.counts_at_once(db, current.member) else "requested"
     return RedirectResponse(f"{HOME}?done={done}", status_code=303)
 
 
