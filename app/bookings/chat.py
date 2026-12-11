@@ -219,8 +219,8 @@ def _stay(option: Option, arrives_on, leaves_on, note, share) -> bookings.Stay:
     )
 
 
-def _who_confirms(db: Session) -> str:
-    if not bookings.settings(db).needs_confirmation:
+def _who_confirms(db: Session, member: User) -> str:
+    if bookings.counts_at_once(db, member):
         return en.CHAT_BOOK_COUNTS
     names = [members.member_name(m) for m in members.who_may(db, CONFIRM_BOOKINGS)]
     return en.CHAT_BOOK_REQUEST.format(names=" or ".join(names) or en.BOOKING_THE_BOARD)
@@ -264,7 +264,7 @@ def book(
         db.rollback()
         return en.CHAT_BOOK_REFUSED.format(why=e)
     db.commit()
-    return en.CHAT_BOOKED.format(line=describe(booking), then=_who_confirms(db))
+    return en.CHAT_BOOKED.format(line=describe(booking), then=_who_confirms(db, member))
 
 
 def pick_booking(db: Session, member: User, which: str) -> Booking | str:
@@ -304,7 +304,7 @@ def change(
         db.rollback()
         return en.CHAT_BOOK_REFUSED.format(why=e)
     db.commit()
-    then = _who_confirms(db) if again else ""
+    then = _who_confirms(db, member) if again else ""
     return en.CHAT_BOOK_CHANGED.format(line=describe(booking), then=then).strip()
 
 

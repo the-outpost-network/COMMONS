@@ -269,7 +269,8 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
     rental = calendar.rent(db, target, thing, start, start + timedelta(hours=1), channel="web")
     first = bookings.today(db) + timedelta(days=3)
     stay = bookings.Stay(first, first + timedelta(days=2), (bookings.Place(1, bed=bed),))
-    booking = bookings.book(db, target, stay)
+    # A member's request: one the board books itself counts at once.
+    booking = bookings.book(db, creator, stay)
     db.commit()
     thing_before = rentables.values(thing)
     places_before = (places.space_values(meadow), places.bed_values(bed), places.tent_values(tent))
