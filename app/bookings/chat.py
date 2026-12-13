@@ -166,12 +166,25 @@ def _pick(options: list[Option], place: str) -> list[Option]:
     return [o for o in options if _words(o.label) >= said - _FILLER]
 
 
+def _each_named(options: list[Option], place: str) -> list[Option]:
+    """ "Single bed 1 or Single bed 2 in the guest room": the options named in full."""
+    said = _words(place)
+    return [o for o in options if _words(o.label) - _FILLER <= said]
+
+
+def _without_number(option: Option) -> str:
+    return "".join(c for c in option.label if not c.isdigit())
+
+
 def _alike(picked: list[Option], place: str) -> bool:
-    """ "A single bed in the guest room" names Single bed 1 and Single bed 2: when the
-    member gave no number and the options differ only by theirs, any of them will do."""
-    if not picked or any(c.isdigit() for c in place):
+    """ "A single bed in the guest room" names Single bed 1 and Single bed 2: options
+    that differ only by their number, and the member gave none of them or named each
+    of them in full: any of them will do."""
+    if len({_without_number(o) for o in picked}) != 1:
         return False
-    return len({"".join(c for c in o.label if not c.isdigit()) for o in picked}) == 1
+    said = _words(place)
+    numbers = {w for w in said if w.isdigit()}
+    return not numbers or all(_words(o.label) - _FILLER <= said for o in picked)
 
 
 def _is_own(option: Option, kind: str) -> bool:
@@ -235,7 +248,7 @@ def _choose(
     if not place.strip():
         return en.CHAT_BOOK_WHERE + "\n" + free(db, member, arrives_on, leaves_on, people, without)
     options = finding.options(db, member, arrives_on, leaves_on, people, without=without)
-    picked = _pick(options, place)
+    picked = _pick(options, place) or _each_named(options, place)
     if len(picked) == 1 or _alike(picked, place):
         return picked[0]
     if len(picked) > 1:

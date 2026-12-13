@@ -150,6 +150,13 @@ def test_any_of_alike_places_will_do(client, db, nora, site, fake_model):
     assert [p.bed.name for p in booked(db)[0].places] == ["Single bed 1"]
 
 
+def test_alike_places_each_named_take_a_free_one(client, db, nora, site, fake_model):
+    said = stay(client, fake_model, arrive=str(day(3)), leave=str(day(4)), people=1,
+                place="Guest room with Single bed 1 and Single bed 2")  # fmt: skip
+    assert said.startswith("Booked: ")
+    assert [p.bed.name for p in booked(db)[0].places] == ["Single bed 1"]
+
+
 def test_words_that_fit_different_places_are_asked_about(client, db, nora, site, fake_model):
     places.create_bed(db, site["guest"], places.BedSpec(name="Double bed", capacity=2))
     db.commit()
