@@ -164,8 +164,13 @@ fmt: ## Auto-fix lint issues and format
 	$(PYTHON) -m ruff check --fix .
 	$(PYTHON) -m ruff format .
 
+# orjson has these four advisories with no fixed release yet. Only langgraph-sdk and
+# langsmith import it, for remote graphs and tracing, which COMMONS never uses: nothing
+# here calls it. Remove the ignores as soon as a fixed orjson is out.
+ORJSON_UNFIXED = PYSEC-2026-4403 PYSEC-2026-4404 PYSEC-2026-4405 PYSEC-2026-4406
+
 audit: ## pip-audit (dependencies) + bandit (code)
-	$(PYTHON) -m pip_audit
+	$(PYTHON) -m pip_audit $(addprefix --ignore-vuln ,$(ORJSON_UNFIXED))
 	$(PYTHON) -m bandit -q -r app bot scripts
 
 preflight: ## Cloud/security preflight check

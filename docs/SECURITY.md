@@ -35,7 +35,7 @@ Every control from the checklist, where it is enforced and what proves it. "CI" 
 | Phone-calendar tokens stored only as SHA-256, revocable, kept out of access logs | `app/calendar/phone_calendar.py`, `calendar_token` table | `tests/calendar/test_calendar_page.py` (`test_only_the_hash_is_stored`, `test_revoke_and_remake_stop_the_old_link`, `test_tokens_never_reach_the_access_log`) |
 | Sensor tokens hashed and revocable | not built: there is no sensor endpoint yet | **Gap:** must ship with hashing, revocation and authz rows |
 | **Supply chain** | | |
-| `pip-audit` and `bandit` clean | `make audit`; CI | CI steps `pip-audit`, `bandit` |
+| `pip-audit` and `bandit` clean | `make audit`; CI. Four orjson advisories without a fixed release are skipped by ID: only langgraph-sdk and langsmith import orjson, for remote graphs and tracing, which COMMONS doesn't use | CI steps `pip-audit`, `bandit` |
 | Model GGUF matches `deploy/models.sha256` | `make fetch-model` and `make up` (via `make verify-model`) | `test_make_up_verifies_the_model_checksum` (CI) |
 | No cloud URLs, CDN assets or committed secrets | `make preflight` (scans the files git would commit, so local `.env` and `secrets/` on a working box are not errors), `make check-domains` | CI |
 | Push carries only `event_id_only` (no content or sender to Element/Apple/Google) | Element X registers its pushers with `event_id_only`; `push.include_content: false` in `deploy/synapse/homeserver.yaml` | `test_push_privacy.py` (CI: config, check logic); `make check-pushers` on the box: 3 of 3 pushers `event_id_only` on 16 Nov 2026 |
