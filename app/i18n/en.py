@@ -481,6 +481,16 @@ BOOKING_NOTE_ONE_LINE = "the text must be one line"
 BOOKING_CANCELLED = "that booking was cancelled"
 BOOKING_DECLINED = "that booking was declined"
 BOOKING_OVER = "that stay is already over"
+BOOKING_NOT_YET = "that day hasn't come yet"
+BOOKING_ARRIVING_EARLIER = (
+    "the stay begins on {day:%A %-d %B}: arriving earlier is a change of the stay"
+)
+BOOKING_ARRIVING_AFTER = "that is after the stay ended"
+BOOKING_STAYING_LONGER = "the stay ends on {day:%A %-d %B}: staying longer is a change of the stay"
+BOOKING_LEAVING_BEFORE = (
+    "a stay is at least one night, and it began on {day:%A %-d %B}; not staying at all is "
+    "cancelling it"
+)
 BOOKING_ALREADY_CONFIRMED = "that booking is already confirmed"
 BOOKING_NEEDS_REASON = "please give a reason"
 BOOKING_OWN_NAME_TAKEN = "you already have one called {name}"
@@ -493,6 +503,16 @@ BOOKING_OWN_TENT = "Your tent {tent} on {space}"
 BOOKING_OWN_VAN = "Your van {van} on {space}"
 BOOKING_NO_LONGER_FREE = "that place isn't free any more for those days: please choose again"
 BOOKING_MOVE_STARTED = "that stay has already begun; moving during a stay isn't possible yet"
+BOOKING_ARRIVED_FACTS = (
+    "Their stay on the property: arriving {arrives:%A %-d %B}, leaving {leaves:%A %-d %B}, "
+    "people: {people}, sleeping in {where}. The day of arriving has come, and they haven't "
+    "said whether they have arrived. Until they do, COMMONS counts the planned days."
+)
+BOOKING_LEFT_FACTS = (
+    "Their stay on the property: arriving {arrives:%A %-d %B}, leaving {leaves:%A %-d %B}, "
+    "people: {people}, sleeping in {where}. The day of leaving has come, and they haven't "
+    "said whether they have left. Until they do, COMMONS counts the planned days."
+)
 BOOKING_MOVED_FACTS = (
     "{by} from the board moved their stay, arriving {arrives:%A %-d %B} and leaving "
     "{leaves:%A %-d %B}. They were to sleep in: {before}. Now they sleep in: {now}. "
@@ -568,6 +588,10 @@ BOOKINGS_N_PEOPLE = "{n} people"
 BOOKINGS_DAYS = "{arrives:%a %-d %b} to {leaves:%a %-d %b %Y}"
 BOOKINGS_CHANGE = "Change"
 BOOKINGS_CANCEL = "Cancel"
+BOOKINGS_ARRIVE = "I'm here"
+BOOKINGS_LEAVE = "I've left"
+BOOKINGS_ARRIVED_ON = "Arrived {day:%a %-d %b}"
+BOOKINGS_LEFT_ON = "Left {day:%a %-d %b}"
 BOOKING_STATE = {
     "requested": "Waiting for confirmation",
     "confirmed": "Confirmed",
@@ -605,6 +629,8 @@ BOOKING_DONE = {
     "changed": "Changed.",
     "changed_again": "Changed. It needs to be confirmed again; your place is held for you.",
     "cancelled": "Cancelled. The place is free for others.",
+    "arrived": "Welcome! You're written down as here.",
+    "left": "Written down: you've left. Safe travels!",
 }
 BOOKING_CHOOSE_TITLE = "Where do you want to sleep?"
 BOOKING_FOR_TITLE = "A stay for {name}"
@@ -673,6 +699,9 @@ CHAT_BOOK_COUNTS = "It counts at once."
 CHAT_BOOK_CHANGED = "Changed: {line}\n{then}"
 CHAT_BOOK_CANCELLED = "Cancelled the stay {days}. The place is free for others."
 CHAT_BOOK_WHICH_STAY = "Which stay? Your stays:\n{stays}"
+CHAT_BOOK_NONE_NOW = "You have no stay that begins or ends around today."
+CHAT_BOOK_ARRIVED = "Written down: arrived on {day:%A %-d %B}, for the stay {days}."
+CHAT_BOOK_LEFT = "Written down: left on {day:%A %-d %B}, from the stay {days}."
 CHAT_BOOK_OWN_NAME = {"tent": "My tent", "van": "My van"}
 CHAT_BOOK_OVER = "Those days are already over ({days}): which days do you mean?"
 

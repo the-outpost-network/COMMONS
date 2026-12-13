@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import or_, select, update
@@ -67,6 +67,9 @@ class BookingSettings(BaseModel):
     needs_confirmation: bool = True
     # The names of a booking are removed this many days after the day of leaving.
     names_kept_days: int = Field(default=365, ge=30, le=10 * 366)
+    # On the day of arriving and of leaving, COMMONS asks from this time whether the
+    # member has arrived or left (HH:MM, the community's time).
+    asks_at: str = Field(default="19:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
 def settings(db: Session) -> BookingSettings:
@@ -577,6 +580,67 @@ def cancel(db: Session, actor: User, booking: Booking, *, now: datetime | None =
     _still_holds(db, booking, now)
     booking.cancelled_at = now
     booking.cancelled_by = actor.id
+    db.flush()
+
+
+# --- arriving and leaving ----------------------------------------------------------
+
+
+def arrived_on(db: Session, booking: Booking) -> date:
+    """The first day of the stay: the day they said they arrived, or the planned one."""
+    if booking.arrived_at is None:
+        return booking.arrives_on
+    return booking.arrived_at.astimezone(community.timezone(db)).date()
+
+
+def _when(db: Session, day: date, now: datetime) -> datetime:
+    """The moment written down for `day`: now if it is today, else midday then."""
+    if day == today(db, now):
+        return now
+    return datetime.combine(day, time(12), community.timezone(db)).astimezone(UTC)
+
+
+def _may_say(actor: User, booking: Booking) -> None:
+    _may_change(actor, booking)
+    if booking.cancelled_at is not None:
+        raise BookingError(en.BOOKING_CANCELLED)
+    if booking.declined_at is not None:
+        raise BookingError(en.BOOKING_DECLINED)
+
+
+def arrive(
+    db: Session, actor: User, booking: Booking, day: date, *, now: datetime | None = None
+) -> None:
+    """Write down the day the member arrived. Coming later than planned is fine;
+    coming earlier needs a free place, so it is a change of the stay."""
+    now = now or utcnow()
+    _may_say(actor, booking)
+    if day < booking.arrives_on:
+        raise BookingError(en.BOOKING_ARRIVING_EARLIER.format(day=booking.arrives_on))
+    left = None if booking.left_at is None else booking.left_at.astimezone(community.timezone(db))
+    if day >= booking.leaves_on or (left is not None and day > left.date()):
+        raise BookingError(en.BOOKING_ARRIVING_AFTER)
+    if day > today(db, now):
+        raise BookingError(en.BOOKING_NOT_YET)
+    booking.arrived_at = _when(db, day, now)
+    db.flush()
+
+
+def leave(
+    db: Session, actor: User, booking: Booking, day: date, *, now: datetime | None = None
+) -> None:
+    """Write down the day the member left. Leaving earlier than planned is fine and
+    frees the nights after; staying longer needs a free place, so it is a change. A
+    stay is at least one night: not staying at all is cancelling it."""
+    now = now or utcnow()
+    _may_say(actor, booking)
+    if day > booking.leaves_on:
+        raise BookingError(en.BOOKING_STAYING_LONGER.format(day=booking.leaves_on))
+    if day <= arrived_on(db, booking):
+        raise BookingError(en.BOOKING_LEAVING_BEFORE.format(day=arrived_on(db, booking)))
+    if day > today(db, now):
+        raise BookingError(en.BOOKING_NOT_YET)
+    booking.left_at = _when(db, day, now)
     db.flush()
 
 

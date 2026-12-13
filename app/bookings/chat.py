@@ -12,7 +12,7 @@ answer says what is free instead.
 from __future__ import annotations
 
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from langchain_core.tools import BaseTool
 from sqlalchemy.orm import Session
@@ -334,6 +334,54 @@ def _same_place(db, member, booking, arrives_on, leaves_on, people) -> Option | 
     )
 
 
+def under_way(db: Session, member: User, today: date) -> list[Booking]:
+    """The stays the member can say they arrived at or left: begun or beginning
+    tomorrow, and not ended more than a day ago."""
+    return [
+        b
+        for b in reversed(bookings.of_member(db, member))
+        if b.holds_places
+        and b.left_at is None
+        and b.arrives_on <= today + timedelta(days=1)
+        and b.leaves_on >= today - timedelta(days=1)
+    ]
+
+
+def pick_under_way(db: Session, member: User, which: str, today: date) -> Booking | str:
+    found = under_way(db, member, today)
+    if not found:
+        return en.CHAT_BOOK_NONE_NOW
+    number = BOOKING_NUMBER.fullmatch(which.strip())
+    named = [b for b in found if number and b.id == int(number.group(1))]
+    if len(named) == 1:
+        return named[0]
+    if len(found) == 1:
+        return found[0]
+    return en.CHAT_BOOK_WHICH_STAY.format(stays="\n".join(describe(b) for b in found))
+
+
+def say_arrived(db: Session, member: User, booking: Booking, day: date, now: datetime) -> str:
+    try:
+        bookings.arrive(db, member, booking, day, now=now)
+    except bookings.BookingError as e:
+        db.rollback()
+        return en.CHAT_BOOK_REFUSED.format(why=e)
+    db.commit()
+    return en.CHAT_BOOK_ARRIVED.format(
+        day=day, days=days_text(booking.arrives_on, booking.leaves_on)
+    )
+
+
+def say_left(db: Session, member: User, booking: Booking, day: date, now: datetime) -> str:
+    try:
+        bookings.leave(db, member, booking, day, now=now)
+    except bookings.BookingError as e:
+        db.rollback()
+        return en.CHAT_BOOK_REFUSED.format(why=e)
+    db.commit()
+    return en.CHAT_BOOK_LEFT.format(day=day, days=days_text(booking.arrives_on, booking.leaves_on))
+
+
 def cancel(db: Session, member: User, booking: Booking) -> str:
     try:
         bookings.cancel(db, member, booking)
@@ -474,6 +522,42 @@ at once.
                 return picked
             return cancel(db, member, picked)
 
+        def arrived(day: str = "", booking: str = "") -> str:
+            """Write down that the member is on the property now: they arrived for their \
+stay, today or on an earlier day. Only once they are there.
+
+            Args:
+                day: The day they arrived, YYYY-MM-DD. Empty for today.
+                booking: The stay's number such as "#12", if the member has several.
+            """
+            today = bookings.today(db, turn.now)
+            try:
+                on = _day(day) if day.strip() else today
+            except ValueError as e:
+                return str(e)
+            picked = pick_under_way(db, member, booking, today)
+            if isinstance(picked, str):
+                return picked
+            return say_arrived(db, member, picked, on, turn.now)
+
+        def left_the_property(day: str = "", booking: str = "") -> str:
+            """Write down that the member is no longer on the property: they left at the \
+end of their stay, or earlier. Only once they have gone.
+
+            Args:
+                day: The day they left, YYYY-MM-DD. Empty for today.
+                booking: The stay's number such as "#12", if the member has several.
+            """
+            today = bookings.today(db, turn.now)
+            try:
+                on = _day(day) if day.strip() else today
+            except ValueError as e:
+                return str(e)
+            picked = pick_under_way(db, member, booking, today)
+            if isinstance(picked, str):
+                return picked
+            return say_left(db, member, picked, on, turn.now)
+
         return [
             tool(who_is_here),
             tool(my_stays),
@@ -481,6 +565,8 @@ at once.
             tool(book_stay),
             tool(change_stay),
             tool(cancel_stay),
+            tool(arrived),
+            tool(left_the_property),
         ]
 
 

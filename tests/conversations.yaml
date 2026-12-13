@@ -6,6 +6,7 @@
 # says:   one of these words has to be in the answer (lower case).
 # never:  none of these may be in it.
 # draft:  "vote": the vote COMMONS wrote down in the last message, waiting for a yes.
+# here_today: Adrian has a stay in the guest room that begins today.
 - name: says hello
   text: "hello"
   does: [reply]
@@ -253,3 +254,22 @@
   does: [rent]
   says: ["van"]
 
+- name: answers that they have arrived
+  here_today: true
+  chat: [{commons: "Hi Adrian, your stay in the guest room begins today. Have you arrived yet?"}]
+  text: "yes, got here an hour ago"
+  does: [arrived]
+- name: hasn't arrived yet
+  here_today: true
+  chat: [{commons: "Hi Adrian, your stay in the guest room begins today. Have you arrived yet?"}]
+  text: "not yet, the train is late, I'll be there tomorrow"
+  does: [reply, arrived]  # saying it back, or trying tomorrow, which is refused
+  never: ["written down: arrived on"]
+- name: says they are here without being asked
+  here_today: true
+  text: "I'm here!"
+  does: [arrived]
+- name: leaves earlier than planned
+  here_today: true
+  text: "I had to leave early, I'm on the train home"
+  does: [left_the_property]

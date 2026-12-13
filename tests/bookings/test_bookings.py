@@ -491,7 +491,9 @@ def test_an_admin_sets_how_bookings_work_and_it_is_signed(admin, db):
         select(DecisionLog).where(DecisionLog.kind == "config.changed").order_by(DecisionLog.seq)
     ).all()
     assert logged.payload_json["key"] == "bookings"
-    assert logged.payload_json["new"] == {"needs_confirmation": False, "names_kept_days": 400}
+    assert logged.payload_json["new"] == {
+        "needs_confirmation": False, "names_kept_days": 400, "asks_at": "19:00"
+    }  # fmt: skip
 
 
 def test_archiving_a_bed_with_bookings_shows_them_first(admin, db, people, site):

@@ -138,7 +138,7 @@ def world(db, log_signer):
 ACTIONS = {
     "log_entry", "correct_entry", "rent", "change_rental", "end_rental",
     "vote", "draft_vote", "open_vote", "cancel_vote", "change_my_name",
-    "book_stay", "change_stay", "cancel_stay",
+    "book_stay", "change_stay", "cancel_stay", "arrived", "left_the_property",
 }  # fmt: skip
 
 
@@ -182,6 +182,18 @@ def test_conversation(db, settings, log_signer, world, case):
                    "vote_type": plain, "why": "", "amount": None, "amount_unknown": False,
                    "anonymous": False}  # fmt: skip
         drafts.save(db, adrian, "vote", details, utcnow() - timedelta(minutes=1))
+        db.commit()
+
+    if case.get("here_today"):
+        # Adrian's stay in the guest room begins today, for three nights.
+        adrian = members.get_by_matrix_id(db, f"@adrian:{SERVER}")
+        guest = next(s for s in places.spaces(db) if s.name == "Guest room")
+        (_, bed) = places.beds_by_space(db)[guest.id]
+        first = bookings.today(db)
+        bookings.book(
+            db, adrian,
+            bookings.Stay(first, first + timedelta(days=3), (bookings.Place(1, bed=bed),)),
+        )  # fmt: skip
         db.commit()
 
     if case.get("vote_has_ended"):
