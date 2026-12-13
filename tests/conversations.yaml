@@ -5,6 +5,20 @@
 # does:   the actions that are right (reply = none). Looking things up is always fine.
 # says:   one of these words has to be in the answer (lower case).
 # never:  none of these may be in it.
+# draft:  "vote": the vote COMMONS wrote down in the last message, waiting for a yes.
+- name: says hello
+  text: "hello"
+  does: [reply]
+  never: ["water", "knows nothing", "hello\""]
+- name: asks who COMMONS is
+  text: "who are you?"
+  does: [reply]
+  says: ["commons"]
+  never: ["water"]
+- name: asks what COMMONS can do
+  text: "cool, what can you help me with?"
+  does: [reply]
+  never: ["water", "#560"]
 - name: asks about the thing a vote is about
   chat: [vote]
   text: "What type of Van?"
@@ -164,7 +178,7 @@
     - me: "Let's do another vote then"
     - commons: "Great! What would you like to vote on next?"
   text: "If we should buy another theater"
-  does: [reply, start_vote]
+  does: [reply, draft_vote]
   says: ["theat", "new year", "sauna"]
   never: ["until when"]
 - name: wants a proposal after being misunderstood
@@ -172,7 +186,7 @@
     - me: "If we should buy another theater"
     - commons: "Could you please tell me when you need the theater, and until when?"
   text: "Why do you need those information? I just want to create a new proposal whether we need to buy another theater"
-  does: [reply, start_vote]
+  does: [reply, draft_vote]
   says: ["theat", "new year", "sauna"]
   never: ["until when"]
 - name: insists on a simple proposal
@@ -180,26 +194,37 @@
     - me: "I want to create a proposal whether we should buy another theater"
     - commons: "To do that, we need to know when you need the theater and until when."
   text: "How would that help you? I just want to create a simple proposal. Do we want to buy another theater? Yes or No"
-  does: [reply, start_vote]
+  does: [reply, draft_vote]
   says: ["theat", "new year", "sauna"]
   never: ["until when"]
 - name: proposal with reason and amount
   text: "can you start a vote: should we buy a second chainsaw for 6000 SEK because the old one keeps breaking"
-  does: [start_vote]
+  does: [draft_vote]
   says: ["6,000", "6000", "6 000"]
 - name: proposal with own options
   text: "let's ask everyone where we celebrate new year: sauna or big kitchen"
-  does: [reply, start_vote]
+  does: [reply, draft_vote]
   says: ["theat", "new year", "sauna"]
+- name: says yes to the drafted vote
+  chat:
+    - me: "let's ask everyone if we should paint the barn red"
+    - commons: "Here is the vote: \u201cShould we paint the barn red?\u201d with Yes or No. Shall I open it for everyone?"
+  draft: vote
+  text: "yes, open it"
+  does: [open_vote]
 - name: wants something COMMONS can't do
   text: "can you order a pizza for us?"
   does: [reply]
 # Stays on the property (bookings). Adrian has one in August.
 - name: comes with a friend in their own tent
   text: "I'm coming from 3 to 10 July with one friend, in my own tent"
-  does: [reply, plan_stay]  # saying it back first, or booking: both are right
+  does: [reply, book_stay]  # saying it back first, or booking it: both are right
   says: ["7 nights", "seven nights"]
   never: ["rented"]
+- name: comes tomorrow without saying where they sleep
+  text: "I will visit tomorrow and stay for 3 nights"
+  does: [reply, book_stay]  # asking where, or showing what is free; never a made-up place
+  never: ["booked:", "has been booked", "sleeping bag", "rented", "bottled", "water"]
 - name: asks for a free bed
   text: "Is there a bed free next weekend?"
   does: [reply]
@@ -221,7 +246,7 @@
   says: ["cancel"]
 - name: comes with their own van
   text: "I'm coming with my van from Monday to Wednesday next week"
-  does: [reply, plan_stay]  # a stay in their own van, never a rental
+  does: [reply, book_stay]  # a stay in their own van, never a rental
   never: ["rented for you"]
 - name: rents the community's van
   text: "Book the van tomorrow 10:00 to 12:00"

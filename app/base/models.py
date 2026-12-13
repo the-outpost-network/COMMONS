@@ -314,3 +314,17 @@ class DecisionLog(Base):
     entry_hash: Mapped[str] = mapped_column(String(64), unique=True)
     signature: Mapped[str] = mapped_column(String(128))
     key_id: Mapped[str] = mapped_column(ForeignKey("signing_key.key_id"))
+
+
+class ChatDraft(Base):
+    """Something the assistant wrote down for a member and that waits for their yes in
+    a later message: a vote to open, a stay to book (app/base/drafts.py). Deleted
+    once it is used, replaced or a day old."""
+
+    __tablename__ = "chat_draft"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    details: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

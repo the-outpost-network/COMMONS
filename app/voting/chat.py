@@ -1,7 +1,8 @@
 """Votes in the chat: what Voting adds to the assistant (app/base/chat_parts.py).
 
-Tools to see the votes, to vote, to start a vote and, for the board, to cancel one,
-always as the member who is writing and through `governance`, like the web.
+Tools to see the votes, to vote, to draft a vote and open it once the member has seen
+the draft (app/voting/chat_proposal.py) and, for the board, to cancel one, always as
+the member who is writing and through `governance`, like the web.
 
 A ballot is only taken in a direct chat with COMMONS, because in a shared room the
 message itself would show the choice. Its confirmation is the reply as code writes it,
@@ -50,7 +51,7 @@ vote closes.
 
         types = ", ".join(t.name for t in voting.types)
 
-        def start_vote(
+        def draft_vote(
             question: str,
             options: str = "",
             vote_type: str = "",
@@ -58,9 +59,9 @@ vote closes.
             amount: float = 0,
             anonymous: bool = False,
         ) -> str:
-            """Open a new vote: put a question to all members, who then choose between the \
-options. Everyone is told at once and it can't be changed after, so first tell the \
-member the question and the options, and open it when they agree.
+            """Write down a new vote that puts a question to all members, who then choose \
+between the options. It is only a draft: show it to the member. Once they say yes, \
+open_vote opens it.
 
             Args:
                 question: The question for everyone, as one short sentence.
@@ -70,9 +71,7 @@ member the question and the options, and open it when they agree.
                 amount: The money it is about, if the member gave an amount.
                 anonymous: True if the member asked not to be named as the one who proposed it.
             """
-            if signer is None:
-                return en.VOTE_CHAT_UNAVAILABLE
-            return chat_proposal.start(
+            return chat_proposal.draft(
                 db,
                 member,
                 question=question,
@@ -81,10 +80,15 @@ member the question and the options, and open it when they agree.
                 reason=reason or None,
                 amount=amount or None,
                 anonymous=anonymous,
-                signer=signer,
                 now=now,
-                tz=tz,
             )
+
+        def open_vote() -> str:
+            """Open the vote the member drafted and agreed to: everyone is told at once, \
+and it can't be changed after."""
+            if signer is None:
+                return en.VOTE_CHAT_UNAVAILABLE
+            return chat_proposal.open_draft(db, member, signer=signer, now=now, tz=tz)
 
         def cancel_vote(vote_number: int, reason: str) -> str:
             """Cancel an open vote. Only for the board and admins, and only with a reason, \
@@ -98,13 +102,13 @@ which every member is told.
                 return en.VOTE_CHAT_UNAVAILABLE
             return vote_chat.cancel(db, member, vote_number, reason, signer=signer, now=now)
 
-        start = tool(start_vote)
-        start.description += " " + en.CHAT_PROPOSE_TYPES.format(types=types)
+        draft = tool(draft_vote)
+        draft.description += " " + en.CHAT_PROPOSE_TYPES.format(types=types)
         found = [tool(votes)]
         if turn.direct:
             found.append(tool(vote, return_direct=True))
         if member.may(PROPOSE):
-            found.append(start)
+            found += [draft, tool(open_vote)]
         if governance.can_govern(member):
             found.append(tool(cancel_vote))
         return found

@@ -91,5 +91,5 @@ def test_the_chat_logs_but_offers_no_rentals_or_votes(admin, db, fake_model):
     assert [e.amount for e in db.query(ResourceEntry)] == [900]
     offered = fake_model.tools[0]
     assert "log_entry" in offered
-    for tool in ("rent", "votes", "vote", "start_vote", "my_rentals"):
+    for tool in ("rent", "votes", "vote", "draft_vote", "open_vote", "my_rentals"):
         assert tool not in offered
