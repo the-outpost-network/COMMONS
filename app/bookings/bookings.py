@@ -393,6 +393,17 @@ def _place_rows(stay: Stay) -> list[BookingPlace]:
 # --- booking -----------------------------------------------------------------------
 
 
+def counts_at_once(db: Session, actor: User) -> bool:
+    """Whether a stay the actor books or changes needs nobody's confirmation: the
+    community books without it, or the actor may confirm stays themselves."""
+    return not settings(db).needs_confirmation or actor.may(CONFIRM_BOOKINGS)
+
+
+def _confirmed_by_actor(db: Session, actor: User, booking: Booking, now: datetime) -> None:
+    booking.confirmed_at = now
+    booking.confirmed_by = actor.id if settings(db).needs_confirmation else None
+
+
 def book(
     db: Session,
     actor: User,
@@ -402,7 +413,7 @@ def book(
     now: datetime | None = None,
 ) -> Booking:
     """Book `stay` for the actor, or, with the right to, for another member. A
-    request until confirmed, unless the community books without confirmation."""
+    request until confirmed, unless it counts at once (`counts_at_once`)."""
     now = now or utcnow()
     if member is None or member.id == actor.id:
         member = actor
@@ -422,8 +433,8 @@ def book(
         created_by=actor.id,
         places=_place_rows(stay),
     )
-    if not settings(db).needs_confirmation:
-        booking.confirmed_at = now
+    if counts_at_once(db, actor):
+        _confirmed_by_actor(db, actor, booking, now)
     _write(db, booking, stay, lambda: db.add(booking))
     return booking
 
@@ -476,19 +487,21 @@ def change(
     )
     _check_stay(db, stay, booking.member)
     again = booking.confirmed_at is not None and _needs_new_confirmation(booking, stay)
-    confirm_at_once = not settings(db).needs_confirmation
+    at_once = counts_at_once(db, actor)
 
     def apply() -> None:
         booking.places = _place_rows(stay)
         booking.arrives_on = stay.arrives_on
         booking.leaves_on = stay.leaves_on
         booking.note = _text(stay.note, NOTE_MAX)
-        if again and not confirm_at_once:
+        if at_once and (again or booking.confirmed_at is None):
+            _confirmed_by_actor(db, actor, booking, now)
+        elif again:
             booking.confirmed_at = None
             booking.confirmed_by = None
 
     _write(db, booking, stay, apply)
-    return again and not confirm_at_once
+    return again and not at_once
 
 
 def move(
