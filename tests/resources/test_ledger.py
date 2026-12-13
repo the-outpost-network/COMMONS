@@ -634,11 +634,12 @@ def test_board_form_errors(member_client, db, water, gas, change, status, messag
 
 
 def test_board_when_is_local_time(member_client, db, water):
-    post_log(member_client, water, when="2026-11-10T08:30")
+    stockholm = ZoneInfo("Europe/Stockholm")
+    day = (utcnow() - timedelta(days=3)).astimezone(stockholm).date()
+    post_log(member_client, water, when=f"{day.isoformat()}T08:30")
     (e,) = db.query(ResourceEntry).all()
-    if e.occurred_at > utcnow():
-        pytest.skip("test clock is before 10 Nov 2026 08:30 Stockholm")
-    assert e.occurred_at == datetime(2026, 11, 10, 7, 30, tzinfo=UTC)  # CET = UTC+1
+    expected = datetime(day.year, day.month, day.day, 8, 30, tzinfo=stockholm)
+    assert e.occurred_at == expected.astimezone(UTC)
 
 
 def test_board_unknown_or_archived_resource(member_client, db, water):

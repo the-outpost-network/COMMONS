@@ -1,0 +1,15 @@
+{% set s = section.data %}
+<section class="stack-4" id="stays" aria-labelledby="h-here-today">
+  <div class="sect-h"><h2 id="h-here-today">{{ en.HERE_TODAY }}{% if s.headcount %} <span class="muted small">{{ s.headcount }}</span>{% endif %}</h2>
+    <a class="small" href="/calendar?view=week&type=stays">{{ en.HERE_ALL_STAYS }}</a></div>
+  <section class="card tight here">
+    {% if s.here %}
+      <ul class="now-list">{% for line in s.here %}<li>{{ line }}</li>{% endfor %}</ul>
+    {% else %}<span class="empty">{{ en.HERE_NOBODY_TODAY }}</span>{% endif %}
+    <h3 class="h3">{{ en.HERE_COMING }}</h3>
+    {% if s.coming %}
+      <ul class="now-list">{% for day, line in s.coming %}<li><b>{{ en.HERE_ON_DAY.format(day=day) }}</b> {{ line }}</li>{% endfor %}
+        {% if s.more %}<li><a href="/calendar?view=week&type=stays">{{ en.CAL_MORE.format(n=s.more) }}</a></li>{% endif %}</ul>
+    {% else %}<span class="empty">{{ en.HERE_NOBODY_COMING }}</span>{% endif %}
+  </section>
+</section>

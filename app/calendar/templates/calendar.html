@@ -26,6 +26,16 @@
     {% if full and b.note %}<span class="note">{{ b.note }}</span>{% endif %}
   </a>
 {%- endmacro %}
+{# What another feature has on a day, e.g. "12 people here": one line in the month
+   view; the week view lists its details under it. #}
+{% macro line(l, full=false) -%}
+  {% if full %}
+    <div class="cal-line full">{% if l.href %}<a href="{{ l.href }}"><b>{{ l.text }}</b></a>{% else %}<b>{{ l.text }}</b>{% endif %}
+      {% if l.details %}<ul class="plain">{% for d in l.details %}<li>{{ d }}</li>{% endfor %}</ul>{% endif %}</div>
+  {%- else -%}
+    <a class="cal-line" href="{{ l.href or url(view='week') }}" title="{{ l.text }}">{{ l.text }}</a>
+  {%- endif %}
+{%- endmacro %}
 {% block content %}
   <section class="page-head">
     <div><h1 class="page-title">{{ en.CAL_TITLE }}</h1>
@@ -60,6 +70,9 @@
         {% for t, label in types.items() %}
           <a href="{{ url(flt={'type': t}) }}" class="chip {{ 'on' if v.flt.type == t }}" {% if v.flt.type == t %}aria-current="true"{% endif %}><span class="dot {{ t }}" aria-hidden="true"></span>{{ label }}</a>
         {% endfor %}
+        {% for src in sources %}
+          <a href="{{ url(flt={'type': src.key}) }}" class="chip {{ 'on' if v.flt.source == src.key }}" {% if v.flt.source == src.key %}aria-current="true"{% endif %}><span class="dot {{ src.key }}" aria-hidden="true"></span>{{ src.label }}</a>
+        {% endfor %}
       </div>
       {% if things %}
       <div class="cal-filter">
@@ -85,18 +98,19 @@
 
     {% if v.kind == "month" %}
       {% set rented = v.weeks | map("selectattr", "in_month") | map("selectattr", "items") | map("list") | sum(start=[]) %}
-      {% if not rented %}<p class="cal-month-empty">{{ en.CAL_MONTH_EMPTY.format(month=v.title_month) }}</p>{% endif %}
+      {% if not rented and v.flt.rentals %}<p class="cal-month-empty">{{ en.CAL_MONTH_EMPTY.format(month=v.title_month) }}</p>{% endif %}
       <div class="cal-month" role="table" aria-label="{{ v.title_month }}">
         <div class="cal-head" role="row">{% for d in en.CAL_WEEKDAYS %}<span role="columnheader">{{ d }}</span>{% endfor %}</div>
         {% for week in v.weeks %}
           <div class="cal-week" role="row">
             {% for d in week %}
-              <div class="cal-day{{ ' out' if not d.in_month }}{{ ' today' if d.is_today }}{{ ' has' if d.items }}" role="cell">
+              <div class="cal-day{{ ' out' if not d.in_month }}{{ ' today' if d.is_today }}{{ ' has' if d.items or d.lines }}" role="cell">
                 <a class="day" href="{{ url(view='week', day=d.day) }}" aria-label="{{ d.day.strftime('%A') }} {{ d.day.day }} {{ d.day.strftime('%B') }}"><span class="wd" aria-hidden="true">{{ en.CAL_WEEKDAYS[d.day.weekday()] }} </span>{{ d.day.day }}</a>
                 {# All of them: a desktop cell shows the first few (CSS hides .extra) and
                    "+n more"; the phone list has room for every rental. #}
+                {% for l in d.lines %}{{ line(l) }}{% endfor %}
                 {% for i in d.items %}{% if loop.index > d.shown | length %}<span class="extra">{{ item(i) }}</span>{% else %}{{ item(i) }}{% endif %}{% endfor %}
-                {% if d.is_today and not d.items %}<span class="none">{{ en.CAL_NOTHING }}</span>{% endif %}
+                {% if d.is_today and not d.items and not d.lines %}<span class="none">{{ en.CAL_NOTHING }}</span>{% endif %}
                 {% if d.more %}<a class="more" href="{{ url(view='week', day=d.day) }}">{{ en.CAL_MORE.format(n=d.more) }}</a>{% endif %}
                 {% if d.day >= today %}<a class="add" href="/calendar/new?day={{ d.day.isoformat() }}{% if v.flt.thing %}&thing={{ v.flt.thing.slug | urlencode }}{% endif %}" aria-label="{{ en.CAL_RENT }}, {{ d.day.day }} {{ d.day.strftime('%B') }}">+</a>{% endif %}
               </div>
@@ -105,14 +119,15 @@
         {% endfor %}
       </div>
     {% else %}
-      {% set hidden = v.weeks[0] | selectattr("items", "eq", []) | selectattr("day", "lt", today) | list %}
+      {% set hidden = v.weeks[0] | selectattr("items", "eq", []) | selectattr("lines", "eq", []) | selectattr("day", "lt", today) | list %}
       {% if hidden %}<p class="cal-hidden-note">{{ en.CAL_EARLIER_EMPTY.format(n=hidden | length) }}</p>{% endif %}
       <div class="cal-weekview">
         {% for d in v.weeks[0] %}
-          <div class="cal-wday{{ ' today' if d.is_today }}{{ ' past' if d.day < today }}{{ ' empty' if not d.items }}">
+          <div class="cal-wday{{ ' today' if d.is_today }}{{ ' past' if d.day < today }}{{ ' empty' if not d.items and not d.lines }}">
             <div class="wday-h"><h3>{% if d.is_today %}{{ en.RELATIVE_DAYS[0] }}, {% endif %}{{ en.CAL_WEEKDAYS[loop.index0] }} {{ d.day.day }} {{ d.day.strftime("%b") }}</h3>
               {% if d.day >= today %}<a class="btn sm secondary icon" href="/calendar/new?day={{ d.day.isoformat() }}{% if v.flt.thing %}&thing={{ v.flt.thing.slug | urlencode }}{% endif %}" aria-label="{{ en.CAL_RENT }}, {{ d.day.day }} {{ d.day.strftime('%B') }}">+</a>{% endif %}</div>
-            {% for i in d.items %}{{ item(i, full=true) }}{% else %}<span class="nothing">{{ en.CAL_NOTHING }}</span>{% endfor %}
+            {% for l in d.lines %}{{ line(l, full=true) }}{% endfor %}
+            {% for i in d.items %}{{ item(i, full=true) }}{% else %}{% if not d.lines %}<span class="nothing">{{ en.CAL_NOTHING if v.flt.rentals else en.HERE_NOBODY_DAY }}</span>{% endif %}{% endfor %}
           </div>
         {% endfor %}
       </div>
