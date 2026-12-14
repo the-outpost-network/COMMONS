@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from langchain_core.messages import BaseMessage
 from langchain_core.tools import BaseTool
 from sqlalchemy.orm import Session
 
@@ -53,6 +54,10 @@ class ChatPart:
     def without_secrets(self, history: list[dict[str, str]]) -> list[dict[str, str]]:
         """The chat as the model may read it."""
         return history
+
+    def keeps_out(self, turn: list[BaseMessage]) -> bool:
+        """Whether this turn of the chat must not be kept for later turns."""
+        return False
 
     def hides(self, quoted: str) -> bool:
         """Whether the message replied to must stay out of the model's chat."""

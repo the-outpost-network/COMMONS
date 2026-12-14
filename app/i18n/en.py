@@ -846,12 +846,11 @@ ASSISTANT_SHARED_ROOM = "The member is writing to you in a room that others can 
 ASSISTANT_REPLYING_TO = "[replying to this message: {quoted}]\n\n{text}"
 ASSISTANT_MEMBER = "Member"
 ASSISTANT_SOMEONE = "Someone else"
-ASSISTANT_EARLIER = "Earlier in this chat:\n{earlier}\n\nThe member now writes:\n{message}"
-ASSISTANT_FIRST = "The member writes:\n{message}"
+ASSISTANT_WRITES = "{name} writes:\n{message}"
+ASSISTANT_MEANWHILE = "Said in this room since you last answered:\n{lines}\n\n{said}"
 # A message COMMONS sends by itself: nobody wrote; the app says what happened.
 NOTIFY_DIRECT = "Your private chat with {name}."
 NOTIFY_ROOM = "The COMMONS room, which everyone in the community can read."
-NOTIFY_EARLIER = "Earlier here:\n{earlier}\n\n{news}"
 NOTIFY_NEWS_DIRECT = (
     "Nobody has written to you. What just happened, for {name}:\n{facts}\n\n"
     "Write your message to {name}."

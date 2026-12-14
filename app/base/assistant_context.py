@@ -1,30 +1,29 @@
-"""What the model reads: the chat, as one human message.
+"""What the model reads for a new message, beside the chat so far (chat_memory.py).
 
-It opens with when it is and what kind of chat this is, then the chat so far as a
-transcript (who wrote what), then the member's new message. Earlier replies of COMMONS
-are part of that transcript, not the model's own turns: the bot reads only their text
-back from the room, without the tool calls that produced them, and a model that sees
-itself answer "Logged: 3 m³" without a tool call does the same the next time.
+One human message: when it is and what kind of chat this is, then the message. In a
+room others can read, it also says who writes, and what was said in the room since
+COMMONS last answered there, with who said it, as the bot read it from the room: that
+isn't kept, and it tells the model what people are talking about.
 
 When it is stays out of the system prompt so that the system prompt, which comes before
-the tool list in SmolLM3's template, is the same for every message: llama-server then
-keeps the tool list in its cache instead of reading it again, which takes half a minute
-on a CPU, each time the minute changes.
+the tool list in the chat template, is the same for every message: llama-server then
+keeps the tool list in its cache instead of reading it again each time the minute
+changes.
 
 Text from members only ever goes into human messages, never into the system prompt.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from langchain_core.messages import BaseMessage, HumanMessage
+from langchain_core.messages import HumanMessage
 
 from app.i18n import en
 
-CHAT_CHARS = 5000
+MEANWHILE_CHARS = 3000
 QUOTE_CHARS = 1500
 
 
@@ -37,11 +36,15 @@ def situation(now: datetime, tz: ZoneInfo, *, direct: bool) -> str:
 
 @dataclass(frozen=True)
 class Chat:
-    """The chat so far and the member's last message."""
+    """The member's new message, and in a shared room who wrote it and what the room
+    said before it."""
 
-    earlier: list[dict[str, str]]  # role user / assistant / other, content, name (other)
     text: str
     quoted: str = ""
+    writer: str = ""  # who writes, in a room others can read
+    # The room's latest messages as the bot read them, oldest first: role user (the
+    # writer), assistant (COMMONS) or other (with "name"), and content.
+    room: list[dict[str, str]] = field(default_factory=list)
 
     @property
     def message(self) -> str:
@@ -49,32 +52,29 @@ class Chat:
             return self.text
         return en.ASSISTANT_REPLYING_TO.format(quoted=self.quoted[:QUOTE_CHARS], text=self.text)
 
-    def _recent(self) -> list[dict[str, str]]:
-        kept: list[dict[str, str]] = []
-        room = CHAT_CHARS - len(self.message)
-        for turn in reversed(self.earlier):
-            room -= len(turn["content"])
+    def meanwhile(self) -> list[str]:
+        """What was said in the room since COMMONS last answered there, as fits."""
+        answered = [i for i, t in enumerate(self.room) if t["role"] == "assistant"]
+        since = self.room[answered[-1] + 1 :] if answered else self.room
+        lines, room = [], MEANWHILE_CHARS
+        for turn in reversed(since):
+            line = f"{self._who(turn)}: {turn['content']}"
+            room -= len(line)
             if room < 0:
                 break
-            kept.append(turn)
-        return kept[::-1]
+            lines.append(line)
+        return lines[::-1]
 
-    def earlier_lines(self) -> str:
-        """The chat so far as a transcript, as much as fits."""
-        return "\n".join(f"{self._who(turn)}: {turn['content']}" for turn in self._recent())
+    def human(self, situation: str) -> HumanMessage:
+        if not self.writer:
+            return HumanMessage(f"{situation}\n\n{self.message}")
+        said = en.ASSISTANT_WRITES.format(name=self.writer, message=self.message)
+        lines = self.meanwhile()
+        if lines:
+            said = en.ASSISTANT_MEANWHILE.format(lines="\n".join(lines), said=said)
+        return HumanMessage(f"{situation}\n\n{said}")
 
-    def messages(self, situation: str) -> list[BaseMessage]:
-        lines = [f"{self._who(turn)}: {turn['content']}" for turn in self._recent()]
-        if not lines:
-            chat = en.ASSISTANT_FIRST.format(message=self.message)
-        else:
-            chat = en.ASSISTANT_EARLIER.format(earlier="\n".join(lines), message=self.message)
-        return [HumanMessage(f"{situation}\n\n{chat}")]
-
-    @staticmethod
-    def _who(turn: dict[str, str]) -> str:
-        if turn["role"] == "assistant":
-            return "COMMONS"
+    def _who(self, turn: dict[str, str]) -> str:
         if turn["role"] == "user":
-            return en.ASSISTANT_MEMBER
+            return self.writer
         return turn.get("name") or en.ASSISTANT_SOMEONE

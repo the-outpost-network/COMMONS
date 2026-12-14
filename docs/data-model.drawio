@@ -1,13 +1,13 @@
 <mxfile host="app.diagrams.net" modified="2026-11-10T10:52:00.000Z" agent="Outpost/5.0" version="24.7.17" type="device">
   <diagram id="commons-current-schema" name="Current repository schema">
-    <mxGraphModel dx="1000" dy="700" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1100" pageHeight="760" math="0" shadow="0">
+    <mxGraphModel dx="1000" dy="700" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1100" pageHeight="860" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="current-root" parent="0" />
         <mxCell id="current-title" value="COMMONS · the Base's identity tables&#xa;Implemented in app/base/models.py; each feature's tables are in app/&lt;feature&gt;/models.py and on the second page" style="text;html=1;strokeColor=none;fillColor=none;fontSize=20;fontStyle=1;align=left;verticalAlign=middle;" vertex="1" parent="current-root">
           <mxGeometry x="40" y="25" width="850" height="55" as="geometry" />
         </mxCell>
-        <mxCell id="current-note" value="The people part of the Base: who has an account, which roles they hold and their sign-ins. What each role may do is in role and role_permission (second page)." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff7ed;strokeColor=#ea580c;fontSize=14;align=left;spacing=10;" vertex="1" parent="current-root">
+        <mxCell id="current-note" value="The people part of the Base: who has an account, which roles they hold, their sign-ins and their chats with COMMONS (chat_message: each message as the model saw it, tool calls included). What each role may do is in role and role_permission (second page)." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff7ed;strokeColor=#ea580c;fontSize=14;align=left;spacing=10;" vertex="1" parent="current-root">
           <mxGeometry x="40" y="100" width="850" height="55" as="geometry" />
         </mxCell>
         <mxCell id="current-member" value="&lt;b&gt;user&lt;/b&gt;&lt;hr&gt;PK id&lt;br&gt;UQ matrix_user_id&lt;br&gt;display_name NULL&lt;br&gt;created_at&lt;br&gt;deactivated_at NULL" style="shape=table;html=1;whiteSpace=wrap;container=1;collapsible=0;childLayout=stackLayout;horizontal=1;startSize=30;fillColor=#dcfce7;strokeColor=#15803d;fontSize=13;align=left;spacingLeft=8;spacingTop=5;" vertex="1" parent="current-root">
@@ -21,6 +21,12 @@
         </mxCell>
         <mxCell id="current-auth-event" value="&lt;b&gt;auth_event&lt;/b&gt;&lt;hr&gt;PK id&lt;br&gt;FK user_id NULL&lt;br&gt;ts, kind&lt;br&gt;channel CHECK (web / matrix)" style="shape=table;html=1;whiteSpace=wrap;container=1;collapsible=0;childLayout=stackLayout;horizontal=1;startSize=30;fillColor=#dcfce7;strokeColor=#15803d;fontSize=13;align=left;spacingLeft=8;spacingTop=5;" vertex="1" parent="current-root">
           <mxGeometry x="380" y="470" width="240" height="145" as="geometry" />
+        </mxCell>
+        <mxCell id="current-chat-message" value="&lt;b&gt;chat_message&lt;/b&gt;&lt;hr&gt;PK id&lt;br&gt;thread (member:&amp;lt;id&amp;gt; / room:&amp;lt;room&amp;gt;)&lt;br&gt;FK author_id NULL&lt;br&gt;message JSONB (LangChain format)&lt;br&gt;created_at (kept 30 days)" style="shape=table;html=1;whiteSpace=wrap;container=1;collapsible=0;childLayout=stackLayout;horizontal=1;startSize=30;fillColor=#dcfce7;strokeColor=#15803d;" vertex="1" parent="current-root">
+          <mxGeometry x="380" y="660" width="300" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="current-member-chat-edge" value="0..1:N" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#15803d;endArrow=ERmany;startArrow=ERone;" edge="1" parent="current-root" source="current-member" target="current-chat-message">
+          <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="current-member-role-edge" value="1:N" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#15803d;endArrow=ERmany;startArrow=ERone;" edge="1" parent="current-root" source="current-member" target="current-role">
           <mxGeometry relative="1" as="geometry" />

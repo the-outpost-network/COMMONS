@@ -204,22 +204,18 @@ def test_the_last_vote_closes_and_says_so(client, db, log_signer, people, fake_m
     assert "now closed" in ballot(client, fake_model, CARA, vote_number=p.id, choice="No")
 
 
-def test_ballots_never_reach_the_model_but_vote_messages_do(
-    client, db, log_signer, people, fake_model
-):
+def test_a_ballot_is_never_kept_for_the_model(client, db, log_signer, people, fake_model):
     p = open_vote(db, log_signer, people["anna"])
-    history = [
-        {"role": "user", "text": "I vote yes on the pump"},
-        {"role": "assistant", "text": "Recorded your vote: Yes on “Buy a new pump?”. You can …"},
-        {"role": "assistant", "text": f"\U0001f5f3️ New vote #{p.id}\nBuy a new pump?"},
-        {"role": "user", "text": "hello there"},
-    ]
+    fake_model.take(says("There is a vote on buying a new pump."))
+    post(client, text="hello there, anything new?")
+    fake_model.take(calls("vote", vote_number=p.id, choice="Yes"))
+    assert post(client, text="I vote yes on the pump").startswith("Recorded your vote")
     fake_model.take(says("Hi."))
-    post(client, text="how are you?", history=history)
+    post(client, text="how are you?")
     read = str(fake_model.seen[-1])
     assert "hello there" in read
-    assert "Buy a new pump?" in read  # what a vote is about is no secret
-    for private in ("I vote yes", "Recorded your vote"):
+    assert "There is a vote on buying a new pump." in read  # what a vote is about is no secret
+    for private in ("I vote yes", "Recorded your vote", "'name': 'vote'"):
         assert private not in read
 
 

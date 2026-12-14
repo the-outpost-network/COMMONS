@@ -1,11 +1,11 @@
 """Deliver COMMONS' private messages to members, in their direct chat with the bot.
 
 The app decides what is sent and to whom, and COMMONS' agent writes each message
-after reading the chat so far, which the bot reads from the room and passes on.
-This only finds each member's direct chat and posts the text. A member without one
-is invited to an encrypted chat and gets the message once they have joined, because
-an encrypted message can only be read by those who were in the room when it was
-sent. Message text is never logged.
+as the next turn of the member's chat, which the app keeps. This only finds each
+member's direct chat and posts the text. A member without one is invited to an
+encrypted chat and gets the message once they have joined, because an encrypted
+message can only be read by those who were in the room when it was sent. Message
+text is never logged.
 """
 
 from __future__ import annotations
@@ -33,15 +33,12 @@ class Rooms(Protocol):
     async def send(self, room_id: str, text: str, html: str | None = None) -> str: ...
     async def react(self, room_id: str, event_id: str, key: str) -> None: ...
     async def invite(self, room_id: str, user_id: str) -> None: ...
-    async def history(self, room_id: str, user_id: str) -> list[dict[str, str]]: ...
 
 
 class Outbox(Protocol):
     async def notifications(self) -> list[dict[str, Any]]: ...
     async def delivered(self, notification_id: int) -> None: ...
-    async def notification_text(
-        self, notification_id: int, history: list[dict[str, str]]
-    ) -> tuple[str | None, bool]: ...
+    async def notification_text(self, notification_id: int) -> tuple[str | None, bool]: ...
     async def vote_message(
         self, proposal_id: int, kind: str, room_id: str, event_id: str, user_id: str | None
     ) -> None: ...
@@ -97,8 +94,7 @@ class Notifier:
         if not chat.joined or not await self.rooms.can_encrypt_for(chat.room_id, user):
             return False
         if not item.get("text"):
-            history = await self.rooms.history(chat.room_id, user)
-            text, done = await self.app.notification_text(item["id"], history)
+            text, done = await self.app.notification_text(item["id"])
             if done:
                 return True  # nothing left to say
             if not text:
