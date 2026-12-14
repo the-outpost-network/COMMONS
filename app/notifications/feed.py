@@ -32,7 +32,6 @@ from app.notifications import outbox
 from app.notifications.models import Notification
 
 TEXT_MAX = 1500
-HISTORY = 10  # earlier posts the agent reads before writing the next
 NAME = "notifications"
 
 Build = Callable[[Session, Event], dict[str, Any] | None]
@@ -98,28 +97,14 @@ def due_ids(db: Session, after: int | None, limit: int = 100) -> list[int]:
     return list(db.scalars(q.order_by(Notification.id).limit(limit)))
 
 
-def _earlier_posts(db: Session, before: int) -> list[dict[str, str]]:
-    texts = db.scalars(
-        select(Notification.details["text"].astext)
-        .where(
-            Notification.user_id.is_(None),
-            Notification.id < before,
-            Notification.details.has_key("text"),
-        )
-        .order_by(Notification.id.desc())
-        .limit(HISTORY)
-    )
-    return [{"role": "assistant", "content": t} for t in reversed(list(texts))]
-
-
 async def written(db: Session, writer: outbox.Writer, notification_id: int) -> dict | None:
     """The room post, written by the agent the first time and marked as sent.
     None while the model can't write it; it is asked again later."""
     n = db.get(Notification, notification_id)
     if not n.details.get("text"):
-        facts, history = n.details.get("facts", ""), _earlier_posts(db, n.id)
+        facts = n.details.get("facts", "")
         db.commit()  # no open transaction while the model is thinking
-        text = await writer.write_message(db, facts, member=None, history=history)
+        text = await writer.write_message(db, facts, member=None)
         if text is None:
             return None
         n = db.get(Notification, notification_id)

@@ -217,7 +217,8 @@ class CommonsBot:
         try:
             try:
                 reply_to = content.get_reply_to()
-                history = await self._history(evt)
+                # COMMONS keeps its own chats; only a shared room's other voices come from here.
+                history = await self._history(evt) if joined > 2 else []
                 quoted = await self._text_of(evt.room_id, reply_to) if reply_to else ""
                 reply = await self.app.ask(
                     evt.sender,
@@ -367,9 +368,6 @@ class MatrixRooms:
 
     async def invite(self, room_id: str, user_id: str) -> None:
         await self.client.invite_user(RoomID(room_id), UserID(user_id))
-
-    async def history(self, room_id: str, user_id: str) -> list[dict[str, str]]:
-        return await read_history(self.client, room_id, member=user_id, bot=str(self.client.mxid))
 
 
 async def open_store(s: BotSettings) -> Database:

@@ -129,13 +129,11 @@ class AppClient:
         reply = data.get("reply")
         return reply if isinstance(reply, str) and reply.strip() else None
 
-    async def notification_text(
-        self, notification_id: int, history: list[dict[str, str]]
-    ) -> tuple[str | None, bool]:
-        """COMMONS writes this message after the chat so far: (text, nothing left to say)."""
+    async def notification_text(self, notification_id: int) -> tuple[str | None, bool]:
+        """COMMONS writes this message in the member's chat: (text, nothing left to say)."""
         data = await self._post(
             f"/notifications/{notification_id}/text",
-            {"history": history},
+            {},
             timeout=180.0,  # the model writes it; slow on a CPU
         )
         text = data.get("text")

@@ -10,9 +10,12 @@ pages, with the same rights checks. The Base's own tools look things up, read th
 community's guide, give the weather, show the member's profile and change their name;
 the features that are on add theirs through their `chat` part (app/base/chat_parts.py).
 
+The chat so far is the model's own earlier turns, tool calls included, kept by
+app/base/chat_memory.py; each turn is kept when it is done.
+
 COMMONS also writes to members when nobody asked: a vote opens, a rental ends, water
 runs low. The app says what happened and to whom (app/notifications/), and the same
-agent writes the message in its own words, after the chat so far (`write_message`).
+agent writes the message in its own words, in the same chat (`write_message`).
 Nobody asked it to do anything then, so it may only look things up.
 
 Text from members goes only into human messages, never into the system prompt.
@@ -33,12 +36,12 @@ from zoneinfo import ZoneInfo
 import openai
 from langchain.agents import create_agent
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from langgraph.errors import GraphRecursionError
 from sqlalchemy.orm import Session
 
-from app.base import community, community_room, decision_log, features, members
+from app.base import chat_memory, community, community_room, decision_log, features, members
 from app.base.assistant_context import Chat, situation
 from app.base.assistant_tools import tool
 from app.base.chat_parts import ChatPart, Turn
@@ -51,8 +54,6 @@ from app.i18n import en
 
 log = logging.getLogger("commons.assistant")
 
-# The chat so far, as the bot reads it from the Matrix room (reminders included).
-HISTORY_MESSAGES = 10
 MAX_REPLY_CHARS = 1500
 # Model turns per message. Each is a call to the model, slow on a CPU.
 MAX_STEPS = 6
@@ -115,8 +116,8 @@ def final_reply(messages: list) -> str:
 
 
 class Assistant:
-    """One per app process (the app runs with one worker). It keeps nothing between
-    messages: the chat itself, read from the Matrix room, is the memory."""
+    """One per app process (the app runs with one worker). The chats themselves are
+    kept in the database (chat_memory.py)."""
 
     def __init__(
         self,
@@ -149,11 +150,11 @@ class Assistant:
     ) -> str:
         """Answer one message from `sender` (a Matrix user id). Always returns a reply.
 
-        `history` is the chat before this message as the bot read it from the
-        Matrix room, oldest first, reminders included: {"role": "user" (the sender),
-        "assistant" (COMMONS) or "other" (someone else in a shared room, with "name"),
-        "content": text}. `direct`: a 1:1 chat with the bot. `quoted`: the message this
-        one replies to.
+        `history` is the room's latest messages as the bot read them, oldest first:
+        {"role": "user" (the sender), "assistant" (COMMONS) or "other" (someone else
+        in a shared room, with "name"), "content": text}; only a shared room's are
+        read, for what was said there meanwhile. `direct`: a 1:1 chat with the bot.
+        `quoted`: the message this one replies to.
         """
         # Every account on this homeserver is a member; new accounts join here.
         member = members.ensure_member(db, sender, self._s.matrix_server_name)
@@ -176,7 +177,13 @@ class Assistant:
             hist = part.without_secrets(hist)
         if any(part.hides(quoted) for part in parts):
             quoted = ""
-        chat = Chat(hist[-HISTORY_MESSAGES:], text, quoted)
+        chat = Chat(
+            text,
+            quoted,
+            writer="" if direct else members.member_name(member),
+            room=[] if direct else hist,
+        )
+        thread = chat_memory.private_thread(member) if direct else chat_memory.room_thread(room_id)
         turn = Turn(
             member=member,
             room_id=room_id,
@@ -185,7 +192,7 @@ class Assistant:
             tz=ZoneInfo(self._s.timezone),
             signer=self._signer,
         )
-        async with self._locks.setdefault(room_id, asyncio.Lock()):
+        async with self._locks.setdefault(thread, asyncio.Lock()):
             tools = self._tools(db, turn, parts) + [t for p in parts for t in p.tools(db, turn)]
             agent = create_agent(
                 self._model,
@@ -193,9 +200,11 @@ class Assistant:
                 middleware=[WrittenToolCalls({t.name for t in tools})],
                 system_prompt=en.ASSISTANT_SYSTEM_PROMPT,
             )
+            earlier = chat_memory.earlier(db, thread, turn.now)
+            asked = chat.human(situation(turn.now, turn.tz, direct=direct))
             try:
                 result = await agent.ainvoke(
-                    {"messages": chat.messages(situation(turn.now, turn.tz, direct=direct))},
+                    {"messages": [*earlier, asked]},
                     # Three graph steps per model turn: the model, reading written
                     # calls (written_calls.py) and the tools.
                     {"recursion_limit": 3 * MAX_STEPS},
@@ -207,7 +216,23 @@ class Assistant:
                 db.rollback()
                 log.warning("the model did not answer: %s", type(e).__name__)  # never the text
                 return en.ASSISTANT_LLM_UNAVAILABLE
+            self._remember(db, parts, thread, member, result["messages"][len(earlier) :], turn.now)
         return final_reply(result["messages"]) or en.ASSISTANT_NOT_UNDERSTOOD
+
+    @staticmethod
+    def _remember(
+        db: Session,
+        parts: list[ChatPart],
+        thread: str,
+        author: User | None,
+        turn: list[BaseMessage],
+        now: datetime,
+    ) -> None:
+        """Keep the turn for the next message, unless a feature keeps it out (a ballot)."""
+        if any(part.keeps_out(turn) for part in parts):
+            return
+        chat_memory.remember(db, thread, author, turn, now)
+        db.commit()
 
     async def write_message(
         self,
@@ -215,18 +240,14 @@ class Assistant:
         facts: str,
         *,
         member: User | None,
-        history: list[dict[str, str]] | None = None,
     ) -> str | None:
         """A message COMMONS sends by itself, about what `facts` says happened.
 
         To `member` in their private chat with the bot, or, without one, to the
-        COMMONS room. `history` is that chat so far, oldest first (as for `handle`).
-        None if the model could not write it now; it is asked again later.
+        COMMONS room, as the next turn of that chat. None if the model could not
+        write it now; it is asked again later.
         """
         parts = sorted(features.parts(db, "chat"), key=lambda p: p.position)
-        hist = list(history or [])
-        for part in parts:
-            hist = part.without_secrets(hist)
         now = utcnow()
         tz = ZoneInfo(self._s.timezone)
         local = now.astimezone(tz)
@@ -237,8 +258,6 @@ class Assistant:
         else:
             where = en.NOTIFY_ROOM
             news = en.NOTIFY_NEWS_ROOM.format(facts=facts)
-        earlier = Chat(hist[-HISTORY_MESSAGES:], news).earlier_lines()
-        prompt = en.NOTIFY_EARLIER.format(earlier=earlier, news=news) if earlier else news
         when = en.ASSISTANT_NOW.format(
             now=f"{local:%A} {local.day} {local:%B %Y, %H:%M}", where=where
         )
@@ -249,18 +268,25 @@ class Assistant:
             middleware=[WrittenToolCalls({t.name for t in tools})],
             system_prompt=en.ASSISTANT_SYSTEM_PROMPT,
         )
-        key = member.matrix_user_id if member is not None else "room"
-        async with self._locks.setdefault(f"message:{key}", asyncio.Lock()):
+        if member is not None:
+            thread = chat_memory.private_thread(member)
+        else:
+            thread = chat_memory.room_thread(community_room.current(db) or "")
+        async with self._locks.setdefault(thread, asyncio.Lock()):
+            earlier = chat_memory.earlier(db, thread, now)
             try:
                 result = await agent.ainvoke(
-                    {"messages": [HumanMessage(f"{when}\n\n{prompt}")]},
+                    {"messages": [*earlier, HumanMessage(f"{when}\n\n{news}")]},
                     {"recursion_limit": 3 * MAX_STEPS},
                 )
             except (GraphRecursionError, openai.APIError) as e:
                 db.rollback()
                 log.info("no message from the model yet: %s", type(e).__name__)
                 return None
-        return final_reply(result["messages"]) or None
+            text = final_reply(result["messages"])
+            if text:
+                self._remember(db, parts, thread, None, result["messages"][len(earlier) :], now)
+        return text or None
 
     def _looking_up(
         self,

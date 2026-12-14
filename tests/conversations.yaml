@@ -229,7 +229,7 @@
 - name: asks for a free bed
   text: "Is there a bed free next weekend?"
   does: [reply]
-  says: ["single bed", "guest room", "bell tent"]
+  says: ["single bed", "guest room", "bell tent", "how many"]  # what is free, or asking for whom
 - name: moves the arrival
   chat:
     - me: "when am I there in august?"

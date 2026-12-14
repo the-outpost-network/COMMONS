@@ -11,11 +11,10 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Header, HTTPException, Path, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
-from app.base import members
 from app.base.auth import DB
-from app.base.internal import ChatLine, ServiceToken
+from app.base.internal import ServiceToken
 from app.base.models import utcnow
 from app.notifications import backup_alert, outbox, stream
 
@@ -24,7 +23,7 @@ router = APIRouter(prefix="/internal")
 
 class Notification(BaseModel):
     id: int
-    # None until COMMONS has written it: then POST .../text with the chat so far.
+    # None until COMMONS has written it: then POST .../text.
     text: str | None = None
     recipients: list[str]
     proposal_id: int | None = None
@@ -47,11 +46,6 @@ async def notifications(request: Request, db: DB, _: ServiceToken) -> Notificati
     return Notifications(items=[Notification(**item) for item in items])
 
 
-class TextRequest(BaseModel):
-    # The member's private chat with the bot so far, oldest first.
-    history: list[ChatLine] = Field(default_factory=list, max_length=20)
-
-
 class Text(BaseModel):
     text: str | None
     # Nothing left to say (e.g. the vote ended): nothing to send, nothing to confirm.
@@ -61,24 +55,19 @@ class Text(BaseModel):
 @router.post("/notifications/{notification_id}/text")
 async def notification_text(
     notification_id: Annotated[int, Path(ge=1)],
-    body: TextRequest,
     request: Request,
     db: DB,
     _: ServiceToken,
 ) -> Text:
-    """Internal (service token): COMMONS writes this private message, after the chat so far.
+    """Internal (service token): COMMONS writes this private message, as the next turn
+    of the member's private chat.
 
     `text` is None while the model can't write it; the bot asks again later.
     """
-    history = [
-        {"role": h.role, "content": h.text, "name": members.name_for(db, h.sender)}
-        for h in body.history
-    ]
     text, done = await outbox.write(
         db,
         request.app.state.assistant,
         notification_id,
-        history,
         now=utcnow(),
         tz=ZoneInfo(request.app.state.settings.timezone),
     )
