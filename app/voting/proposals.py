@@ -14,6 +14,7 @@ who chose what. Closed votes show the counts recorded in the decision log.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
@@ -26,8 +27,9 @@ from app.base import auth, members
 from app.base.audit import decision_of, share_text
 from app.base.auth import DB, CsrfChecked, CurrentSession, SignedIn
 from app.base.chain_verify import reaches
+from app.base.community import Voting
 from app.base.features import PageSection
-from app.base.models import DecisionLog, User
+from app.base.models import DecisionLog, User, utcnow
 from app.i18n import en
 from app.voting import governance
 from app.voting.models import MAX_OPTIONS, MIN_OPTIONS, Proposal, Vote
@@ -366,6 +368,23 @@ def list_proposals(
 # --- new ---------------------------------------------------------------------
 
 
+def day_text(ts: datetime, tz: ZoneInfo, now: datetime) -> str:
+    """'Wednesday, 2 December', with the year when it isn't this year's."""
+    local = ts.astimezone(tz)
+    text = f"{local:%A}, {local.day} {local:%B}"
+    return text if local.year == now.astimezone(tz).year else f"{text} {local.year}"
+
+
+def _runs_until(rules: Voting | None, now: datetime, tz: ZoneInfo) -> dict[str, str]:
+    """Type slug -> the day a vote opened now would close at its end."""
+    if rules is None:
+        return {}
+    return {
+        t.slug: day_text(governance.closing_time(now, t.duration_days, tz), tz, now)
+        for t in rules.types
+    }
+
+
 def _form(
     request: Request,
     db: DB,
@@ -375,6 +394,8 @@ def _form(
     status: int = 200,
 ) -> Response:
     rules = _rules(db)
+    tz = ZoneInfo(request.app.state.settings.timezone)
+    now = utcnow()
     count = MIN_OPTIONS + (rules.extra_options if rules else 2)
     form["options"] = (list(form["options"]) + [""] * MAX_OPTIONS)[: min(count, MAX_OPTIONS)]
     return _render(
@@ -387,6 +408,8 @@ def _form(
         rules=rules,
         error=error or (None if rules else en.VOTES_NOT_CONFIGURED),
         pct=_pct_text,
+        runs_until=_runs_until(rules, now, tz),
+        shown_on=now.astimezone(tz).date().isoformat(),
         limits={
             "question": governance.QUESTION_MAX,
             "why": governance.WHY_MAX,
@@ -424,6 +447,7 @@ def create_proposal(
     amount_unknown: Annotated[str, Form(max_length=5)] = "",
     required_share: RequiredShare = "",
     anonymous: Annotated[str, Form(max_length=5)] = "",
+    shown_on: Annotated[str, Form(max_length=10)] = "",
     option_1: OptionLabel = "",
     option_2: OptionLabel = "",
     option_3: OptionLabel = "",
@@ -446,6 +470,16 @@ def create_proposal(
         "required_share": required_share,
         "anonymous": hide_name,
     }
+    tz = ZoneInfo(request.app.state.settings.timezone)
+    now = utcnow()
+    rules = _rules(db)
+    # The proposer saw the closing day of a vote opened on `shown_on`; after midnight
+    # it would close a day later than that, so they see the new day first.
+    if shown_on and shown_on != now.astimezone(tz).date().isoformat():
+        kind = next((t for t in rules.types if t.slug == vote_type), None) if rules else None
+        if kind is not None:
+            day = day_text(governance.closing_time(now, kind.duration_days, tz), tz, now)
+            return _form(request, db, current, form, en.PROPOSAL_DAY_CHANGED.format(day=day), 409)
     try:
         value = governance.parse_amount(amount) if amount.strip() else None
         proposal = governance.open_proposal(
@@ -461,7 +495,8 @@ def create_proposal(
             anonymous=hide_name,
             signer=request.app.state.log_signer,
             channel="web",
-            tz=ZoneInfo(request.app.state.settings.timezone),
+            now=now,
+            tz=tz,
         )
     except governance.GovernanceError as e:
         db.rollback()

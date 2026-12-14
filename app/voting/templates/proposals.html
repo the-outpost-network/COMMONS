@@ -44,7 +44,7 @@
             {% for v in past %}
               {% set seq = v.log_seq.get("proposal.closed") or v.log_seq.get("proposal.cancelled") %}
               <tr>
-                <td data-label="{{ en.VOTES_COL_CLOSED }}" class="nowrap muted">{{ v.p.ended_at | local }}</td>
+                <td data-label="{{ en.VOTES_COL_CLOSED }}" class="nowrap muted">{{ v.p.voting_ended_at | local }}</td>
                 <td data-label="{{ en.VOTES_COL_QUESTION }}"><a href="/proposals/{{ v.p.id }}">{{ v.p.question }}</a></td>
                 <td data-label="{{ en.VOTES_COL_TYPE }}"><span class="pill type-{{ v.tint }}">{{ v.type_name }}</span></td>
                 <td data-label="{{ en.VOTES_COL_RESULT }}"><span class="pill result-{{ v.result }}">{{ v.result_text }}</span></td>
@@ -77,7 +77,7 @@
             <thead><tr><th>{{ en.VOTES_COL_TYPE }}</th><th>{{ en.VOTES_COL_VOTING }}</th><th>{{ en.VOTES_COL_COUNTS }}</th></tr></thead>
             <tbody>
             {% for t in rules.types %}
-              <tr><td>{{ t.name }}</td><td class="nowrap">{{ en.VOTES_DAYS.format(n=t.duration_days) if t.duration_days != 1 else en.VOTES_ONE_DAY }}</td>
+              <tr><td>{{ t.name }}</td><td class="nowrap">{{ en.VOTES_TYPE_RUNS_ONE if t.duration_days == 1 else en.VOTES_TYPE_RUNS_N.format(n=t.duration_days) }}</td>
                 <td>{{ en.VOTES_COUNTS[t.results] }}</td></tr>
             {% endfor %}
             </tbody>

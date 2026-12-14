@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -355,6 +355,79 @@ def test_one_vote_cast_is_singular(db, people):
     people["ben"].vote(pid, "abstain")
     page = unescape(people["anna"].get(f"/proposals/{pid}").text)
     assert "% of 1 vote cast" in page
+
+
+STOCKHOLM = ZoneInfo("Europe/Stockholm")
+
+
+def test_the_form_shows_the_day_each_type_closes(people):
+    page = unescape(people["anna"].get("/proposals/new").text)
+    now = utcnow()
+    for t in VOTING["types"]:
+        closes = governance.closing_time(now, t["duration_days"], STOCKHOLM)
+        day = proposals.day_text(closes, STOCKHOLM, now)
+        assert f'data-text="Voting runs until the end of {day}."' in page
+        assert f"{t['name']}: until the end of {day}" in page
+    spending = governance.closing_time(now, 1, STOCKHOLM)  # the first type is chosen
+    shown = f"Voting runs until the end of {proposals.day_text(spending, STOCKHOLM, now)}."
+    assert f'aria-live="polite">{shown}</span>' in page
+    assert "1 day" not in page
+
+
+def test_a_day_text_names_the_weekday_and_the_year_only_when_needed():
+    now = datetime(2026, 12, 1, 10, 44, tzinfo=UTC)  # Tuesday 11:44 in Stockholm
+    closes = governance.closing_time(now, 1, STOCKHOLM)
+    assert proposals.day_text(closes, STOCKHOLM, now) == "Wednesday, 2 December"
+    next_year = governance.closing_time(datetime(2026, 12, 31, 9, 0, tzinfo=UTC), 1, STOCKHOLM)
+    assert proposals.day_text(next_year, STOCKHOLM, now) == "Friday, 1 January 2027"
+
+
+def test_after_midnight_the_proposer_sees_the_new_closing_day_first(db, people):
+    anna = people["anna"]
+    r = anna.post("/proposals", {**NEW, "shown_on": "2026-01-01"})
+    assert r.status_code == 409
+    assert "The day changed since the form opened: voting now runs until the end of" in (
+        unescape(r.text)
+    )
+    assert db.scalar(select(Proposal.id)) is None
+    today = re.search(r'name="shown_on" value="([0-9-]+)"', r.text).group(1)
+    assert today == utcnow().astimezone(STOCKHOLM).date().isoformat()
+    assert anna.post("/proposals", {**NEW, "shown_on": today}).status_code == 303
+
+
+def test_the_types_say_how_long_voting_really_runs(people):
+    page = unescape(people["anna"].get("/proposals").text)
+    assert "until the end of the next day" in page  # spending
+    assert "until the end of the day 3 days after it opens" in page  # rules
+    assert "1 day" not in page
+
+
+def test_a_late_close_shows_when_voting_ended(db, people, log_signer):
+    anna = people["anna"]
+    p = governance.open_proposal(
+        db, anna.member, "Late close?", ("Yes", "No"), vote_type_slug="spending",
+        signer=log_signer, channel="web", now=utcnow() - timedelta(days=4), amount_unknown=True,
+    )  # fmt: skip
+    db.commit()
+    # COMMONS wasn't running at 23:59 and records the close 23 minutes later.
+    governance.close_if_due(db, p.id, signer=log_signer, now=p.closes_at + timedelta(minutes=23))
+    db.commit()
+    assert p.ended_at > p.closes_at
+    assert p.voting_ended_at == p.closes_at
+    page = unescape(anna.get("/proposals").text)
+    assert textfmt.web_time(p.closes_at, STOCKHOLM) in page
+    assert textfmt.web_time(p.ended_at, STOCKHOLM) not in page
+
+
+def test_when_everyone_voted_early_that_time_shows(db, people):
+    pid = open_via_web(people["board"])
+    yes, _ = option_ids(db, pid)
+    for who in people.values():
+        who.vote(pid, yes)
+    db.expire_all()
+    p = db.get(Proposal, pid)
+    assert p.ended_at < p.closes_at
+    assert p.voting_ended_at == p.ended_at
 
 
 def test_past_votes_filter_and_link_to_the_log(db, people, log_signer):

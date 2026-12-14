@@ -124,6 +124,14 @@ class Proposal(Base):
     cancel_reason: Mapped[str | None] = mapped_column(String(500))
 
     @property
+    def voting_ended_at(self) -> datetime | None:
+        """When voting ended: when the last member voted, or the closing time. Never
+        the later moment COMMONS recorded a close it couldn't make in time."""
+        if self.ended_at is None:
+            return None
+        return min(self.ended_at, self.closes_at)
+
+    @property
     def required(self) -> Required:
         """The rule this vote is decided by: a rule name, or an older vote's number."""
         return self.required_share or Decimal(self.threshold_pct or 0)

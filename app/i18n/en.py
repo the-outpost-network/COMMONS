@@ -1383,8 +1383,15 @@ VOTES_CANCELLED = "Cancelled"
 VOTES_AMOUNT_UNKNOWN = "Amount unknown"
 VOTES_VOTED = "Your vote on \u201c{question}\u201d is in: {label}. Only you see your choice."
 VOTES_DEFAULT_OPTIONS = ("Yes", "No")
-VOTES_DAYS = "{n} days"
-VOTES_ONE_DAY = "1 day"
+# Votes close at 23:59 local time, so nobody has to vote at an odd hour.
+VOTES_TYPE_RUNS_ONE = "until the end of the next day"
+VOTES_TYPE_RUNS_N = "until the end of the day {n} days after it opens"
+VOTES_TYPE_RUNS_UNTIL = "until the end of {day}"
+VOTES_RUNS_UNTIL = "Voting runs until the end of {day}."
+PROPOSAL_DAY_CHANGED = (
+    "The day changed since the form opened: voting now runs until the end of {day}. "
+    "Publish again if that is right."
+)
 VOTES_COUNTS = {"live": "Live", "after_close": "After the close"}
 VOTES_RECORD = "Rules and record"
 VOTES_RULE_NO_QUORUM = "An answer {needs}. Abstentions don't count. No quorum."
