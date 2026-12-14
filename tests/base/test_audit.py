@@ -85,7 +85,7 @@ def test_member_reads_the_votes_in_the_log(client, fake_matrix, db, log_signer, 
     body = unescape(page.text)
     assert "Chain verified: all 5 entries" in body
     assert "Opened the vote “Buy a pump?” (#1)" in body
-    assert "Closed “Buy a pump?”: passed with “Yes”, 1 votes cast, 1 abstained" in body
+    assert "Closed “Buy a pump?”: Decided: Yes · 100 %, 1 vote cast, 1 abstained" in body
     assert re.search(r'data-label="Who"[^>]*>Ada<', body)  # the proposer
     assert re.search(r'data-label="Who"[^>]*>Commons<', body)  # closing follows the rules
     assert "Ada · " in body  # the phone line: who · when · #seq
@@ -115,7 +115,7 @@ def test_only_vote_milestones_are_listed(client, fake_matrix, db, log_signer, ad
     db.commit()
     body = unescape(as_member(client, fake_matrix).get("/log").text)
     assert re.findall(r'<tr id="entry-(\d+)"', body) == ["9", "8", "7", "3"]
-    assert "Closed “Buy a pump?”: rejected, 0 votes cast, 1 abstained" in body
+    assert "Closed “Buy a pump?”: No decision · nobody voted, 0 votes cast, 1 abstained" in body
     assert "Cancelled “Paint it?”: Duplicate" in body
     for hidden in ("role.granted", "vote.cast", "vote.changed", "config.changed", "Voted on"):
         assert hidden not in body

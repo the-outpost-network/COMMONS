@@ -23,6 +23,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from decimal import ROUND_DOWN, Decimal
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
@@ -147,11 +148,15 @@ def summarize(kind: str, payload: Mapping[str, Any], names: Names | None = None)
         if line is not None:
             return line
     template = en.LOG_KIND.get(kind)
-    if kind == "proposal.closed" and payload.get("outcome_label"):
-        template = en.LOG_CLOSED_WITH_WINNER
     if template is None:
         return kind
     extra: dict[str, Any] = {}
+    if kind == "proposal.closed":
+        try:
+            extra["decision"] = decision_of(payload)
+            extra["cast_text"] = en.votes_cast_text(int(payload["cast"]))
+        except (KeyError, TypeError, ValueError):
+            return kind
     who = names.member(payload)
     if who is not None:
         extra["who"] = who
@@ -162,6 +167,23 @@ def summarize(kind: str, payload: Mapping[str, Any], names: Names | None = None)
         return template.format(**{**payload, **extra})
     except (KeyError, IndexError, ValueError, AttributeError):
         return kind
+
+
+def share_text(n: int, of: int) -> str:
+    """A vote share as shown: rounded DOWN to 2 decimals, the precision of a
+    passing share, so it never looks above the threshold when it isn't.
+    2 of 3 -> '66.66', 1 of 2 -> '50', 0 -> '0'."""
+    if not of:
+        return "0"
+    value = (Decimal(n * 100) / Decimal(of)).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+    return f"{value.normalize():f}"
+
+
+def decision_of(closed: Mapping[str, Any]) -> str:
+    """The result of a signed `proposal.closed` entry, in the words every place uses."""
+    votes = [int(row["votes"]) for row in closed.get("tally") or []]
+    pct = share_text(max(votes, default=0), sum(votes))
+    return en.decision_text(str(closed["outcome"]), closed.get("outcome_label"), pct)
 
 
 def _thing_slug(payload: Mapping[str, Any]) -> Any:

@@ -174,7 +174,7 @@
   says: [adrian, you]
 - name: wants another vote, first words
   chat:
-    - commons: "The vote about buying another van ended in a tie, so it was rejected."
+    - commons: "The vote about buying another van ended in a tie, so there was no decision."
     - me: "Let's do another vote then"
     - commons: "Great! What would you like to vote on next?"
   text: "If we should buy another theater"

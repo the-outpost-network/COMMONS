@@ -14,7 +14,7 @@ who chose what. Closed votes show the counts recorded in the decision log.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import ROUND_DOWN, Decimal
+from decimal import Decimal
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
@@ -23,6 +23,7 @@ from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import case, select
 
 from app.base import auth, members
+from app.base.audit import decision_of, share_text
 from app.base.auth import DB, CsrfChecked, CurrentSession, SignedIn
 from app.base.features import PageSection
 from app.base.models import DecisionLog, User
@@ -52,7 +53,7 @@ Threshold = Annotated[str, Form(max_length=10)]
 Reason = Annotated[str, Form(max_length=governance.REASON_MAX + 50)]
 
 DONE = {"opened": en.PROPOSAL_OPENED, "cancelled": en.PROPOSAL_CANCELLED_DONE}
-OUTCOME_FILTERS = ("passed", "rejected", "cancelled")
+OUTCOME_FILTERS = ("decided", "undecided", "cancelled")
 LOG_KINDS = ("proposal.opened", "proposal.closed", "proposal.cancelled")
 TYPE_TINTS = 3  # .type-0 .. .type-2 in app.css, by the type's place in the config
 
@@ -71,14 +72,9 @@ def _share(n: int, of: int) -> int:
     return round(n * 100 / of) if of else 0
 
 
-def share_text(n: int, of: int) -> str:
-    """A vote share as shown: rounded DOWN to 2 decimals, the precision of a
-    passing share, so it never looks above the threshold when it isn't.
-    2 of 3 -> '66.66', 1 of 2 -> '50', 0 -> '0'."""
-    if not of:
-        return "0"
-    value = (Decimal(n * 100) / Decimal(of)).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
-    return f"{value.normalize():f}"
+def threshold_words(value: Decimal | float | int) -> str:
+    """50 -> 'half', 60 -> '60 %': how the required share reads in a sentence."""
+    return en.HALF if Decimal(str(value)) == 50 else _pct_text(value)
 
 
 def _pct_text(value: Decimal | float | int | None) -> str:
@@ -135,9 +131,8 @@ class VoteView:
     mine_label: str | None
     can_vote: bool
     note: str | None  # live hint: is any option above the threshold?
-    result: str | None  # passed / rejected / cancelled
+    result: str | None  # decided / undecided / cancelled
     result_text: str | None
-    result_pct: str | None
     log_seq: dict[str, int]  # kind -> seq of this proposal's log entries
 
     @property
@@ -214,28 +209,20 @@ def build_views(db: DB, member: User, proposals: list[Proposal]) -> list[VoteVie
         ]
         note = None
         if p.status == "open" and show:
-            threshold = _pct_text(p.threshold_pct)
+            threshold = threshold_words(p.threshold_pct)
             lead = next((o for o in options if o.leading), None)
             if cast == 0:
                 note = en.VOTES_NOTE_NONE
             elif lead and lead.count * 100 > p.threshold_pct * cast:
-                note = en.VOTES_NOTE_PASSING.format(label=lead.label, threshold=threshold)
+                note = en.VOTES_NOTE_AHEAD.format(label=lead.label, threshold=threshold)
             else:
-                note = en.VOTES_NOTE_FAILING.format(threshold=threshold)
-        result = result_text = result_pct = None
+                note = en.VOTES_NOTE_BEHIND.format(threshold=threshold)
+        result = result_text = None
         if p.status == "cancelled":
-            result, result_text = "cancelled", en.VOTES_RESULT["cancelled"]
-        elif p.status == "closed":
-            result = "passed" if p.outcome == "decided" else "rejected"
-            result_pct = share_text(top, cast) if cast else None
-            if result == "passed":
-                result_text = en.VOTES_RESULT["passed"].format(pct=result_pct)
-            elif p.outcome == "tie":
-                result_text = en.VOTES_RESULT["tie"]
-            elif result_pct is None:
-                result_text = en.VOTES_RESULT["no_votes"]
-            else:
-                result_text = en.VOTES_RESULT["rejected"].format(pct=result_pct)
+            result, result_text = "cancelled", en.VOTES_CANCELLED
+        elif p.status == "closed" and closed is not None:
+            result = "decided" if p.outcome == "decided" else "undecided"
+            result_text = decision_of(closed)
         views.append(
             VoteView(
                 p=p,
@@ -271,7 +258,6 @@ def build_views(db: DB, member: User, proposals: list[Proposal]) -> list[VoteVie
                 note=note,
                 result=result,
                 result_text=result_text,
-                result_pct=result_pct,
                 log_seq={kind: seq for kind, (seq, _) in logged.items()},
             )
         )

@@ -70,7 +70,7 @@
               {% if rules.quorum_pct is none %}{{ en.VOTES_HOW_NO_QUORUM }}{% else %}{{ en.VOTES_HOW_QUORUM.format(quorum=pct(rules.quorum_pct)) }}{% endif %}</span></li>
             <li><span class="dot" aria-hidden="true"></span><span>{{ en.VOTES_HOW_ABSTAIN }}</span></li>
             <li><span class="dot" aria-hidden="true"></span><span>{{ en.VOTES_HOW_GIVE_UP }}</span></li>
-            <li><span class="dot" aria-hidden="true"></span><span>{{ en.VOTES_HOW_REJECTED }}</span></li>
+            <li><span class="dot" aria-hidden="true"></span><span>{{ en.VOTES_HOW_UNDECIDED }}</span></li>
             <li><span class="dot" aria-hidden="true"></span><span>{{ en.VOTES_HOW_BALLOTS }}</span></li>
             <li><span class="dot" aria-hidden="true"></span><span>{{ en.VOTES_HOW_ANYONE }}</span></li>
           </ul>

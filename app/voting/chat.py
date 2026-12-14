@@ -118,7 +118,7 @@ which every member is told.
         for p in [*vote_chat.open_votes(db, turn.now), *vote_chat.recent_votes(db, turn.now)]:
             if vote_chat.is_named(p, words) and p not in found:
                 found.append(p)
-        return [vote_chat.for_model(p, turn.tz) for p in found]
+        return [vote_chat.for_model(db, p, turn.tz) for p in found]
 
     def without_secrets(self, history: list[dict[str, str]]) -> list[dict[str, str]]:
         # How the member voted never reaches the model; what a vote is about does.

@@ -1149,16 +1149,39 @@ LOG_KIND = {
     "vote.cast": "Voted on \u201c{question}\u201d (secret ballot)",
     "vote.changed": "Changed their vote on \u201c{question}\u201d (secret ballot)",
     "proposal.closed": (
-        "Closed \u201c{question}\u201d: {result}, {cast} votes cast, {abstained} abstained"
+        "Closed \u201c{question}\u201d: {decision}, {cast_text}, {abstained} abstained"
     ),
     "proposal.cancelled": "Cancelled \u201c{question}\u201d: {reason}",
     "log.anchored": "Posted the fingerprint of entry {anchored_seq} to the community room",
     "ledger.digest": "Sealed the {entries} ledger entries of {day}",
 }
-LOG_CLOSED_WITH_WINNER = (
-    "Closed \u201c{question}\u201d: {result} with \u201c{outcome_label}\u201d, "
-    "{cast} votes cast, {abstained} abstained"
-)
+
+
+# --- The result of a vote: the same words on the web, in chat, in the room and in the log
+DECIDED = "Decided: {label} \u00b7 {pct} %"
+NO_DECISION = "No decision \u00b7 {reason}"
+NO_DECISION_REASON = {
+    "tie": "a tie",
+    "no_votes": "nobody voted",
+    "no_quorum": "too few voted",
+    "below_threshold": "no answer reached the share",
+}
+VOTES_CAST_ONE = "1 vote cast"
+VOTES_CAST_N = "{n} votes cast"
+HALF = "half"
+
+
+def decision_text(outcome: str, label: str | None, pct: str | None) -> str:
+    """'Decided: No · 66.67 %' or 'No decision · a tie'."""
+    if outcome == "decided":
+        return DECIDED.format(label=label, pct=pct)
+    return NO_DECISION.format(
+        reason=NO_DECISION_REASON.get(outcome, NO_DECISION_REASON["no_votes"])
+    )
+
+
+def votes_cast_text(n: int) -> str:
+    return VOTES_CAST_ONE if n == 1 else VOTES_CAST_N.format(n=n)
 
 
 # --- Votes in chat (app/voting/vote_chat.py) ------------------------------------------
@@ -1175,8 +1198,7 @@ VOTE_CHAT_TAP = (
     "choice stays secret."
 )
 VOTE_STATE_PROPOSER = "Proposed by {name}"
-VOTE_STATE_DECIDED = "Ended, decided: {choice}"
-VOTE_STATE_UNDECIDED = "Ended without a decision"
+VOTE_STATE_ENDED = "Ended: {decision}"
 VOTE_STATE_CANCELLED = "Cancelled"
 VOTE_ROOM_OPTIONS = "Options: {options}"
 WELCOME_FACTS = (
@@ -1258,21 +1280,13 @@ VOTE_CHAT_CANCEL_DONE = (
 )
 VOTE_MSG_OPENED = "\U0001f5f3\ufe0f New vote #{id}"
 VOTE_MSG_REMINDER = "\u23f0 Vote #{id} closes today at {time}"
-VOTE_MSG_PASSED = "\u2705 Vote #{id} passed"
-VOTE_MSG_REJECTED = "\u274c Vote #{id} rejected"
+VOTE_MSG_DECIDED = "\u2705 Vote #{id} closed"
+VOTE_MSG_UNDECIDED = "\u23f9\ufe0f Vote #{id} closed"
 VOTE_MSG_CANCELLED = "\U0001f6ab Vote #{id} cancelled"
 VOTE_MSG_WHY = "Why: {why}"
 VOTE_MSG_BY = "Proposed by {name} \u00b7 {type}"
 VOTE_MSG_OPTIONS = "Options"
 VOTE_MSG_REASON = "Reason: {reason}"
-# Used when the local model is unavailable or its sentence is refused.
-VOTE_CHAT_PASSED = "Result: passed with \u201c{option}\u201d."
-VOTE_CHAT_REJECTED = {
-    "no_votes": "Result: rejected, nobody voted.",
-    "no_quorum": "Result: rejected, too few members voted.",
-    "tie": "Result: rejected, it was a tie.",
-    "below_threshold": "Result: rejected, no option reached the required share.",
-}
 VOTE_CHAT_COUNTS = (
     "Abstained: {abstained}. Turnout: {turnout} of {eligible}. Decision log entry #{seq}."
 )
@@ -1295,7 +1309,7 @@ VOTES_NONE_PAST = "No vote has closed yet."
 VOTES_NONE_PAST_FILTERED = "No past votes match this filter."
 VOTES_ALL_TYPES = "All types"
 VOTES_ALL_RESULTS = "All results"
-VOTES_FILTER = {"passed": "Passed", "rejected": "Rejected", "cancelled": "Cancelled"}
+VOTES_FILTER = {"decided": "Decided", "undecided": "No decision", "cancelled": "Cancelled"}
 VOTES_FILTER_GO = "Filter"
 VOTES_FILTER_CLEAR = "Clear filter"
 VOTES_COL_CLOSED = "Closed"
@@ -1323,7 +1337,7 @@ PROPOSAL_ANONYMOUS_HINT = (
 )
 VOTES_YOUR_VOTE = "your vote"
 VOTES_ABSTAIN = "Abstain"
-VOTES_ABSTAINED = "{n} abstained (not counted) · % of {cast} votes cast"
+VOTES_ABSTAINED = "{n} abstained (not counted) · % of {cast_text}"
 VOTES_YOU_ABSTAINED = "you abstained"
 VOTES_TURNOUT = "Turnout"
 VOTES_OF_VOTED = "of {eligible} voted"
@@ -1339,19 +1353,14 @@ VOTES_GIVE_UP = "If you don't vote by {when}, you give up your vote on this deci
 VOTES_CHANGE_HINT = "One tap votes. You can change it until the vote closes."
 VOTES_ONLY_ACTIVE = "Only active members can vote."
 VOTES_NOTE_NONE = "No votes cast yet."
-VOTES_NOTE_PASSING = (
-    "\u201c{label}\u201d has more than {threshold}. If it stays there, the vote passes."
+VOTES_NOTE_AHEAD = (
+    "\u201c{label}\u201d is ahead with more than {threshold}. If it stays there, {label} is "
+    "decided."
 )
-VOTES_NOTE_FAILING = (
-    "No option has more than {threshold} yet. If it stays that way, the vote is rejected."
+VOTES_NOTE_BEHIND = (
+    "No answer has more than {threshold} yet. If it stays that way, there is no decision."
 )
-VOTES_RESULT = {
-    "passed": "Passed · {pct} %",
-    "rejected": "Rejected · {pct} %",
-    "tie": "Rejected · tie",
-    "no_votes": "Rejected · no votes",
-    "cancelled": "Cancelled",
-}
+VOTES_CANCELLED = "Cancelled"
 VOTES_AMOUNT_UNKNOWN = "Amount unknown"
 VOTES_VOTED = "Your vote on \u201c{question}\u201d is in: {label}. Only you see your choice."
 VOTES_DEFAULT_OPTIONS = ("Yes", "No")
@@ -1359,9 +1368,10 @@ VOTES_DAYS = "{n} days"
 VOTES_ONE_DAY = "1 day"
 VOTES_COUNTS = {"live": "Live", "after_close": "After the close"}
 VOTES_RECORD = "Rules and record"
-VOTES_RULE_NO_QUORUM = "Passes with more than {threshold} of the votes cast. No quorum."
+VOTES_RULE_NO_QUORUM = "An answer needs more than {threshold} of the votes cast. No quorum."
 VOTES_RULE_QUORUM = (
-    "Passes with more than {threshold} of the votes cast, if at least {quorum} of members vote."
+    "An answer needs more than {threshold} of the votes cast, and at least {quorum} of "
+    "members must vote."
 )
 VOTES_LOG_OPENED = "Opened: log entry #{seq}"
 VOTES_LOG_CLOSED = "Closed with counts: log entry #{seq}"
@@ -1375,10 +1385,10 @@ VOTES_HOW_NO_QUORUM = "No quorum: every vote counts, however many members vote."
 VOTES_HOW_QUORUM = "At least {quorum} of members must vote."
 VOTES_HOW_ABSTAIN = "Abstain doesn't count as a vote cast."
 VOTES_HOW_GIVE_UP = "Not voted when it closes: you gave up your vote on this decision."
-VOTES_HOW_REJECTED = (
-    "No option over the passing share, or a tie: rejected. It can be proposed again right away."
+VOTES_HOW_UNDECIDED = (
+    "No answer over the required share, or a tie: no decision. It can be proposed again right away."
 )
-VOTES_PASSES_OVER = "Passes over {threshold}"
+VOTES_NEEDS_OVER = "Needs more than {threshold}"
 VOTES_HOW_BALLOTS = (
     "Ballots are secret: the decision log records who voted, never what they chose. "
     "Nobody sees who voted what, not even the board or the admins."

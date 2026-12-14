@@ -9,7 +9,7 @@
       <span class="pill type-{{ v.tint }}">{{ v.type_name }}</span>
       <span class="pill outline">{{ en.VOTES_BALLOT_LIVE if p.results == "live" else en.VOTES_BALLOT_AFTER }}</span>
       {% if v.amount %}<span class="pill outline">{{ v.amount }}</span>{% endif %}
-      <span class="pill outline">{{ en.VOTES_PASSES_OVER.format(threshold=v.threshold) }}</span>
+      <span class="pill outline">{{ en.VOTES_NEEDS_OVER.format(threshold=v.threshold) }}</span>
     </span>
     {% if p.status == "open" %}
       <span class="pill dark">{{ en.VOTES_CLOSES.format(when=p.closes_at | local) }}</span>
@@ -32,7 +32,7 @@
             <div class="bar" aria-hidden="true"><div class="fill-{{ o.fill }} {{ 'lead' if o.leading else 'acc' }}"></div></div>
           </div>
         {% endfor %}
-        <span class="small muted">{{ en.VOTES_ABSTAINED.format(n=v.abstained, cast=v.cast) }}{% if v.abstained_mine %} · {{ en.VOTES_YOU_ABSTAINED }}{% endif %}</span>
+        <span class="small muted">{{ en.VOTES_ABSTAINED.format(n=v.abstained, cast_text=en.votes_cast_text(v.cast)) }}{% if v.abstained_mine %} · {{ en.VOTES_YOU_ABSTAINED }}{% endif %}</span>
       </div>
       <div class="turnout">
         <span class="k-up">{{ en.VOTES_TURNOUT }}</span>
