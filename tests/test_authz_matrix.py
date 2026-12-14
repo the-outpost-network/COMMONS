@@ -89,6 +89,8 @@ MATRIX: dict[tuple[str, str], tuple] = {
     ("POST", "/bookings/{booking_id}"):           (401, 403, 403, 403, 401),
     ("GET", "/bookings/{booking_id}/cancel"):     (401, 403, 403, 403, 401),
     ("POST", "/bookings/{booking_id}/cancel"):    (401, 403, 403, 403, 401),
+    ("POST", "/bookings/{booking_id}/arrived"):   (401, 403, 403, 403, 401),
+    ("POST", "/bookings/{booking_id}/left"):      (401, 403, 403, 403, 401),
     # The board's planning: only who may confirm bookings.
     ("GET", "/planning"):                         (401, 403, OK,  OK,  401),
     ("GET", "/planning/{booking_id}"):            (401, 403, OK,  OK,  401),
@@ -341,6 +343,7 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
     assert booking.cancelled_at is None
     assert booking.confirmed_at is None
     assert booking.declined_at is None
+    assert (booking.arrived_at, booking.left_at) == (None, None)
     assert [(p.bed_id, p.people) for p in booking.places] == [(bed.id, 1)]
     db.refresh(thing)
     assert rentables.values(thing) == thing_before

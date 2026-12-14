@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import Field
 
 from app.base import decision_log, features, members
@@ -510,7 +511,8 @@ def says(text: str) -> AIMessage:
 class FakeModel(BaseChatModel):
     """Stands in for SmolLM3 in the agent loop: the steps it takes, in order.
 
-    `seen` keeps what it read at each step, `tools` the tools it was offered.
+    `seen` keeps what it read at each step, `tools` the tools it was offered and
+    `schemas` each tool as the model server receives it.
     Nothing queued means the model server is down.
     """
 
@@ -518,6 +520,7 @@ class FakeModel(BaseChatModel):
     seen: list[list[BaseMessage]] = Field(default_factory=list)
     tools: list[list[str]] = Field(default_factory=list)
     described: dict[str, str] = Field(default_factory=dict)
+    schemas: dict[str, dict] = Field(default_factory=dict)
 
     @property
     def _llm_type(self) -> str:
@@ -526,6 +529,7 @@ class FakeModel(BaseChatModel):
     def bind_tools(self, tools, **kwargs):
         self.tools.append([t.name for t in tools])
         self.described.update({t.name: t.description for t in tools})
+        self.schemas.update({t.name: convert_to_openai_tool(t)["function"] for t in tools})
         return self
 
     def take(self, *steps: BaseMessage | Exception) -> None:
