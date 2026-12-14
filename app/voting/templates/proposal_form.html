@@ -51,12 +51,11 @@
             <span class="hint">{{ en.PROPOSAL_FIELDS.amount[1].format(types=amount_types | join(", ")) }}</span></div>
         {% endif %}
 
-        <label for="f-threshold">{{ en.PROPOSAL_FIELDS.threshold_pct[0] }}</label>
-        <div class="field">
-          <span class="row-8">{{ en.PROPOSAL_MORE_THAN }}
-            <input class="inp short" id="f-threshold" name="threshold_pct" value="{{ form.threshold_pct }}" type="number"
-              min="{{ limits.threshold_min }}" max="{{ limits.threshold_max - 0.01 }}" step="0.01" inputmode="decimal" required> %</span>
-          <span class="hint">{{ en.PROPOSAL_FIELDS.threshold_pct[1].format(default=pct(rules.threshold_pct), min=limits.threshold_min ~ " %") }}</span></div>
+        <label for="f-required-share">{{ en.PROPOSAL_FIELDS.required_share[0] }}</label>
+        <div class="field"><select class="inp" id="f-required-share" name="required_share">
+            {% for rule, words in en.REQUIRED_SHARE_CHOICES.items() %}<option value="{{ rule }}" {{ "selected" if form.required_share == rule }}>{{ words }}</option>{% endfor %}
+          </select>
+          <span class="hint">{{ en.PROPOSAL_FIELDS.required_share[1].format(default=en.REQUIRED_SHARE_CHOICES[rules.required_share] | lower) }}</span></div>
 
         <span class="lab">{{ en.PROPOSAL_ANONYMOUS }}</span>
         <div class="field">

@@ -25,18 +25,12 @@ from sqlalchemy import case, select
 from app.base import auth, members
 from app.base.audit import decision_of, share_text
 from app.base.auth import DB, CsrfChecked, CurrentSession, SignedIn
+from app.base.chain_verify import reaches
 from app.base.features import PageSection
 from app.base.models import DecisionLog, User
 from app.i18n import en
 from app.voting import governance
-from app.voting.models import (
-    MAX_OPTIONS,
-    MAX_THRESHOLD_PCT,
-    MIN_OPTIONS,
-    MIN_THRESHOLD_PCT,
-    Proposal,
-    Vote,
-)
+from app.voting.models import MAX_OPTIONS, MIN_OPTIONS, Proposal, Vote
 from app.voting.permissions import CANCEL_VOTES, PROPOSE, VOTE
 
 MayCancelChecked = Annotated[CurrentSession, Depends(auth.require_with_csrf(CANCEL_VOTES))]
@@ -49,7 +43,7 @@ Why = Annotated[str, Form(max_length=governance.WHY_MAX + 50)]
 OptionLabel = Annotated[str, Form(max_length=governance.LABEL_MAX + 20)]
 Slug = Annotated[str, Form(max_length=40)]
 Amount = Annotated[str, Form(max_length=30)]
-Threshold = Annotated[str, Form(max_length=10)]
+RequiredShare = Annotated[str, Form(max_length=20)]
 Reason = Annotated[str, Form(max_length=governance.REASON_MAX + 50)]
 
 DONE = {"opened": en.PROPOSAL_OPENED, "cancelled": en.PROPOSAL_CANCELLED_DONE}
@@ -72,20 +66,27 @@ def _share(n: int, of: int) -> int:
     return round(n * 100 / of) if of else 0
 
 
-def threshold_words(value: Decimal | float | int) -> str:
-    """50 -> 'half', 60 -> '60 %': how the required share reads in a sentence."""
-    return en.HALF if Decimal(str(value)) == 50 else _pct_text(value)
+def needs_text(p: Proposal) -> str:
+    """What an answer needs to be decided: 'needs at least two thirds of the votes'."""
+    if p.required_share is not None:
+        return en.REQUIRED_SHARE_NEEDS[p.required_share]
+    return en.REQUIRED_SHARE_NEEDS_NUMBER.format(pct=_pct_text(p.threshold_pct))
+
+
+def _ahead_text(p: Proposal) -> str:
+    if p.required_share is not None:
+        return en.REQUIRED_SHARE_AHEAD[p.required_share]
+    return en.REQUIRED_SHARE_AHEAD_NUMBER.format(pct=_pct_text(p.threshold_pct))
+
+
+def _sentence(text: str) -> str:
+    return text[:1].upper() + text[1:]
 
 
 def _pct_text(value: Decimal | float | int | None) -> str:
     if value is None:
         return ""
     return f"{Decimal(str(value)).normalize():f} %"
-
-
-def _pct_number(value: Decimal | float | int) -> str:
-    """50 -> '50', 66.67 -> '66.67': the form field's value, without the % sign."""
-    return f"{Decimal(str(value)).normalize():f}"
 
 
 def amount_text(p: Proposal) -> str | None:
@@ -119,7 +120,7 @@ class VoteView:
     proposer: str
     proposer_chat: str | None  # open votes, not your own, proposer still active
     amount: str | None
-    threshold: str  # this vote's passing share, e.g. "50 %"
+    needs: str  # what an answer needs, e.g. "Needs at least two thirds of the votes"
     options: list[OptionView]
     show_counts: bool
     cast: int | None
@@ -130,7 +131,7 @@ class VoteView:
     mine: governance.Choice | None
     mine_label: str | None
     can_vote: bool
-    note: str | None  # live hint: is any option above the threshold?
+    note: str | None  # live hint: has any option the required share?
     result: str | None  # decided / undecided / cancelled
     result_text: str | None
     log_seq: dict[str, int]  # kind -> seq of this proposal's log entries
@@ -209,14 +210,14 @@ def build_views(db: DB, member: User, proposals: list[Proposal]) -> list[VoteVie
         ]
         note = None
         if p.status == "open" and show:
-            threshold = threshold_words(p.threshold_pct)
+            ahead = _ahead_text(p)
             lead = next((o for o in options if o.leading), None)
             if cast == 0:
                 note = en.VOTES_NOTE_NONE
-            elif lead and lead.count * 100 > p.threshold_pct * cast:
-                note = en.VOTES_NOTE_AHEAD.format(label=lead.label, threshold=threshold)
+            elif lead and reaches(lead.count or 0, cast, p.required):
+                note = en.VOTES_NOTE_AHEAD.format(label=lead.label, ahead=ahead)
             else:
-                note = en.VOTES_NOTE_BEHIND.format(threshold=threshold)
+                note = en.VOTES_NOTE_BEHIND.format(ahead=ahead)
         result = result_text = None
         if p.status == "cancelled":
             result, result_text = "cancelled", en.VOTES_CANCELLED
@@ -238,7 +239,7 @@ def build_views(db: DB, member: User, proposals: list[Proposal]) -> list[VoteVie
                     else None
                 ),
                 amount=amount_text(p),
-                threshold=_pct_text(p.threshold_pct),
+                needs=_sentence(needs_text(p)),
                 options=options,
                 show_counts=show,
                 cast=cast if show else None,
@@ -359,7 +360,6 @@ def list_proposals(
         outcome_filters=OUTCOME_FILTERS,
         done=message,
         pct=_pct_text,
-        limits_min=MIN_THRESHOLD_PCT,
     )
 
 
@@ -391,8 +391,6 @@ def _form(
             "question": governance.QUESTION_MAX,
             "why": governance.WHY_MAX,
             "option": governance.LABEL_MAX,
-            "threshold_min": MIN_THRESHOLD_PCT,
-            "threshold_max": MAX_THRESHOLD_PCT,
         },
     )
 
@@ -408,7 +406,7 @@ def new_proposal(request: Request, db: DB, current: MayPropose) -> Response:
         "options": list(en.VOTES_DEFAULT_OPTIONS),
         "amount": "",
         "amount_unknown": False,
-        "threshold_pct": _pct_number(rules.threshold_pct) if rules else "",
+        "required_share": rules.required_share if rules else "",
         "anonymous": False,
     }
     return _form(request, db, current, form)
@@ -424,7 +422,7 @@ def create_proposal(
     why: Why = "",
     amount: Amount = "",
     amount_unknown: Annotated[str, Form(max_length=5)] = "",
-    threshold_pct: Threshold = "",
+    required_share: RequiredShare = "",
     anonymous: Annotated[str, Form(max_length=5)] = "",
     option_1: OptionLabel = "",
     option_2: OptionLabel = "",
@@ -434,7 +432,7 @@ def create_proposal(
     option_6: OptionLabel = "",
 ) -> Response:
     """Member: open a vote. Its type sets the voting period; the proposer may set
-    the passing share (at least 50 %; empty = the community's default)."""
+    the required share (one of four rules; empty = the community's default)."""
     options = [option_1, option_2, option_3, option_4, option_5, option_6]
     unknown = amount_unknown == "1"
     hide_name = anonymous == "1"
@@ -445,12 +443,11 @@ def create_proposal(
         "options": options,
         "amount": amount,
         "amount_unknown": unknown,
-        "threshold_pct": threshold_pct,
+        "required_share": required_share,
         "anonymous": hide_name,
     }
     try:
         value = governance.parse_amount(amount) if amount.strip() else None
-        threshold = governance.parse_threshold(threshold_pct) if threshold_pct.strip() else None
         proposal = governance.open_proposal(
             db,
             current.member,
@@ -460,7 +457,7 @@ def create_proposal(
             why=why,
             amount=value,
             amount_unknown=unknown,
-            threshold_pct=threshold,
+            required_share=required_share or None,
             anonymous=hide_name,
             signer=request.app.state.log_signer,
             channel="web",
@@ -492,10 +489,10 @@ def _detail(
     if done == "voted" and view.mine_label:
         message = en.VOTES_VOTED.format(label=view.mine_label, question=proposal.question)
     if proposal.quorum_pct is None:
-        rules = en.VOTES_RULE_NO_QUORUM.format(threshold=_pct_text(proposal.threshold_pct))
+        rules = en.VOTES_RULE_NO_QUORUM.format(needs=needs_text(proposal))
     else:
         rules = en.VOTES_RULE_QUORUM.format(
-            quorum=_pct_text(proposal.quorum_pct), threshold=_pct_text(proposal.threshold_pct)
+            quorum=_pct_text(proposal.quorum_pct), needs=needs_text(proposal)
         )
     return _render(
         request,

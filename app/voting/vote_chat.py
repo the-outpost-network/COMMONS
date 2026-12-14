@@ -31,7 +31,7 @@ from app.notifications.models import Notification
 from app.notifications.outbox import DROP, WAIT, Block, facts_text
 from app.voting import governance
 from app.voting.models import Proposal, Vote
-from app.voting.proposals import amount_text
+from app.voting.proposals import amount_text, needs_text
 
 log = logging.getLogger("commons.vote_chat")
 
@@ -113,6 +113,7 @@ def for_model(db: Session, p: Proposal, tz: ZoneInfo) -> str:
         parts.append(en.VOTE_CHAT_AMOUNT.format(amount=amount))
     parts.append(en.VOTE_STATE_PROPOSER.format(name=_proposer(p)))
     parts.append(en.VOTE_ROOM_OPTIONS.format(options=" / ".join(o.label for o in p.options)))
+    parts.append(en.VOTE_MSG_NEEDS.format(needs=needs_text(p)))
     if p.status == "open":
         parts.append(en.VOTE_CHAT_CLOSES.format(when=when_text(p.closes_at, tz)))
     elif p.status == "cancelled":
@@ -271,6 +272,7 @@ def _invitation(db: Session, n: Notification, p: Proposal, tz: ZoneInfo) -> list
         en.VOTE_MSG_WHY.format(why=p.why) if p.why else "",
         en.VOTE_CHAT_AMOUNT.format(amount=amount) if amount is not None else "",
         en.VOTE_MSG_BY.format(name=_proposer(p), type=type_name),
+        en.VOTE_MSG_NEEDS.format(needs=needs_text(p)),
     ]
     options: Block = [
         en.VOTE_MSG_OPTIONS,
@@ -415,6 +417,7 @@ def announcement(db: Session, p: Proposal, tz: ZoneInfo) -> str:
                 en.VOTE_MSG_WHY.format(why=p.why) if p.why else "",
                 en.VOTE_CHAT_AMOUNT.format(amount=amount) if amount is not None else "",
                 en.VOTE_MSG_BY.format(name=_proposer(p), type=type_name),
+                en.VOTE_MSG_NEEDS.format(needs=needs_text(p)),
             ],
             [en.VOTE_ROOM_OPTIONS.format(options=" \u00b7 ".join(o.label for o in p.options))],
             [en.VOTE_CHAT_CLOSES.format(when=when_text(p.closes_at, tz))],

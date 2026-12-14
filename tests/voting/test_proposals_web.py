@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 from datetime import timedelta
-from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -130,9 +129,12 @@ def test_new_form_offers_the_types_and_yes_no(people):
     assert 'name="option_1" value="Yes"' in page
     assert 'name="option_2" value="No"' in page
     assert 'name="amount_unknown"' in page
-    # The passing share starts at the default and can't go below a majority.
-    assert 'name="threshold_pct" value="50" type="number"' in page
-    assert 'min="50"' in page
+    # The required share is one of four rules and starts at the community's default.
+    assert 'name="required_share"' in page
+    assert '<option value="more_than_half" selected>More than half</option>' in page
+    for words in ("At least two thirds", "At least three quarters", "Everyone who votes"):
+        assert f">{words}</option>" in page
+    assert "default is more than half" in page
     assert "duration_days" not in page  # the type sets the closing time
 
 
@@ -149,9 +151,7 @@ def test_new_form_offers_the_types_and_yes_no(people):
         ({"vote_type": "spending"}, "give the amount"),
         ({"vote_type": "spending", "amount": "lots"}, "must be a number"),
         ({"vote_type": "spending", "amount": "5", "amount_unknown": "1"}, "not both"),
-        ({"threshold_pct": "49"}, "at least 50 %"),
-        ({"threshold_pct": "100"}, "under 100 %"),
-        ({"threshold_pct": "most"}, "must be a number"),
+        ({"required_share": "66.67"}, "the required share must be one of"),
     ],
 )
 def test_bad_proposals_show_the_form_again(db, people, changes, message):
@@ -162,30 +162,42 @@ def test_bad_proposals_show_the_form_again(db, people, changes, message):
     assert db.scalar(select(Proposal.id)) is None
 
 
-def test_the_proposer_sets_the_passing_share(db, people):
+def test_two_of_three_decide_at_least_two_thirds(db, people):
     anna = people["anna"]
-    pid = open_via_web(anna, threshold_pct="66.67")
-    assert db.get(Proposal, pid).threshold_pct == Decimal("66.67")
+    pid = open_via_web(anna, required_share="two_thirds")
+    assert db.get(Proposal, pid).required_share == "two_thirds"
     page = unescape(anna.get(f"/proposals/{pid}").text)
-    assert "Needs more than 66.67 %" in page
-    assert "An answer needs more than 66.67 % of the votes cast" in page
-    # Shares are rounded down to 2 decimals: 2 of 3 is not above 66.67 %, so it reads 66.66.
+    assert "Needs at least two thirds of the votes" in page
+    assert "An answer needs at least two thirds of the votes." in page
     yes, no = option_ids(db, pid)
     for who, choice in ((anna, yes), (people["ben"], yes), (people["board"], no)):
         assert who.vote(pid, choice).status_code == 303
     page = unescape(anna.get(f"/proposals/{pid}").text)
-    assert "<b>2</b> · 66.66 %" in page
+    assert "<b>2</b> · 66.67 %" in page
     assert "<b>1</b> · 33.33 %" in page
-    assert "No decision · no answer reached the share" in page
+    assert "Decided: Yes · 66.67 %" in page
     # Left empty, the community's default applies.
-    default = open_via_web(anna, question="Keep the default?", threshold_pct="")
-    assert db.get(Proposal, default).threshold_pct == Decimal(50)
+    default = open_via_web(anna, question="Keep the default?", required_share="")
+    assert db.get(Proposal, default).required_share == "more_than_half"
+
+
+def test_two_of_three_are_not_everyone(db, people):
+    pid = open_via_web(people["anna"], required_share="unanimous")
+    yes, no = option_ids(db, pid)
+    people["anna"].vote(pid, yes)
+    people["ben"].vote(pid, yes)
+    page = unescape(people["anna"].get(f"/proposals/{pid}").text)
+    assert "“Yes” is ahead with every vote. If it stays there, Yes is decided." in page
+    people["board"].vote(pid, no)
+    page = unescape(people["anna"].get(f"/proposals/{pid}").text)
+    assert "No decision · no answer reached the share" in page
 
 
 @pytest.mark.parametrize(("n", "of", "text"), [
-    (2, 3, "66.66"), (1, 3, "33.33"), (1, 2, "50"), (3, 4, "75"), (0, 0, "0"), (5, 5, "100"),
+    (2, 3, "66.67"), (1, 3, "33.33"), (1, 2, "50"), (3, 4, "75"), (0, 0, "0"), (5, 5, "100"),
+    (1, 6, "16.67"), (1, 8, "12.5"),
 ])  # fmt: skip
-def test_shares_are_rounded_down_to_two_decimals(n, of, text):
+def test_shares_are_rounded_to_the_nearest(n, of, text):
     assert proposals.share_text(n, of) == text
 
 
@@ -314,7 +326,7 @@ def test_when_no_wins_every_place_says_no_is_decided(db, people):
     db.expire_all()
     p = db.get(Proposal, pid)
     assert p.status == "closed"
-    decided = "Decided: No · 66.66 %"
+    decided = "Decided: No · 66.67 %"
     tz = ZoneInfo("UTC")
     closed_message = db.scalar(select(Notification).where(Notification.kind == "vote.closed"))
     places = {

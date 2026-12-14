@@ -12,6 +12,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -177,6 +178,8 @@ def test_a_dropped_voter_is_caught(history, log_signer):
         ("other_signer", "not the voter"),
         ("unknown_option", "didn't offer"),
         ("rules_changed", "rules at the close"),
+        ("rule_changed", "rules at the close"),
+        ("unknown_rule", "unknown required share"),
         ("opened_twice", "opened a second time"),
         ("malformed", "malformed"),
     ],
@@ -211,6 +214,13 @@ def test_vote_records_that_do_not_add_up_are_caught(history, log_signer, change,
         if change == "rules_changed":
             entries[closed]["payload"]["threshold_pct"] = 75
             return closed
+        if change == "rule_changed":
+            entries[closed]["payload"]["required_share"] = "unanimous"
+            return closed
+        if change == "unknown_rule":
+            opened = index_of(entries, "proposal.opened")
+            entries[opened]["payload"]["required_share"] = "most"
+            return opened
         if change == "opened_twice":
             opened = copy.deepcopy(entries[index_of(entries, "proposal.opened")])
             entries.insert(closed, opened)
@@ -222,6 +232,76 @@ def test_vote_records_that_do_not_add_up_are_caught(history, log_signer, change,
     assert not result.ok
     assert result.failed_seq == seq
     assert reason in result.reason
+
+
+def older_vote(db, signer, people, threshold_pct, choices):
+    """A vote as the box logged it before the four rules: decided by a number."""
+    voters = [people[name] for name in ("ada", "bo", "ben")]
+    labels = {1: "Yes", 2: "No"}
+    decision_log.append(db, signer, "proposal.opened", {
+        "proposal_id": 1, "vote_type": "rules", "question": "Paint it?", "why": "",
+        "options": [{"option_id": o, "position": o, "label": label} for o, label in labels.items()],
+        "amount": None, "currency": None, "has_amount": False, "results": "live",
+        "ballots": "secret", "opens_at": "2026-11-01T10:00:00Z",
+        "closes_at": "2026-11-04T22:59:00Z", "quorum_pct": None,
+        "threshold_pct": threshold_pct, "channel": "web",
+    }, people["nora"].id)  # fmt: skip
+    for member in voters:
+        decision_log.append(db, signer, "vote.cast", {
+            "proposal_id": 1, "question": "Paint it?", "member_id": member.id,
+            "matrix_user_id": member.matrix_user_id, "channel": "web",
+        }, member.id)  # fmt: skip
+    counts = {o: sum(1 for c in choices if c == o) for o in labels}
+    result = chain_verify.tally(counts, 4, None, Decimal(str(threshold_pct)))
+    decision_log.append(db, signer, "proposal.closed", {
+        "proposal_id": 1, "question": "Paint it?", "trigger": "window_ended",
+        "tally": [{"option_id": o, "label": labels[o], "votes": n} for o, n in counts.items()],
+        "cast": result.cast, "abstained": 0, "turnout": 3, "eligible": 4,
+        "quorum_pct": None, "threshold_pct": threshold_pct, "quorum_met": True,
+        "outcome": result.outcome, "result": "passed" if result.decided else "rejected",
+        "outcome_option_id": result.option_id, "outcome_label": labels.get(result.option_id),
+    })  # fmt: skip
+    db.commit()
+    return result
+
+
+def test_older_votes_are_recounted_by_their_own_number(db, log_signer, people, tmp_path):
+    # Under "more than 66.67 %", 2 of 3 was not enough; the four rules don't change that.
+    result = older_vote(db, log_signer, people, 66.67, (1, 1, 2))
+    assert result.outcome == "below_threshold"
+    check = decision_log.verify_db(db)
+    assert (check.ok, check.tallies) == (True, 1)
+    entries, keys = decision_log.load_entries(db), decision_log.public_keys(db)
+    log, pub = tmp_path / "log.jsonl", tmp_path / "keys.json"
+    log.write_text("".join(json.dumps(e) + "\n" for e in entries), encoding="utf-8")
+    pub.write_text(json.dumps(keys), encoding="utf-8")
+    run = [sys.executable, "-I", str(SCRIPT), str(log), "--pubkeys", str(pub)]
+    offline = subprocess.run(run, capture_output=True, text=True, cwd=tmp_path)  # noqa: S603  # nosec B603
+    assert offline.returncode == 0, offline.stdout + offline.stderr
+    # Claiming the old vote decided "Yes" is caught, by the old number.
+    forged = copy.deepcopy(entries)
+    closed = forged[-1]["payload"]
+    closed.update(outcome="decided", result="passed", outcome_option_id=1, outcome_label="Yes")
+    assert "doesn't follow" in chain_verify.verify_chain(resign(forged, log_signer), keys).reason
+
+
+@pytest.mark.parametrize(("rule", "choices", "outcome"), [
+    ("two_thirds", (1, 1, 2), "decided"),
+    ("unanimous", (1, 1, 1), "decided"),
+    ("unanimous", (1, 1, 2), "below_threshold"),
+])  # fmt: skip
+def test_votes_by_a_rule_are_recounted_by_it(db, log_signer, people, rule, choices, outcome):
+    p = governance.open_proposal(
+        db, people["nora"], "Paint it?", ("Yes", "No"), vote_type_slug="rules",
+        signer=log_signer, channel="web", required_share=rule,
+    )  # fmt: skip
+    db.commit()
+    for name, choice in zip(("ada", "bo", "ben"), choices, strict=True):
+        vote(db, log_signer, people[name], p, choice)
+    close(db, log_signer, p)
+    assert p.outcome == outcome
+    check = decision_log.verify_db(db)
+    assert (check.ok, check.tallies) == (True, 1)
 
 
 def test_a_member_deactivated_after_voting_drops_out_of_the_turnout(db, log_signer, people):

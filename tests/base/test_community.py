@@ -27,6 +27,9 @@ EXAMPLE = Path(__file__).parents[2] / "community.yaml.example"
 LOG = logging.getLogger("test")
 
 
+LINE = "required_share: more_than_half"
+
+
 def example() -> str:
     return EXAMPLE.read_text(encoding="utf-8")
 
@@ -50,7 +53,7 @@ def test_example_is_valid():
     ]
     assert config.rentals.open_rental_hours == 2
     assert config.voting.quorum_pct is None
-    assert config.voting.threshold_pct == 50
+    assert config.voting.required_share == "more_than_half"
     assert [t.slug for t in config.voting.types] == ["spending", "rules", "events"]
 
 
@@ -95,7 +98,7 @@ def test_all_problems_reported_with_location():
     source = (
         example()
         .replace("Europe/Stockholm", "Mars/Base")
-        .replace("threshold_pct: 50", "threshold_pct: 150")
+        .replace(LINE, "required_share: most")
         .replace("type: tool", "type: gadget")
         .replace("count: votes", "count: water_used")
     )
@@ -103,7 +106,7 @@ def test_all_problems_reported_with_location():
     for expected in (
         "community.timezone: unknown time zone 'Mars/Base'",
         "rentable[1].type: must be vehicle, tool or space",
-        "voting.threshold_pct: must be less than 100",
+        "voting.required_share: must be",
         "badges[4] (voter).rule.count: must be",
     ):
         assert expected in msg
@@ -136,17 +139,19 @@ def test_vote_types_are_checked():
     assert "set a currency" in problems(example().replace("currency: SEK", "currency: null"))
 
 
-def test_an_option_must_win_with_more_than_the_threshold():
-    # 100 % would mean no option could ever win.
-    assert "voting.threshold_pct: must be less than 100" in problems(
-        example().replace("threshold_pct: 50", "threshold_pct: 100")
-    )
+@pytest.mark.parametrize(("number", "rule"), [
+    ("50", "more_than_half"), ("60", "two_thirds"), ("66.67", "two_thirds"),
+    ("75", "three_quarters"), ("80", "unanimous"),
+])  # fmt: skip
+def test_an_older_number_becomes_the_first_rule_as_strict(number, rule):
+    older = example().replace(LINE, f"threshold_pct: {number}")
+    assert community.parse(older).voting.required_share == rule
 
 
-def test_the_default_threshold_is_at_least_a_majority():
-    assert "voting.threshold_pct: must be greater than or equal to 50" in problems(
-        example().replace("threshold_pct: 50", "threshold_pct: 40")
-    )
+@pytest.mark.parametrize("number", ["40", "100", "most"])
+def test_an_older_number_still_has_to_make_sense(number):
+    older = example().replace(LINE, f"threshold_pct: {number}")
+    assert "threshold_pct must be at least 50 and less than 100" in problems(older)
 
 
 def test_yaml_syntax_error_has_line():
@@ -174,7 +179,7 @@ def test_seed_writes_config_and_signed_log(clean_db, signer):
     community.seed_once(clean_db, EXAMPLE, LOG, signer)
     with Session(clean_db) as db:
         assert [c.slug for c in categories.list_all(db)] == ["water", "firewood"]
-        assert community.get(db, "voting")["threshold_pct"] == 50
+        assert community.get(db, "voting")["required_share"] == "more_than_half"
         assert str(community.timezone(db)) == "Europe/Stockholm"
         assert community.get(db, "badges") is None  # badge rules have their own table
         rules = db.scalars(select(BadgeRule).order_by(BadgeRule.position)).all()
@@ -208,17 +213,17 @@ def test_seed_logs_only_once(clean_db, signer, tmp_path):
     with Session(clean_db) as db:
         before = db.scalar(select(func.count()).select_from(DecisionLog))
     changed = tmp_path / "community.yaml"
-    changed.write_text(example().replace("threshold_pct: 50", "threshold_pct: 80"), "utf-8")
+    changed.write_text(example().replace(LINE, "required_share: unanimous"), "utf-8")
     community.seed_once(clean_db, changed, LOG, signer)
     with Session(clean_db) as db:
-        assert community.get(db, "voting")["threshold_pct"] == 50
+        assert community.get(db, "voting")["required_share"] == "more_than_half"
         assert db.scalar(select(func.count()).select_from(DecisionLog)) == before
 
 
 def test_invalid_seed_writes_nothing(clean_db, signer, tmp_path):
     bad = tmp_path / "community.yaml"
-    bad.write_text(example().replace("threshold_pct: 50", "threshold_pct: 150"), encoding="utf-8")
-    with pytest.raises(community.CommunityConfigError, match="threshold_pct"):
+    bad.write_text(example().replace(LINE, "required_share: most"), encoding="utf-8")
+    with pytest.raises(community.CommunityConfigError, match="required_share"):
         community.seed_once(clean_db, bad, LOG, signer)
     with Session(clean_db) as db:
         assert not community.is_seeded(db)
@@ -291,10 +296,25 @@ def test_missing_rules_and_a_file_without_voting_do_not_stop_the_box(clean_db, s
 def test_current_voting_rules_are_never_overwritten_from_the_file(clean_db, signer, tmp_path):
     community.seed_once(clean_db, EXAMPLE, LOG, signer)
     changed = tmp_path / "community.yaml"
-    changed.write_text(example().replace("threshold_pct: 50", "threshold_pct: 80"), "utf-8")
+    changed.write_text(example().replace(LINE, "required_share: unanimous"), "utf-8")
     community.seed_once(clean_db, changed, LOG, signer)
     with Session(clean_db) as db:
+        assert community.get(db, "voting")["required_share"] == "more_than_half"
+
+
+def test_stored_rules_with_an_older_number_are_kept(clean_db, signer):
+    community.seed_once(clean_db, EXAMPLE, LOG, signer)
+    with Session(clean_db) as db, db.begin():
+        row = db.get(ConfigKV, "voting")
+        stored = {k: v for k, v in row.value_json.items() if k != "required_share"}
+        row.value_json = {**stored, "threshold_pct": 50}
+        count = db.scalar(select(func.count()).select_from(DecisionLog))
+    community.seed_once(clean_db, EXAMPLE, LOG, signer)
+    with Session(clean_db) as db:
         assert community.get(db, "voting")["threshold_pct"] == 50
+        assert db.scalar(select(func.count()).select_from(DecisionLog)) == count
+        rules = community.Voting.model_validate(community.get(db, "voting"))
+        assert rules.required_share == "more_than_half"
 
 
 def test_outdated_rules_and_a_broken_file_do_not_stop_the_box(clean_db, signer, tmp_path):

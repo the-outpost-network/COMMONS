@@ -44,7 +44,7 @@ ADMIN_SECRET = "admin-client-test-secret"
 # counts until the close; "spending" asks for an amount.
 VOTING = {
     "quorum_pct": None,
-    "threshold_pct": 50,
+    "required_share": "more_than_half",
     "extra_options": 2,
     "currency": "SEK",
     "types": [

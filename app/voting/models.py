@@ -20,14 +20,12 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.base.chain_verify import Required
 from app.base.models import Base, User, UTCDateTime, utcnow
 
 PROPOSAL_STATUSES = ("open", "closed", "cancelled")
 VOTE_CHANNELS = ("web", "matrix")
 MIN_OPTIONS, MAX_OPTIONS = 2, 6
-# Passing share: the proposer may set it per vote, never below a majority (with
-# "more than 50 %" at most one option can pass).
-MIN_THRESHOLD_PCT, MAX_THRESHOLD_PCT = 50, 100
 
 
 class Proposal(Base):
@@ -35,8 +33,8 @@ class Proposal(Base):
 
     No discussion: question, options, votes, result. The vote type (from the
     voting config) sets the voting period and whether counts show while voting;
-    it and the rule set (quorum, threshold) are copied when the proposal opens
-    (the proposer may raise the threshold, never below 50 %),
+    it and the rule set (quorum, required share) are copied when the proposal
+    opens (the proposer chooses one of the four required shares),
     so a later config change can't alter a live vote. Never deleted; the
     database refuses changing the question, amount or rules, and status only
     leaves `open` once (trigger `proposal_guard`, migration 0005_governance).
@@ -51,6 +49,14 @@ class Proposal(Base):
         ),
         CheckConstraint(
             "threshold_pct >= 50 AND threshold_pct < 100", name="ck_proposal_threshold"
+        ),
+        CheckConstraint(
+            "required_share IN ('more_than_half', 'two_thirds', 'three_quarters', 'unanimous')",
+            name="ck_proposal_required_share",
+        ),
+        CheckConstraint(
+            "(required_share IS NULL) <> (threshold_pct IS NULL)",
+            name="ck_proposal_one_required_share",
         ),
         CheckConstraint("results IN ('live', 'after_close')", name="ck_proposal_results"),
         CheckConstraint(
@@ -104,8 +110,10 @@ class Proposal(Base):
     closes_at: Mapped[datetime] = mapped_column(UTCDateTime)
     # Share of active members who must vote; NULL = no quorum.
     quorum_pct: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
-    # The winning option needs MORE than this share of the votes cast.
-    threshold_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2))
+    # The share of the votes cast an answer needs (chain_verify.REQUIRED_SHARES).
+    required_share: Mapped[str | None] = mapped_column(String(20))
+    # Only on votes opened before the four rules: an answer needed MORE than this %.
+    threshold_pct: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
     status: Mapped[str] = mapped_column(String(10), default="open", index=True)
     # When and by whom it was closed or cancelled (NULL by = closed by the scheduler).
     ended_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
@@ -114,6 +122,11 @@ class Proposal(Base):
     outcome: Mapped[str | None] = mapped_column(String(20))
     outcome_option_id: Mapped[int | None] = mapped_column(Integer)
     cancel_reason: Mapped[str | None] = mapped_column(String(500))
+
+    @property
+    def required(self) -> Required:
+        """The rule this vote is decided by: a rule name, or an older vote's number."""
+        return self.required_share or Decimal(self.threshold_pct or 0)
 
     creator: Mapped[User] = relationship(lazy="joined", foreign_keys=[created_by])
     options: Mapped[list[ProposalOption]] = relationship(

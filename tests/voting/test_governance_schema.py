@@ -386,6 +386,7 @@ def test_outcome_option_must_belong_to_the_proposal(db, people):
     [
         {"quorum_pct": 10},
         {"threshold_pct": 90},
+        {"threshold_pct": None, "required_share": "two_thirds"},
         {"question": "Something else?"},
         {"why": "Because"},
         {"vote_type": "rules"},
@@ -421,6 +422,10 @@ def test_proposals_are_never_deleted(db, people):
         ({"threshold_pct": -1}, "ck_proposal_threshold"),
         # Never below a majority, whoever writes the row.
         ({"threshold_pct": Decimal("49.99")}, "ck_proposal_threshold"),
+        ({"threshold_pct": None, "required_share": "most"}, "ck_proposal_required_share"),
+        # A vote is decided by one rule: a required share, or an older vote's number.
+        ({"required_share": "two_thirds"}, "ck_proposal_one_required_share"),
+        ({"threshold_pct": None}, "ck_proposal_one_required_share"),
         ({"quorum_pct": 101}, "ck_proposal_quorum"),
         ({"question": "  "}, "ck_proposal_question"),
         ({"results": "never"}, "ck_proposal_results"),

@@ -23,7 +23,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from decimal import ROUND_DOWN, Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
@@ -170,12 +170,12 @@ def summarize(kind: str, payload: Mapping[str, Any], names: Names | None = None)
 
 
 def share_text(n: int, of: int) -> str:
-    """A vote share as shown: rounded DOWN to 2 decimals, the precision of a
-    passing share, so it never looks above the threshold when it isn't.
-    2 of 3 -> '66.66', 1 of 2 -> '50', 0 -> '0'."""
+    """A vote share as shown, rounded to the nearest of 2 decimals. Whether it is
+    enough is decided exactly (chain_verify.reaches), never from this text.
+    2 of 3 -> '66.67', 1 of 2 -> '50', 0 -> '0'."""
     if not of:
         return "0"
-    value = (Decimal(n * 100) / Decimal(of)).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+    value = (Decimal(n * 100) / Decimal(of)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     return f"{value.normalize():f}"
 
 

@@ -64,9 +64,8 @@
       <section class="card" id="how-voting" aria-labelledby="h-how">
         <h2 id="h-how">{{ en.VOTES_HOW }}</h2>
         {% if rules %}
-          {% set threshold = pct(rules.threshold_pct) %}
           <ul class="plain rules">
-            <li><span class="dot" aria-hidden="true"></span><span>{{ en.VOTES_HOW_WINS.format(threshold=threshold, min=pct(limits_min)) }}
+            <li><span class="dot" aria-hidden="true"></span><span>{{ en.VOTES_HOW_WINS.format(needs=en.REQUIRED_SHARE_NEEDS[rules.required_share]) }}
               {% if rules.quorum_pct is none %}{{ en.VOTES_HOW_NO_QUORUM }}{% else %}{{ en.VOTES_HOW_QUORUM.format(quorum=pct(rules.quorum_pct)) }}{% endif %}</span></li>
             <li><span class="dot" aria-hidden="true"></span><span>{{ en.VOTES_HOW_ABSTAIN }}</span></li>
             <li><span class="dot" aria-hidden="true"></span><span>{{ en.VOTES_HOW_GIVE_UP }}</span></li>
