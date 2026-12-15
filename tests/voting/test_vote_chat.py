@@ -298,15 +298,22 @@ def test_the_agent_writes_the_message_from_the_facts(client, db, fake_model, log
         if i["recipients"] == [BEN]
     ]
     assert ben["text"] is None  # not written yet
+    fake_model.take(says("Let me check… yes, it is."))
+    r = client.post(
+        "/internal/assistant",
+        json={"sender": BEN, "room_id": "!dm", "text": "Is the pump still broken?", "direct": True},
+        headers=AUTH,
+    )
+    assert r.status_code == 200, r.text
     fake_model.take(says("Hi Ben! There's a new vote on buying a pump. Tap 1️⃣ or 2️⃣."))
-    history = {"history": [{"role": "user", "text": "Is the pump still broken?"}]}
-    r = client.post(f"/internal/notifications/{ben['id']}/text", json=history, headers=AUTH)
+    r = client.post(f"/internal/notifications/{ben['id']}/text", json={}, headers=AUTH)
     assert r.json() == {
         "text": "Hi Ben! There's a new vote on buying a pump. Tap 1️⃣ or 2️⃣.",
         "done": False,
     }
-    prompt = fake_model.seen[-1][-1].content
-    assert "Member: Is the pump still broken?" in prompt  # after the chat so far
+    *_, asked, answered, prompt = (m.content for m in fake_model.seen[-1])
+    assert asked.endswith("Is the pump still broken?")  # after the chat so far
+    assert answered == "Let me check… yes, it is."
     assert "Buy a new pump?" in prompt
     assert "1\ufe0f\u20e3 Yes" in prompt
     assert prompt.endswith("Write your message to Ben.")
@@ -315,7 +322,7 @@ def test_the_agent_writes_the_message_from_the_facts(client, db, fake_model, log
     # Written once: asked again, it says the same, without the model.
     again = client.post(f"/internal/notifications/{ben['id']}/text", json={}, headers=AUTH)
     assert again.json()["text"] == r.json()["text"]
-    assert len(fake_model.seen) == 1
+    assert len(fake_model.seen) == 2
 
 
 def test_without_the_model_the_message_waits(client, db, fake_model, log_signer, people):
@@ -379,19 +386,16 @@ class FakeRooms:
     async def react(self, room_id, event_id, key):
         pass
 
-    async def history(self, room_id, user_id):
-        return [{"role": "user", "text": f"earlier in {room_id}"}]
-
 
 class FakeApp:
     def __init__(self, items, written=None):
         self.items = items
         self.done: list[int] = []
         self.written = written or {}  # id -> (text, nothing left to say)
-        self.asked: list[tuple[int, list]] = []
+        self.asked: list[int] = []
 
-    async def notification_text(self, notification_id, history):
-        self.asked.append((notification_id, history))
+    async def notification_text(self, notification_id):
+        self.asked.append(notification_id)
         return self.written.get(notification_id, (None, False))
 
     async def notifications(self):
@@ -418,11 +422,11 @@ def test_sends_to_the_existing_direct_chat():
     assert app.done == [1]
 
 
-def test_asks_commons_to_write_it_after_the_chat_so_far():
+def test_asks_commons_to_write_it():
     rooms = FakeRooms({"!dm": {BOT: "join", BEN: "join"}})
     app = FakeApp([{"id": 1, "text": None, "recipients": [BEN]}], {1: ("Hi Ben!", False)})
     anyio.run(Notifier(rooms, app, BOT).tick)
-    assert app.asked == [(1, [{"role": "user", "text": "earlier in !dm"}])]
+    assert app.asked == [1]
     assert rooms.sent == [("!dm", "Hi Ben!")]
     assert app.done == [1]
 

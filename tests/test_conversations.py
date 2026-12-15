@@ -19,15 +19,17 @@ import httpx
 import pytest
 import yaml
 from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.outputs import LLMResult
 from tests.conftest import SERVER, VOTING
 
-from app.base import community, drafts, members
+from app.base import chat_memory, community, drafts, members
 from app.base.assistant import Assistant
 from app.base.llm import chat_model
 from app.base.models import ConfigKV, utcnow
 from app.base.written_calls import written_calls
 from app.bookings import bookings, places
+from app.i18n import en
 from app.rentals import rentables
 from app.rentals import rentals as cal
 from app.resources import categories, ledger
@@ -138,7 +140,7 @@ def world(db, log_signer):
 ACTIONS = {
     "log_entry", "correct_entry", "rent", "change_rental", "end_rental",
     "vote", "draft_vote", "open_vote", "cancel_vote", "change_my_name",
-    "book_stay", "change_stay", "cancel_stay",
+    "book_stay", "change_stay", "cancel_stay", "arrived", "left_the_property",
 }  # fmt: skip
 
 
@@ -156,15 +158,21 @@ class Watched(BaseCallbackHandler):
                 self.called += message.tool_calls or written_calls(message.text, ACTIONS)
 
 
-def turns(case: dict, vote_id: int) -> list[dict[str, str]]:
-    out = []
+def turns(case: dict, vote_id: int) -> list[BaseMessage]:
+    """The case's chat as the model's earlier turns. What COMMONS said first, with
+    nobody asking, was a message it sent by itself about what the app told it."""
+    out: list[BaseMessage] = []
     for line in case.get("chat", []):
         if line == "vote":
-            out.append({"role": "assistant", "content": VOTE.format(id=vote_id)})
+            (who, text) = ("commons", VOTE.format(id=vote_id))
+        else:
+            ((who, text),) = line.items()
+        if who == "me":
+            out.append(HumanMessage(text))
             continue
-        ((who, text),) = line.items()
-        role = {"me": "user", "commons": "assistant"}.get(who, "other")
-        out.append({"role": role, "content": text, "name": who})
+        if not out or out[-1].type != "human":
+            out.append(HumanMessage(en.NOTIFY_NEWS_DIRECT.format(name="Adrian", facts=text)))
+        out.append(AIMessage(text))
     return out
 
 
@@ -184,6 +192,18 @@ def test_conversation(db, settings, log_signer, world, case):
         drafts.save(db, adrian, "vote", details, utcnow() - timedelta(minutes=1))
         db.commit()
 
+    if case.get("here_today"):
+        # Adrian's stay in the guest room begins today, for three nights.
+        adrian = members.get_by_matrix_id(db, f"@adrian:{SERVER}")
+        guest = next(s for s in places.spaces(db) if s.name == "Guest room")
+        (_, bed) = places.beds_by_space(db)[guest.id]
+        first = bookings.today(db)
+        bookings.book(
+            db, adrian,
+            bookings.Stay(first, first + timedelta(days=3), (bookings.Place(1, bed=bed),)),
+        )  # fmt: skip
+        db.commit()
+
     if case.get("vote_has_ended"):
         ended = world["vote"].closes_at
         governance.close_if_due(db, world["vote"].id, signer=log_signer, now=ended)
@@ -195,9 +215,13 @@ def test_conversation(db, settings, log_signer, world, case):
             model = chat_model(http, LLM_URL, os.environ.get("COMMONS_TEST_LLM_KEY", ""))
             model.callbacks = [watched]
             assistant = Assistant(settings, model, None, signer=log_signer)
-            history = turns(case, world["vote"].id)
+            adrian = members.get_by_matrix_id(db, f"@adrian:{SERVER}")
+            earlier = turns(case, world["vote"].id)
+            thread = chat_memory.private_thread(adrian)
+            chat_memory.remember(db, thread, adrian, earlier, utcnow() - timedelta(minutes=2))
+            db.commit()
             answer = await assistant.handle(
-                db, f"@adrian:{SERVER}", "!dm:x", case["text"], history, direct=True
+                db, f"@adrian:{SERVER}", "!dm:x", case["text"], direct=True
             )
             return answer, watched.called
 

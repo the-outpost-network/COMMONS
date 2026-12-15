@@ -54,7 +54,7 @@ class AssistantRequest(BaseModel):
     text: str = Field(min_length=1, max_length=10_000)
     # True only for a 1:1 chat with the bot; ballots are refused anywhere else.
     direct: bool = False
-    # The chat before this message, oldest first, as the bot read it from the room.
+    # A shared room's latest messages, oldest first, as the bot read them from Matrix.
     history: list[ChatLine] = Field(default_factory=list, max_length=20)
     # What the message this one replies to says, for the model.
     quoted: str = Field(default="", max_length=4_000)

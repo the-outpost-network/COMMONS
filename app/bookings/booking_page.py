@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 from pydantic import ValidationError
 
-from app.base import members
+from app.base import community, members
 from app.base.auth import DB, CsrfChecked, CurrentSession, SignedIn
 from app.base.models import User
 from app.bookings import bookings, finding, places
@@ -131,6 +131,15 @@ def my_bookings(request: Request, db: DB, current: SignedIn, done: str | None = 
             "where": where(b),
             "nights": (b.leaves_on - b.arrives_on).days,
             "open": b.holds_places and b.leaves_on > today and b.left_at is None,
+            "can_arrive": b.holds_places
+            and b.arrived_at is None
+            and b.left_at is None
+            and b.arrives_on <= today < b.leaves_on,
+            "can_leave": b.holds_places
+            and b.left_at is None
+            and b.arrives_on <= today <= b.leaves_on,
+            "arrived": b.arrived_at and bookings.arrived_on(db, b),
+            "left": b.left_at and b.left_at.astimezone(community.timezone(db)).date(),
         }
         for b in mine
     ]
@@ -355,6 +364,31 @@ def cancel_page(request: Request, db: DB, current: SignedIn, booking_id: int) ->
         where=where(booking),
         nights=(booking.leaves_on - booking.arrives_on).days,
     )
+
+
+@router.post("/{booking_id}/arrived")
+def arrived(db: DB, current: CsrfChecked, booking_id: int) -> Response:
+    return _say(db, current, booking_id, bookings.arrive, "arrived")
+
+
+@router.post("/{booking_id}/left")
+def left(db: DB, current: CsrfChecked, booking_id: int) -> Response:
+    return _say(db, current, booking_id, bookings.leave, "left")
+
+
+def _say(db, current, booking_id: int, say, done: str) -> Response:
+    """Today is the day the member arrived or left."""
+    booking = _booking(db, booking_id, current.member)
+    try:
+        say(db, current.member, booking, bookings.today(db))
+    except bookings.NotAllowed as e:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=as_sentence(str(e))) from None
+    except bookings.BookingError:
+        db.rollback()
+        return RedirectResponse(HOME, status_code=303)
+    db.commit()
+    return RedirectResponse(f"{HOME}?done={done}", status_code=303)
 
 
 @router.post("/{booking_id}/cancel")

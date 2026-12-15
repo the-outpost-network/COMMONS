@@ -328,3 +328,20 @@ class ChatDraft(Base):
     kind: Mapped[str] = mapped_column(String(40))
     details: Mapped[dict] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class ChatMessage(Base):
+    """One message of a chat with COMMONS as the model saw it, tool calls and what
+    the tools answered included, so the next message continues the same chat
+    (app/base/chat_memory.py). Kept for the chat setting's `kept_days`."""
+
+    __tablename__ = "chat_message"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # "member:<id>" for a member's private chat, "room:<Matrix room id>" for a room.
+    thread: Mapped[str] = mapped_column(String(300), index=True)
+    # Who wrote it, for a member's message; whose data it is when they leave.
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"), index=True)
+    # The message in LangChain's own format (messages_to_dict).
+    message: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)

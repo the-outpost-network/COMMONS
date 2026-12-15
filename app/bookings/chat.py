@@ -4,15 +4,17 @@ Tools to see who is on the property when (app/bookings/presence.py decides what 
 person may see; in a shared room only what every member may), one's own bookings and
 what is free, and to book, change and cancel a stay, always as the member who is
 writing, through `app.bookings.bookings` with the same checks as the web. The model
-gives days as YYYY-MM-DD and the place in the member's words; code reads both and
-answers in its own words. A place that isn't clear, or isn't free, books nothing: the
-answer says what is free instead.
+gives days as YYYY-MM-DD and the place as one of the names `place_names` lists, the
+only words the tool takes; code answers in its own words. A place that isn't free
+books nothing: the answer says what is free instead.
 """
 
 from __future__ import annotations
 
 import re
-from datetime import date, timedelta
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 
 from langchain_core.tools import BaseTool
 from sqlalchemy.orm import Session
@@ -23,18 +25,13 @@ from app.base.chat_parts import ChatPart, Turn
 from app.base.models import User
 from app.bookings import bookings, finding, places, who_is_here
 from app.bookings.finding import Option
-from app.bookings.models import MOST_PEOPLE, Booking, Tent, Van
+from app.bookings.models import MOST_PEOPLE, Booking, Space, Tent, Van
 from app.bookings.permissions import BOOK, CONFIRM_BOOKINGS
 from app.i18n import en
 
 BOOKING_NUMBER = re.compile(r"#?(\d+)")
 # Who is here: the longest time one question looks at.
 MOST_DAYS_ASKED = 62
-_WORD = re.compile(r"[^\W_]+")
-# Words that say the member brings it, as in "my own tent" or "with our van".
-_OWN = {"my", "own", "our", "mine"}
-# Words around a place's name: "a bed in the guest room".
-_FILLER = {"a", "an", "the", "in", "on", "at", "with"}
 
 
 def _day(value: str) -> date:
@@ -68,10 +65,6 @@ def days_text(arrives_on: date, leaves_on: date) -> str:
 
 def _people(n: int) -> str:
     return en.BOOKINGS_ONE_PERSON if n == 1 else en.BOOKINGS_N_PEOPLE.format(n=n)
-
-
-def _words(text: str) -> set[str]:
-    return {w.casefold() for w in _WORD.findall(text)}
 
 
 def describe(booking: Booking) -> str:
@@ -119,16 +112,24 @@ def free(
     lines = []
     options = finding.options(db, member, arrives_on, leaves_on, people, without=without)
     when = days_text(arrives_on, leaves_on)
-    if options:
+    named = place_names(db, member)
+    free_names = [name for name, place in named.items() if _first(options, place)]
+    bring = [
+        name
+        for name, place in named.items()
+        if place.brings and name not in free_names and not _owns(db, member, place.brings[0])
+    ]
+    if free_names:
         lines.append(en.CHAT_BOOK_FREE.format(days=when, people=_people(people)))
-        lines += [f"- {o.label}" for o in options]
+        lines += [f"- {name}" for name in free_names]
     else:
         lines.append(en.CHAT_BOOK_NOTHING_FREE.format(days=when, people=_people(people)))
         nearest = finding.nearest(db, member, arrives_on, leaves_on, people, without=without)
         if nearest:
             lines.append(en.CHAT_BOOK_NEAREST.format(days=days_text(*nearest)))
-    if places.camping_spaces(db) and not places.own_tents(db, member):
+    if bring:
         lines.append(en.CHAT_BOOK_OWN_POSSIBLE)
+        lines += [f"- {name}" for name in bring]
     for s in finding.shared(db, member, arrives_on, leaves_on):
         lines.append(
             en.CHAT_BOOK_SHARED.format(
@@ -141,55 +142,99 @@ def free(
     return "\n".join(lines)
 
 
-def _brings(words: set[str]) -> str | None:
-    """'tent' or 'van' if the words say the member brings one: "my own tent"."""
-    for kind in ("tent", "van"):
-        if kind in words and words & _OWN:
-            return kind
-    return None
+@dataclass(frozen=True)
+class PlaceName:
+    """What one name in the list of places means: which ways to sleep it fits, and
+    whether it is the member's own tent or van, added the first time they bring one."""
+
+    fits: Callable[[Option], bool]
+    brings: tuple[str, Space] | None = None
 
 
-def _pick(options: list[Option], place: str) -> list[Option]:
-    """The options the member's words name: a bed, a room, a tent, their own tent or van."""
-    said = _words(place)
-    if not said:
-        return []
-    exact = [o for o in options if o.key == place.strip()]
-    if exact:
-        return exact
-    kind = _brings(said)
-    if kind is not None:
-        found = [o for o in options if _is_own(o, kind)]
-        rest = said - _OWN - {kind}
-        narrowed = [o for o in found if rest & _words(o.label)]
-        return narrowed or found
-    return [o for o in options if _words(o.label) >= said - _FILLER]
+def _space(option: Option) -> Space:
+    first = option.places[0]
+    return first.bed.space if first.bed else first.space
 
 
-def _alike(picked: list[Option], place: str) -> bool:
-    """ "A single bed in the guest room" names Single bed 1 and Single bed 2: when the
-    member gave no number and the options differ only by theirs, any of them will do."""
-    if not picked or any(c.isdigit() for c in place):
-        return False
-    return len({"".join(c for c in o.label if not c.isdigit()) for o in picked}) == 1
+def _beds_in(space: Space) -> Callable[[Option], bool]:
+    return lambda o: all(p.bed is not None and p.bed.space_id == space.id for p in o.places)
 
 
-def _is_own(option: Option, kind: str) -> bool:
-    """The option is the member's own tent, or their van."""
-    sleeps_in = option.places[0].sleeps_in
-    if kind == "van":
-        return isinstance(sleeps_in, Van)
-    return isinstance(sleeps_in, Tent) and sleeps_in.owner_id is not None
+def _bed(bed_id: int) -> Callable[[Option], bool]:
+    return lambda o: (
+        len(o.places) == 1 and o.places[0].bed is not None and (o.places[0].bed.id == bed_id)
+    )
 
 
-def _add_own_if_needed(db: Session, member: User, place: str, people: int) -> None:
+def _tent(tent_id: int, space: Space) -> Callable[[Option], bool]:
+    return lambda o: (
+        o.places[0].tent is not None
+        and o.places[0].tent.id == tent_id
+        and (_space(o).id == space.id)
+    )
+
+
+def _own(kind: str, space: Space) -> Callable[[Option], bool]:
+    def fits(o: Option) -> bool:
+        sleeps_in = o.places[0].sleeps_in
+        mine = (
+            isinstance(sleeps_in, Van)
+            if kind == "van"
+            else (isinstance(sleeps_in, Tent) and sleeps_in.owner_id is not None)
+        )
+        return mine and _space(o).id == space.id
+
+    return fits
+
+
+def place_names(db: Session, member: User) -> dict[str, PlaceName]:
+    """Every place the member can name, whether free or not: any bed in a room, each
+    bed, each of our tents on each meadow, and their own tent or van there."""
+    named: dict[str, PlaceName] = {}
+    for beds in places.beds_by_space(db).values():
+        beds = [b for b in beds if b.is_active and b.space.archived_at is None]
+        if not beds:
+            continue
+        if len(beds) > 1:
+            named[en.CHAT_PLACE_ANY_BED.format(space=beds[0].space.name)] = PlaceName(
+                _beds_in(beds[0].space)
+            )
+        for bed in beds:
+            named[en.BOOKING_IN_BED.format(bed=bed.name, space=bed.space.name)] = PlaceName(
+                _bed(bed.id)
+            )
+    camping = places.camping_spaces(db)
+    for tent in places.community_tents(db):
+        if tent.is_active:
+            for space in camping:
+                if space.camping_spots:
+                    named[en.BOOKING_IN_TENT.format(tent=tent.name, space=space.name)] = PlaceName(
+                        _tent(tent.id, space)
+                    )
+    for space in camping:
+        for kind, spots in (("tent", space.camping_spots), ("van", space.parking_spots)):
+            if spots:
+                named[en.CHAT_PLACE_OWN[kind].format(space=space.name)] = PlaceName(
+                    _own(kind, space), (kind, space)
+                )
+    return named
+
+
+def _first(options: list[Option], name: PlaceName) -> Option | None:
+    return next((o for o in options if name.fits(o)), None)
+
+
+def _owns(db: Session, member: User, kind: str) -> bool:
+    return bool(places.own_tents(db, member) if kind == "tent" else places.own_vans(db, member))
+
+
+def _add_own_if_needed(db: Session, member: User, name: PlaceName, people: int) -> None:
     """ "I'm coming in my own tent" with no tent of theirs known yet: add one, kept
     for next time and named so they recognise it."""
-    kind = _brings(_words(place))
-    if kind is None or not places.camping_spaces(db):
+    if name.brings is None:
         return
-    have = places.own_tents(db, member) if kind == "tent" else places.own_vans(db, member)
-    if have:
+    kind = name.brings[0]
+    if _owns(db, member, kind):
         return
     places.add_own(
         db,
@@ -229,17 +274,18 @@ def _who_confirms(db: Session, member: User) -> str:
 def _choose(
     db, member, arrives_on, leaves_on, people, place, without=None
 ) -> Option | str:  # fmt: skip
-    """The one option the words name, or what to tell the member instead."""
+    """The free way to sleep that the place's name means, or what to tell the member
+    instead."""
     if not 1 <= people <= MOST_PEOPLE:
         return en.CHAT_BOOK_HOW_MANY
-    if not place.strip():
+    name = place_names(db, member).get(place)
+    if name is None:
         return en.CHAT_BOOK_WHERE + "\n" + free(db, member, arrives_on, leaves_on, people, without)
+    _add_own_if_needed(db, member, name, people)
     options = finding.options(db, member, arrives_on, leaves_on, people, without=without)
-    picked = _pick(options, place)
-    if len(picked) == 1 or _alike(picked, place):
-        return picked[0]
-    if len(picked) > 1:
-        return en.CHAT_BOOK_WHICH.format(options="\n".join(f"- {o.label}" for o in picked))
+    picked = _first(options, name)
+    if picked is not None:
+        return picked
     return (
         en.CHAT_BOOK_NOT_FREE.format(place=place)
         + "\n"
@@ -254,7 +300,6 @@ def book(
     try:
         if leaves_on <= arrives_on:
             raise bookings.BookingError(en.BOOKING_LEAVE_BEFORE_ARRIVAL)
-        _add_own_if_needed(db, member, place, people)
         picked = _choose(db, member, arrives_on, leaves_on, people, place)
         if isinstance(picked, str):
             db.rollback()
@@ -287,8 +332,7 @@ def change(
     try:
         if leaves_on <= arrives_on:
             raise bookings.BookingError(en.BOOKING_LEAVE_BEFORE_ARRIVAL)
-        if place.strip():
-            _add_own_if_needed(db, member, place, people)
+        if place:
             picked = _choose(db, member, arrives_on, leaves_on, people, place, booking)
         else:
             picked = _same_place(db, member, booking, arrives_on, leaves_on, people)
@@ -332,6 +376,54 @@ def _same_place(db, member, booking, arrives_on, leaves_on, people) -> Option | 
         + "\n"
         + free(db, member, arrives_on, leaves_on, people, booking)
     )
+
+
+def under_way(db: Session, member: User, today: date) -> list[Booking]:
+    """The stays the member can say they arrived at or left: begun or beginning
+    tomorrow, and not ended more than a day ago."""
+    return [
+        b
+        for b in reversed(bookings.of_member(db, member))
+        if b.holds_places
+        and b.left_at is None
+        and b.arrives_on <= today + timedelta(days=1)
+        and b.leaves_on >= today - timedelta(days=1)
+    ]
+
+
+def pick_under_way(db: Session, member: User, which: str, today: date) -> Booking | str:
+    found = under_way(db, member, today)
+    if not found:
+        return en.CHAT_BOOK_NONE_NOW
+    number = BOOKING_NUMBER.fullmatch(which.strip())
+    named = [b for b in found if number and b.id == int(number.group(1))]
+    if len(named) == 1:
+        return named[0]
+    if len(found) == 1:
+        return found[0]
+    return en.CHAT_BOOK_WHICH_STAY.format(stays="\n".join(describe(b) for b in found))
+
+
+def say_arrived(db: Session, member: User, booking: Booking, day: date, now: datetime) -> str:
+    try:
+        bookings.arrive(db, member, booking, day, now=now)
+    except bookings.BookingError as e:
+        db.rollback()
+        return en.CHAT_BOOK_REFUSED.format(why=e)
+    db.commit()
+    return en.CHAT_BOOK_ARRIVED.format(
+        day=day, days=days_text(booking.arrives_on, booking.leaves_on)
+    )
+
+
+def say_left(db: Session, member: User, booking: Booking, day: date, now: datetime) -> str:
+    try:
+        bookings.leave(db, member, booking, day, now=now)
+    except bookings.BookingError as e:
+        db.rollback()
+        return en.CHAT_BOOK_REFUSED.format(why=e)
+    db.commit()
+    return en.CHAT_BOOK_LEFT.format(day=day, days=days_text(booking.arrives_on, booking.leaves_on))
 
 
 def cancel(db: Session, member: User, booking: Booking) -> str:
@@ -425,8 +517,8 @@ the answer says what is free.
                 leave: The day of leaving, YYYY-MM-DD. "Until the 10th" means leaving on \
 the 10th. Three nights from the 11th means leaving on the 14th.
                 people: How many come, the member included.
-                place: Where they sleep, in the member's own words: a room, a bed, one \
-of our tents, or their own tent or van. Empty unless the member said where.
+                place: Where they sleep. "Any bed in" a room when any of its beds \
+will do. Empty unless the member said where.
                 note: Words the member wrote for the board. Empty unless they wrote some.
                 share: True if the member offers to share their place with others.
             """
@@ -449,7 +541,7 @@ people, or another place. Leave out what stays the same.
                 arrive: The new day of arriving, YYYY-MM-DD.
                 leave: The new day of leaving, YYYY-MM-DD.
                 people: The new number of people.
-                place: The new place, in the member's words.
+                place: The new place. Empty to keep it.
             """
             picked = pick_booking(db, member, booking)
             if isinstance(picked, str):
@@ -474,13 +566,52 @@ at once.
                 return picked
             return cancel(db, member, picked)
 
+        def arrived(day: str = "", booking: str = "") -> str:
+            """Write down that the member is on the property now: they arrived for their \
+stay, today or on an earlier day. Only once they are there.
+
+            Args:
+                day: The day they arrived, YYYY-MM-DD. Empty for today.
+                booking: The stay's number such as "#12", if the member has several.
+            """
+            today = bookings.today(db, turn.now)
+            try:
+                on = _day(day) if day.strip() else today
+            except ValueError as e:
+                return str(e)
+            picked = pick_under_way(db, member, booking, today)
+            if isinstance(picked, str):
+                return picked
+            return say_arrived(db, member, picked, on, turn.now)
+
+        def left_the_property(day: str = "", booking: str = "") -> str:
+            """Write down that the member is no longer on the property: they left at the \
+end of their stay, or earlier. Only once they have gone.
+
+            Args:
+                day: The day they left, YYYY-MM-DD. Empty for today.
+                booking: The stay's number such as "#12", if the member has several.
+            """
+            today = bookings.today(db, turn.now)
+            try:
+                on = _day(day) if day.strip() else today
+            except ValueError as e:
+                return str(e)
+            picked = pick_under_way(db, member, booking, today)
+            if isinstance(picked, str):
+                return picked
+            return say_left(db, member, picked, on, turn.now)
+
+        named = {"place": ("", *place_names(db, member))}
         return [
             tool(who_is_here),
             tool(my_stays),
             tool(free_places),
-            tool(book_stay),
-            tool(change_stay),
+            tool(book_stay, choices=named),
+            tool(change_stay, choices=named),
             tool(cancel_stay),
+            tool(arrived),
+            tool(left_the_property),
         ]
 
 

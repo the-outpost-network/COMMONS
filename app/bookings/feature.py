@@ -12,6 +12,7 @@ from app.base.features import Feature, NavLink
 from app.base.permissions import MANAGE_SETTINGS
 from app.bookings import (
     admin_places,
+    arrivals,
     booking_page,
     chat,
     messages,
@@ -26,13 +27,18 @@ from app.i18n import en
 @contextlib.asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     # The same switch as the other background jobs: tests turn them all off.
-    task = None
-    if app.state.settings.reminder_check_seconds > 0:
-        task = asyncio.create_task(upkeep.run_forever(app.state.sessionmaker))
+    tasks = []
+    every = app.state.settings.reminder_check_seconds
+    if every > 0:
+        sm = app.state.sessionmaker
+        tasks = [
+            asyncio.create_task(upkeep.run_forever(sm)),
+            asyncio.create_task(arrivals.run_forever(sm, every)),
+        ]
     try:
         yield
     finally:
-        if task is not None:
+        for task in tasks:
             task.cancel()
 
 
@@ -46,7 +52,7 @@ FEATURE = Feature(
         "permissions": permissions.PERMISSIONS,
         "member_export": upkeep.export,
         "chat": chat.CHAT,
-        "messages": messages.MESSAGES,
+        "messages": messages.MESSAGES | arrivals.MESSAGES,
         "calendar": who_is_here.CALENDAR,
         "board_sections": who_is_here.board_section,
     },

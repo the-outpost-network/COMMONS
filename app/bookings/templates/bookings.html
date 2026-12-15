@@ -7,8 +7,19 @@
         <td class="nowrap">{{ en.BOOKINGS_DAYS.format(arrives=r.b.arrives_on, leaves=r.b.leaves_on) }}
           <span class="small muted">{{ count(r.nights, en.BOOKINGS_ONE_NIGHT, en.BOOKINGS_N_NIGHTS) }} · {{ count(r.b.people, en.BOOKINGS_ONE_PERSON, en.BOOKINGS_N_PEOPLE) }}</span></td>
         <td>{{ r.where }}{% if r.b.note %} <span class="small muted">{{ r.b.note }}</span>{% endif %}</td>
-        <td><span class="tag">{{ r.state[1] }}</span></td>
-        <td class="nowrap">{% if r.open %}<a href="/bookings/{{ r.b.id }}">{{ en.BOOKINGS_CHANGE }}</a> · <a href="/bookings/{{ r.b.id }}/cancel">{{ en.BOOKINGS_CANCEL }}</a>{% endif %}</td>
+        <td><span class="tag">{{ r.state[1] }}</span>
+          {% if r.arrived %}<span class="small muted">{{ en.BOOKINGS_ARRIVED_ON.format(day=r.arrived) }}</span>{% endif %}
+          {% if r.left %}<span class="small muted">{{ en.BOOKINGS_LEFT_ON.format(day=r.left) }}</span>{% endif %}</td>
+        <td class="nowrap">
+          {% if r.can_arrive or r.can_leave %}<div class="actions">
+          {% for can, path, label in ((r.can_arrive, "arrived", en.BOOKINGS_ARRIVE), (r.can_leave, "left", en.BOOKINGS_LEAVE)) if can %}
+            <form method="post" action="/bookings/{{ r.b.id }}/{{ path }}">
+              <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+              <button class="btn sm" type="submit">{{ label }}</button>
+            </form>
+          {% endfor %}
+          </div>{% endif %}
+          {% if r.open %}<a href="/bookings/{{ r.b.id }}">{{ en.BOOKINGS_CHANGE }}</a> · <a href="/bookings/{{ r.b.id }}/cancel">{{ en.BOOKINGS_CANCEL }}</a>{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>
