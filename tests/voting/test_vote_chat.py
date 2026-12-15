@@ -149,9 +149,9 @@ def test_result_message_comes_from_the_signed_log(client, db, log_signer, people
     items = outbox(client)
     assert len(items) == 1  # the invitation to a finished vote is dropped
     text = items[0]["facts"]
-    assert f"Vote #{p.id} passed" in text
+    assert f"Vote #{p.id} closed" in text
     assert "Buy a new pump?" in text
-    assert "passed with “Yes”" in text
+    assert "Decided: Yes · 100 %" in text
     assert "Yes: 2" in text
     assert "No: 0" in text
     assert "Abstained: 1. Turnout: 3 of 3." in text

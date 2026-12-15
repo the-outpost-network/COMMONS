@@ -20,7 +20,9 @@ Verification, in order:
    `vote.changed`, that the logged turnout matches the members who voted (a
    member deactivated after voting may drop out of it), that the counts add
    up, that the rules match the ones it opened with, and that `tally` over the
-   logged counts gives the logged outcome. This catches a forged outcome and
+   logged counts gives the logged outcome. A vote opened with one of the
+   `REQUIRED_SHARES` is recounted by that rule; one opened before them, with a
+   `threshold_pct`, by its number, as it was decided then. This catches a forged outcome and
    invented or dropped voters, but not votes moved from one option to another:
    that is the price of secret ballots.
 """
@@ -32,7 +34,7 @@ import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import Any, Literal
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -43,6 +45,18 @@ VOTE_KINDS = frozenset(
     {"proposal.opened", "vote.cast", "vote.changed", "proposal.closed", "proposal.cancelled"}
 )
 TRIGGERS = ("window_ended", "all_voted")
+RequiredShare = Literal["more_than_half", "two_thirds", "three_quarters", "unanimous"]
+# The share of the votes cast an answer needs, as a fraction compared exactly:
+# (numerator, denominator, whether reaching it is enough or it must be exceeded).
+REQUIRED_SHARES: dict[RequiredShare, tuple[int, int, bool]] = {
+    "more_than_half": (1, 2, False),
+    "two_thirds": (2, 3, True),
+    "three_quarters": (3, 4, True),
+    "unanimous": (1, 1, True),
+}
+# A rule from REQUIRED_SHARES, or the `threshold_pct` of a vote opened before them:
+# an answer needed more than that percentage.
+Required = str | Decimal
 
 
 # --- canonical form (frozen v1) ---------------------------------------------
@@ -99,18 +113,26 @@ class Result:
         return self.outcome == "decided"
 
 
+def reaches(votes: int, cast: int, required: Required) -> bool:
+    """Whether `votes` of `cast` is the share `required`, compared exactly:
+    2 of 3 is at least two thirds, 3 of 6 is not more than half."""
+    if isinstance(required, str):
+        numerator, denominator, reaching_is_enough = REQUIRED_SHARES[required]
+        if reaching_is_enough:
+            return votes * denominator >= numerator * cast
+        return votes * denominator > numerator * cast
+    return votes * 100 > required * cast
+
+
 def tally(
     counts: Mapping[int, int],
     eligible: int,
     quorum_pct: Decimal | None,
-    threshold_pct: Decimal,
+    required: Required,
     abstained: int = 0,
 ) -> Result:
     """The outcome of `counts` under a rule set; pure, so a recount can reuse it.
-
-    Integer cross-multiplication with exact decimals: with a 50 % threshold,
-    3 of 6 votes is not enough and 4 of 6 is.
-    """
+    Abstentions count towards the quorum, never as votes for an answer."""
     counts = dict(counts)
     cast = sum(counts.values())
     voters = cast + abstained
@@ -127,7 +149,7 @@ def tally(
     leaders = [option_id for option_id, n in counts.items() if n == top]
     if len(leaders) > 1:
         return result("tie")
-    if top * 100 <= threshold_pct * cast:
+    if not reaches(top, cast, required):
         return result("below_threshold")
     return result("decided", leaders[0])
 
@@ -243,6 +265,7 @@ class _Vote:
 
     options: dict[int, str]
     quorum_pct: Any
+    required_share: str | None
     threshold_pct: Any
     status: str = "open"
     voted: dict[int, int] = field(default_factory=dict)  # member id -> seq of last vote
@@ -335,10 +358,15 @@ def _opened(payload: Mapping[str, Any]) -> _Vote:
         options[oid] = o["label"]
     if len(options) < 2:
         raise _Bad("a vote needs at least two options")
-    threshold = _pct(payload["threshold_pct"], "threshold_pct")
-    if threshold is None:
-        raise _Bad("threshold_pct is missing")
-    return _Vote(options, payload.get("quorum_pct"), payload["threshold_pct"])
+    rule = payload.get("required_share")
+    if rule is not None:
+        if rule not in REQUIRED_SHARES:
+            raise _Bad(f"unknown required share {rule!r}")
+        if payload.get("threshold_pct") is not None:
+            raise _Bad("a vote has a required share or a threshold_pct, not both")
+    elif _pct(payload.get("threshold_pct"), "threshold_pct") is None:
+        raise _Bad("the required share is missing")
+    return _Vote(options, payload.get("quorum_pct"), rule, payload.get("threshold_pct"))
 
 
 def _ballot(kind: str, payload: Mapping[str, Any], actor: Any, vote: _Vote, seq: int) -> None:
@@ -383,15 +411,14 @@ def _closed(payload: Mapping[str, Any], vote: _Vote, deactivated: Mapping[int, i
         raise _Bad(f"turnout {turnout} is more than the {eligible} members who could vote")
     if payload["trigger"] == "all_voted" and turnout != eligible:
         raise _Bad("closed because everyone voted, but not everyone did")
-    if payload["quorum_pct"] != vote.quorum_pct or payload["threshold_pct"] != vote.threshold_pct:
+    if (
+        payload["quorum_pct"] != vote.quorum_pct
+        or payload.get("required_share") != vote.required_share
+        or payload.get("threshold_pct") != vote.threshold_pct
+    ):
         raise _Bad("the rules at the close differ from the ones it opened with")
-    result = tally(
-        counts,
-        eligible,
-        _pct(vote.quorum_pct, "quorum_pct"),
-        _pct(vote.threshold_pct, "threshold_pct"),
-        abstained,
-    )
+    required = vote.required_share or _pct(vote.threshold_pct, "threshold_pct")
+    result = tally(counts, eligible, _pct(vote.quorum_pct, "quorum_pct"), required, abstained)
     if payload["outcome"] != result.outcome or payload["outcome_option_id"] != result.option_id:
         raise _Bad(f"the logged outcome doesn't follow from the counts (recount: {result.outcome})")
     if payload["quorum_met"] is not result.quorum_met:

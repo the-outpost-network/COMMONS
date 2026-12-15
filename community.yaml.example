@@ -71,8 +71,9 @@ rentals:
 # Ballots are secret: the log records who voted, never what they chose.
 voting:
   quorum_pct: null                # DRAFT: no quorum, every vote counts
-  threshold_pct: 50               # DRAFT: default; an option wins with MORE than 50% of votes cast.
-                                  # A proposer may set a higher share per vote, never below 50.
+  required_share: more_than_half  # DRAFT: default; more_than_half, two_thirds, three_quarters
+                                  # or unanimous (everyone who votes). A proposer may choose
+                                  # another rule for their vote. Abstentions don't count.
   extra_options: 2                # answers besides the first two (e.g. "Wait until Monday")
   currency: SEK                   # DRAFT
   reminder_times: ["09:00", "18:00"]   # DRAFT: reminders to non-voters on the closing day

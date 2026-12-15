@@ -108,7 +108,7 @@ def test_any_member_opens_a_vote(db, log_signer, people, who):
     assert entry["vote_type"] == "rules"
     assert entry["ballots"] == "secret"
     assert [o["label"] for o in entry["options"]] == ["Yes", "No", "Later"]
-    assert (entry["quorum_pct"], entry["threshold_pct"]) == (None, 50)
+    assert (entry["quorum_pct"], entry["required_share"]) == (None, "more_than_half")
 
 
 def test_deactivated_member_cannot_open(db, log_signer, people):
@@ -220,61 +220,63 @@ def test_bad_amounts_are_refused(raw, message):
         governance.parse_amount(raw)
 
 
-@pytest.mark.parametrize("threshold", [Decimal(t) for t in ("50", "60", "66.67", "99.99")])
-def test_the_proposer_sets_the_passing_share(db, log_signer, people, threshold):
-    p = open_(db, log_signer, people["anna"], threshold_pct=threshold)
-    assert p.threshold_pct == threshold
-    assert Decimal(str(log_of(db, "proposal.opened")[-1]["threshold_pct"])) == threshold
+@pytest.mark.parametrize("rule", governance.REQUIRED_SHARES)
+def test_the_proposer_chooses_the_required_share(db, log_signer, people, rule):
+    p = open_(db, log_signer, people["anna"], required_share=rule)
+    assert (p.required_share, p.threshold_pct) == (rule, None)
+    entry = log_of(db, "proposal.opened")[-1]
+    assert entry["required_share"] == rule
+    assert "threshold_pct" not in entry
 
 
-@pytest.mark.parametrize(("threshold", "message"), [
-    (Decimal("49.99"), "at least 50"), (Decimal(0), "at least 50"), (Decimal(100), "under 100"),
-    (Decimal("60.123"), "2 decimals"), (Decimal("NaN"), "must be a number"),
-])  # fmt: skip
-def test_the_passing_share_is_never_below_a_majority(db, log_signer, people, threshold, message):
-    with pytest.raises(GovernanceError, match=message):
-        open_(db, log_signer, people["anna"], threshold_pct=threshold)
+@pytest.mark.parametrize("rule", ["66.67", "two thirds", "majority", "most"])
+def test_only_the_four_rules_can_be_chosen(db, log_signer, people, rule):
+    with pytest.raises(GovernanceError, match="required share"):
+        open_(db, log_signer, people["anna"], required_share=rule)
     db.rollback()
     assert log_of(db, "proposal.opened") == []
 
 
-@pytest.mark.parametrize(("raw", "value"), [
-    ("60", Decimal(60)), (" 66.67 ", Decimal("66.67")), ("75 %", Decimal(75)),
-    ("66,67", Decimal("66.67")),
+# Four members may vote; abstentions are not votes for an answer, so the last
+# choice below, an abstention, leaves 2 of 3 or 3 of 3 votes cast.
+@pytest.mark.parametrize(("rule", "choices", "outcome"), [
+    ("two_thirds", (1, 1, 2, ABSTAIN), "decided"),  # 2 of 3 is two thirds
+    ("unanimous", (1, 1, 1, ABSTAIN), "decided"),  # 3 of 3
+    ("unanimous", (1, 1, 2, ABSTAIN), "below_threshold"),  # 2 of 3 is not everyone
+    ("three_quarters", (1, 1, 2, ABSTAIN), "below_threshold"),  # 2 of 3 is under 3/4
+    ("three_quarters", (1, 1, 1, 2), "decided"),  # 3 of 4 is three quarters
+    ("more_than_half", (1, 1, 2, 2), "tie"),
+    ("more_than_half", (1, 1, 2, ABSTAIN), "decided"),
 ])  # fmt: skip
-def test_passing_share_from_a_form(raw, value):
-    assert governance.parse_threshold(raw) == value
+def test_the_required_share_is_compared_exactly(db, log_signer, people, rule, choices, outcome):
+    p = open_(db, log_signer, people["anna"], required_share=rule)
+    for who, choice in zip(("admin", "board", "anna", "ben"), choices, strict=True):
+        vote(db, log_signer, people[who], p, choice)
+    db.refresh(p)
+    assert (p.status, p.outcome) == ("closed", outcome)
+    closed = log_of(db, "proposal.closed")[-1]
+    assert (closed["outcome"], closed["required_share"]) == (outcome, rule)
+    assert "threshold_pct" not in closed
+    assert decision_log.verify_db(db).ok
 
 
-@pytest.mark.parametrize("raw", ["lots", "49", "100", "Infinity", ""])
-def test_bad_passing_shares_are_refused(raw):
-    with pytest.raises(GovernanceError, match="passing share"):
-        governance.parse_threshold(raw)
-
-
-def test_a_higher_passing_share_decides_the_close(db, log_signer, people):
-    """3 of 4 is 75 %: passes over 66.67, but not over 75."""
-    results = []
-    for threshold in (Decimal("66.67"), Decimal(75)):
-        p = open_(db, log_signer, people["anna"], threshold_pct=threshold)
-        for who, pos in (("admin", 1), ("board", 1), ("anna", 1), ("ben", 2)):
-            vote(db, log_signer, people[who], p, pos)
-        db.refresh(p)
-        results.append((p.status, p.outcome))
-    assert results == [("closed", "decided"), ("closed", "below_threshold")]
+def test_without_a_choice_the_community_default_applies(db, log_signer, people):
+    db.get(ConfigKV, "voting").value_json = {**VOTING, "required_share": "three_quarters"}
+    db.commit()
+    assert open_(db, log_signer, people["anna"]).required_share == "three_quarters"
 
 
 def test_rules_are_copied_at_opening(db, log_signer, people):
     p = open_(db, log_signer, people["anna"])
-    changed = {**VOTING, "quorum_pct": 90, "threshold_pct": 75}
+    changed = {**VOTING, "quorum_pct": 90, "required_share": "three_quarters"}
     changed["types"] = [{**t, "results": "after_close"} for t in VOTING["types"]]
     db.get(ConfigKV, "voting").value_json = changed
     db.commit()
     db.refresh(p)
-    assert (p.quorum_pct, p.threshold_pct, p.results) == (None, Decimal(50), "live")
+    assert (p.quorum_pct, p.required_share, p.results) == (None, "more_than_half", "live")
     later = open_(db, log_signer, people["anna"])
-    assert (later.quorum_pct, later.threshold_pct, later.results) == (
-        Decimal(90), Decimal(75), "after_close"
+    assert (later.quorum_pct, later.required_share, later.results) == (
+        Decimal(90), "three_quarters", "after_close"
     )  # fmt: skip
 
 
@@ -601,6 +603,22 @@ def test_tally(counts, abstained, eligible, quorum, threshold, outcome, winner):
     assert result.turnout == result.cast + abstained
 
 
+@pytest.mark.parametrize(("counts", "rule", "outcome"), [
+    ({1: 2, 2: 1}, "two_thirds", "decided"),  # 2 of 3 is exactly two thirds
+    ({1: 3, 2: 2}, "two_thirds", "below_threshold"),
+    ({1: 200, 2: 100}, "two_thirds", "decided"),
+    ({1: 3, 2: 0}, "unanimous", "decided"),
+    ({1: 2, 2: 1}, "unanimous", "below_threshold"),
+    ({1: 3, 2: 1}, "three_quarters", "decided"),
+    ({1: 2, 2: 1}, "three_quarters", "below_threshold"),
+    ({1: 2, 2: 2}, "more_than_half", "tie"),
+    ({1: 2, 2: 1, 3: 1}, "more_than_half", "below_threshold"),  # 2 of 4 is half
+    ({1: 3, 2: 2}, "more_than_half", "decided"),
+])  # fmt: skip
+def test_tally_by_rule(counts, rule, outcome):
+    assert governance.tally(counts, 9, None, rule, 1).outcome == outcome
+
+
 # --- the log tells the same story as the tables -----------------------------
 
 
@@ -645,7 +663,7 @@ def test_log_records_turnout_and_counts_but_no_choices(db, log_signer, people):
     }  # fmt: skip
     recount = governance.tally(
         counts, closed["eligible"], opened["quorum_pct"],
-        Decimal(str(opened["threshold_pct"])), closed["abstained"],
+        opened["required_share"], closed["abstained"],
     )  # fmt: skip
     assert (recount.outcome, recount.option_id) == (closed["outcome"], closed["outcome_option_id"])
     db.refresh(p)

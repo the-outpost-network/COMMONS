@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import timedelta
-from decimal import Decimal
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -15,7 +14,8 @@ from tests.conftest import SERVER, VOTING, sign_in
 
 from app.base import members, textfmt
 from app.base.models import ConfigKV, DecisionLog, User, utcnow
-from app.voting import governance, proposals
+from app.notifications.models import Notification
+from app.voting import governance, proposals, vote_chat
 from app.voting.models import Proposal, Vote
 
 BASE = "https://commons.example.test"
@@ -129,9 +129,12 @@ def test_new_form_offers_the_types_and_yes_no(people):
     assert 'name="option_1" value="Yes"' in page
     assert 'name="option_2" value="No"' in page
     assert 'name="amount_unknown"' in page
-    # The passing share starts at the default and can't go below a majority.
-    assert 'name="threshold_pct" value="50" type="number"' in page
-    assert 'min="50"' in page
+    # The required share is one of four rules and starts at the community's default.
+    assert 'name="required_share"' in page
+    assert '<option value="more_than_half" selected>More than half</option>' in page
+    for words in ("At least two thirds", "At least three quarters", "Everyone who votes"):
+        assert f">{words}</option>" in page
+    assert "default is more than half" in page
     assert "duration_days" not in page  # the type sets the closing time
 
 
@@ -148,9 +151,7 @@ def test_new_form_offers_the_types_and_yes_no(people):
         ({"vote_type": "spending"}, "give the amount"),
         ({"vote_type": "spending", "amount": "lots"}, "must be a number"),
         ({"vote_type": "spending", "amount": "5", "amount_unknown": "1"}, "not both"),
-        ({"threshold_pct": "49"}, "at least 50 %"),
-        ({"threshold_pct": "100"}, "under 100 %"),
-        ({"threshold_pct": "most"}, "must be a number"),
+        ({"required_share": "66.67"}, "the required share must be one of"),
     ],
 )
 def test_bad_proposals_show_the_form_again(db, people, changes, message):
@@ -161,30 +162,42 @@ def test_bad_proposals_show_the_form_again(db, people, changes, message):
     assert db.scalar(select(Proposal.id)) is None
 
 
-def test_the_proposer_sets_the_passing_share(db, people):
+def test_two_of_three_decide_at_least_two_thirds(db, people):
     anna = people["anna"]
-    pid = open_via_web(anna, threshold_pct="66.67")
-    assert db.get(Proposal, pid).threshold_pct == Decimal("66.67")
+    pid = open_via_web(anna, required_share="two_thirds")
+    assert db.get(Proposal, pid).required_share == "two_thirds"
     page = unescape(anna.get(f"/proposals/{pid}").text)
-    assert "Passes over 66.67 %" in page
-    assert "Passes with more than 66.67 % of the votes cast" in page
-    # Shares are rounded down to 2 decimals: 2 of 3 is not above 66.67 %, so it reads 66.66.
+    assert "Needs at least two thirds of the votes" in page
+    assert "An answer needs at least two thirds of the votes." in page
     yes, no = option_ids(db, pid)
     for who, choice in ((anna, yes), (people["ben"], yes), (people["board"], no)):
         assert who.vote(pid, choice).status_code == 303
     page = unescape(anna.get(f"/proposals/{pid}").text)
-    assert "<b>2</b> · 66.66 %" in page
+    assert "<b>2</b> · 66.67 %" in page
     assert "<b>1</b> · 33.33 %" in page
-    assert "Rejected · 66.66 %" in page
+    assert "Decided: Yes · 66.67 %" in page
     # Left empty, the community's default applies.
-    default = open_via_web(anna, question="Keep the default?", threshold_pct="")
-    assert db.get(Proposal, default).threshold_pct == Decimal(50)
+    default = open_via_web(anna, question="Keep the default?", required_share="")
+    assert db.get(Proposal, default).required_share == "more_than_half"
+
+
+def test_two_of_three_are_not_everyone(db, people):
+    pid = open_via_web(people["anna"], required_share="unanimous")
+    yes, no = option_ids(db, pid)
+    people["anna"].vote(pid, yes)
+    people["ben"].vote(pid, yes)
+    page = unescape(people["anna"].get(f"/proposals/{pid}").text)
+    assert "“Yes” is ahead with every vote. If it stays there, Yes is decided." in page
+    people["board"].vote(pid, no)
+    page = unescape(people["anna"].get(f"/proposals/{pid}").text)
+    assert "No decision · no answer reached the share" in page
 
 
 @pytest.mark.parametrize(("n", "of", "text"), [
-    (2, 3, "66.66"), (1, 3, "33.33"), (1, 2, "50"), (3, 4, "75"), (0, 0, "0"), (5, 5, "100"),
+    (2, 3, "66.67"), (1, 3, "33.33"), (1, 2, "50"), (3, 4, "75"), (0, 0, "0"), (5, 5, "100"),
+    (1, 6, "16.67"), (1, 8, "12.5"),
 ])  # fmt: skip
-def test_shares_are_rounded_down_to_two_decimals(n, of, text):
+def test_shares_are_rounded_to_the_nearest(n, of, text):
     assert proposals.share_text(n, of) == text
 
 
@@ -256,7 +269,7 @@ def test_after_close_types_show_only_turnout_while_open(db, people, log_signer):
     db.commit()
     page = unescape(ben.get(f"/proposals/{pid}").text)
     assert "<b>1</b> · 100 %" in page
-    assert "Passed · 100 %" in page
+    assert "Decided: Yes · 100 %" in page
 
 
 def test_log_page_lists_the_vote_but_no_ballots(db, people):
@@ -279,7 +292,7 @@ def test_last_vote_closes_and_shows_the_result(db, people):
     for who, choice in ((board, yes), (anna, yes), (ben, "abstain")):
         assert who.vote(pid, choice).status_code == 303
     page = unescape(anna.get(f"/proposals/{pid}").text)
-    assert "Passed · 100 %" in page
+    assert "Decided: Yes · 100 %" in page
     assert "1 abstained (not counted)" in page
     assert f'action="/proposals/{pid}/vote"' not in page
     assert "You voted Yes. Only you see this." in page
@@ -290,14 +303,131 @@ def test_last_vote_closes_and_shows_the_result(db, people):
 
 @pytest.mark.parametrize(
     ("choices", "result"),
-    [((1, 2, "abstain"), "Rejected · tie"), (("abstain",) * 3, "Rejected · no votes")],
+    [((1, 2, "abstain"), "No decision · a tie"), (("abstain",) * 3, "No decision · nobody voted")],
 )
-def test_rejections_are_explained(db, people, choices, result):
+def test_no_decision_is_explained(db, people, choices, result):
     pid = open_via_web(people["board"])
     ids = option_ids(db, pid)
     for who, choice in zip(people.values(), choices, strict=True):
         who.vote(pid, choice if choice == "abstain" else ids[choice - 1])
     assert result in people["anna"].get(f"/proposals/{pid}").text
+
+
+def test_when_no_wins_every_place_says_no_is_decided(db, people):
+    board, anna, ben = people["board"], people["anna"], people["ben"]
+    pid = open_via_web(board)
+    yes, no = option_ids(db, pid)
+    anna.vote(pid, no)
+    ben.vote(pid, no)
+    open_page = unescape(anna.get(f"/proposals/{pid}").text)
+    assert "“No” is ahead with more than half. If it stays there, No is decided." in open_page
+
+    board.vote(pid, yes)  # everyone has voted: it closes
+    db.expire_all()
+    p = db.get(Proposal, pid)
+    assert p.status == "closed"
+    decided = "Decided: No · 66.67 %"
+    tz = ZoneInfo("UTC")
+    closed_message = db.scalar(select(Notification).where(Notification.kind == "vote.closed"))
+    places = {
+        "list": unescape(anna.get("/proposals").text),
+        "vote page": unescape(anna.get(f"/proposals/{pid}").text),
+        "decided filter": unescape(anna.get("/proposals?outcome=decided").text),
+        # The signed entry under Details keeps its words; the line members read changes.
+        "log": re.search(r"Closed “[^<]*", unescape(anna.get("/log").text)).group(0),
+        "chat": vote_chat.vote_message(db, closed_message, utcnow(), tz)["facts"],
+        "room": vote_chat.room_result(db, p),
+        "assistant": vote_chat.for_model(db, p, tz),
+    }
+    for place, text in places.items():
+        assert decided in text, place
+        for word in ("passed", "Passed", "rejected", "Rejected"):
+            assert word not in text, (place, word)
+    assert places["log"] == f"Closed “{NEW['question']}”: {decided}, 3 votes cast, 0 abstained"
+    undecided = unescape(anna.get("/proposals?outcome=undecided").text)
+    assert NEW["question"] not in undecided[undecided.index("Past votes") :]
+
+
+def test_one_vote_cast_is_singular(db, people):
+    pid = open_via_web(people["board"])
+    yes, _ = option_ids(db, pid)
+    people["anna"].vote(pid, yes)
+    people["ben"].vote(pid, "abstain")
+    page = unescape(people["anna"].get(f"/proposals/{pid}").text)
+    assert "% of 1 vote cast" in page
+
+
+STOCKHOLM = ZoneInfo("Europe/Stockholm")
+
+
+def test_the_form_shows_the_day_each_type_closes(people):
+    page = unescape(people["anna"].get("/proposals/new").text)
+    now = utcnow()
+    for t in VOTING["types"]:
+        closes = governance.closing_time(now, t["duration_days"], STOCKHOLM)
+        day = proposals.day_text(closes, STOCKHOLM, now)
+        assert f'data-text="Voting runs until the end of {day}."' in page
+        assert f"{t['name']}: until the end of {day}" in page
+    spending = governance.closing_time(now, 1, STOCKHOLM)  # the first type is chosen
+    shown = f"Voting runs until the end of {proposals.day_text(spending, STOCKHOLM, now)}."
+    assert f'aria-live="polite">{shown}</span>' in page
+    assert "1 day" not in page
+
+
+def test_a_day_text_names_the_weekday_and_the_year_only_when_needed():
+    now = datetime(2026, 12, 1, 10, 44, tzinfo=UTC)  # Tuesday 11:44 in Stockholm
+    closes = governance.closing_time(now, 1, STOCKHOLM)
+    assert proposals.day_text(closes, STOCKHOLM, now) == "Wednesday, 2 December"
+    next_year = governance.closing_time(datetime(2026, 12, 31, 9, 0, tzinfo=UTC), 1, STOCKHOLM)
+    assert proposals.day_text(next_year, STOCKHOLM, now) == "Friday, 1 January 2027"
+
+
+def test_after_midnight_the_proposer_sees_the_new_closing_day_first(db, people):
+    anna = people["anna"]
+    r = anna.post("/proposals", {**NEW, "shown_on": "2026-01-01"})
+    assert r.status_code == 409
+    assert "The day changed since the form opened: voting now runs until the end of" in (
+        unescape(r.text)
+    )
+    assert db.scalar(select(Proposal.id)) is None
+    today = re.search(r'name="shown_on" value="([0-9-]+)"', r.text).group(1)
+    assert today == utcnow().astimezone(STOCKHOLM).date().isoformat()
+    assert anna.post("/proposals", {**NEW, "shown_on": today}).status_code == 303
+
+
+def test_the_types_say_how_long_voting_really_runs(people):
+    page = unescape(people["anna"].get("/proposals").text)
+    assert "until the end of the next day" in page  # spending
+    assert "until the end of the day 3 days after it opens" in page  # rules
+    assert "1 day" not in page
+
+
+def test_a_late_close_shows_when_voting_ended(db, people, log_signer):
+    anna = people["anna"]
+    p = governance.open_proposal(
+        db, anna.member, "Late close?", ("Yes", "No"), vote_type_slug="spending",
+        signer=log_signer, channel="web", now=utcnow() - timedelta(days=4), amount_unknown=True,
+    )  # fmt: skip
+    db.commit()
+    # COMMONS wasn't running at 23:59 and records the close 23 minutes later.
+    governance.close_if_due(db, p.id, signer=log_signer, now=p.closes_at + timedelta(minutes=23))
+    db.commit()
+    assert p.ended_at > p.closes_at
+    assert p.voting_ended_at == p.closes_at
+    page = unescape(anna.get("/proposals").text)
+    assert textfmt.web_time(p.closes_at, STOCKHOLM) in page
+    assert textfmt.web_time(p.ended_at, STOCKHOLM) not in page
+
+
+def test_when_everyone_voted_early_that_time_shows(db, people):
+    pid = open_via_web(people["board"])
+    yes, _ = option_ids(db, pid)
+    for who in people.values():
+        who.vote(pid, yes)
+    db.expire_all()
+    p = db.get(Proposal, pid)
+    assert p.ended_at < p.closes_at
+    assert p.voting_ended_at == p.ended_at
 
 
 def test_past_votes_filter_and_link_to_the_log(db, people, log_signer):
@@ -319,11 +449,11 @@ def test_past_votes_filter_and_link_to_the_log(db, people, log_signer):
         select(DecisionLog.seq).where(DecisionLog.kind == "proposal.closed").limit(1)
     )
     assert f'href="/log?before={closed_seq + 1}#entry-{closed_seq}"' in page
-    filtered = anna.get("/proposals?type=events&outcome=rejected").text
+    filtered = anna.get("/proposals?type=events&outcome=undecided").text
     past = filtered[filtered.index("Past votes") :]
     assert "Old party?" in past
     assert "Old rule?" not in past
-    none = anna.get("/proposals?outcome=passed").text
+    none = anna.get("/proposals?outcome=decided").text
     assert "No past votes match this filter." in none
 
 

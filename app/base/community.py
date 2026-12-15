@@ -46,6 +46,7 @@ from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
 
 from app.base import decision_log, features
+from app.base.chain_verify import RequiredShare
 from app.base.models import BUILT_IN_ROLES, ConfigKV, Property, utcnow
 from app.base.models import Community as CommunityRow
 from app.base.models import Role as RoleRow
@@ -111,14 +112,18 @@ class VoteType(Strict):
     amount: bool = False
 
 
+# For rules given as a number (more than that %): the first rule at least as strict.
+OLDER_NUMBER_RULES = (("more_than_half", 50), ("two_thirds", 66.67), ("three_quarters", 75))
+
+
 class Voting(Strict):
     """Votes are secret: the log records who voted, never what they chose."""
 
     # None = no quorum: every vote counts however many members voted.
     quorum_pct: Annotated[float, Field(ge=0, le=100)] | None = None
-    # Default passing share: an option wins with MORE than this share of the votes
-    # cast (abstentions don't count). The proposer may set another, at least 50.
-    threshold_pct: Annotated[float, Field(ge=50, lt=100)]
+    # The share of the votes cast an answer needs, unless the proposer chooses
+    # another rule for their vote. Abstentions don't count as votes for an answer.
+    required_share: RequiredShare = "more_than_half"
     # Answers beyond the first two (e.g. "Wait until Monday").
     extra_options: Annotated[int, Field(ge=0, le=4)] = 2
     currency: Annotated[str, Field(pattern=r"^[A-Z]{3}$")] | None = None
@@ -132,6 +137,26 @@ class Voting(Strict):
     @classmethod
     def _unique_types(cls, v: list[VoteType]) -> list[VoteType]:
         return unique_slugs(v)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _rule_from_an_older_number(cls, data: Any) -> Any:
+        """Rules stored or written before the four rules give a number instead.
+
+        It becomes the first rule at least as strict, so that the admin's file and
+        the stored rules keep working without an edit.
+        """
+        if not isinstance(data, Mapping) or "threshold_pct" not in data:
+            return data
+        data = dict(data)
+        number = data.pop("threshold_pct")
+        if not isinstance(number, int | float) or not 50 <= number < 100:
+            raise ValueError("threshold_pct must be at least 50 and less than 100")
+        if "required_share" not in data:
+            data["required_share"] = next(
+                (rule for rule, at_most in OLDER_NUMBER_RULES if number <= at_most), "unanimous"
+            )
+        return data
 
     @model_validator(mode="after")
     def _reminders_inside_their_window(self) -> Voting:

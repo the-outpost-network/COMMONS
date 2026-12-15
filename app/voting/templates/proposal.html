@@ -11,7 +11,7 @@
 
   {% if p.status == "cancelled" %}
     <section class="card tight" aria-labelledby="h-cancelled">
-      <h2 id="h-cancelled">{{ en.VOTES_RESULT.cancelled }}</h2>
+      <h2 id="h-cancelled">{{ en.VOTES_CANCELLED }}</h2>
       <span>{{ en.PROPOSAL_CANCEL_REASON.format(reason=p.cancel_reason) }}</span>
     </section>
   {% endif %}

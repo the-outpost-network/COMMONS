@@ -151,7 +151,7 @@ def test_the_result_replies_to_the_announcement(client, db, log_signer, people):
         db.commit()
     (row,) = feed(db, "proposal.closed")
     assert (row["reply_room"], row["reply_to"]) == ("!room:x", "$room")
-    assert "passed with “Yes”" in row["facts"]
+    assert "Decided: Yes · 100 %" in row["facts"]
     assert "Yes: 3" in row["facts"]
 
 

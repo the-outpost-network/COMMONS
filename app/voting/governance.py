@@ -11,10 +11,11 @@ Rules (Votes PRD v0.1; values come from the `voting` config):
   ask for one an amount or "amount unknown". There is no discussion;
 - the type sets the voting period (the proposer can't change it) and whether
   anonymous counts show while voting (`live`) or only after the close
-  (`after_close`). Type and rule set (quorum, threshold) are copied onto the
-  proposal, so a later config change can't alter a live vote. The proposer may
-  set the passing share (`threshold_pct`) for this vote: at least 50, under
-  100; without one the config's default applies;
+  (`after_close`). Type and rule set (quorum, required share) are copied onto
+  the proposal, so a later config change can't alter a live vote. The proposer
+  chooses the required share for this vote, one of `REQUIRED_SHARES`: more than
+  half, at least two thirds, at least three quarters, or everyone who votes;
+  without one the config's default applies;
 - every active member may vote for one option or abstain while the proposal
   is open; voting again changes the vote (the old row is superseded, never
   rewritten);
@@ -30,11 +31,13 @@ The outcome is computed by `tally` from the proposal's own rule set:
 - fewer voters (abstentions count as voters) than `quorum_pct` of the active
   members: `no_quorum` (the default config has no quorum);
 - two or more options share the most votes: `tie`;
-- the leading option has `threshold_pct` or less of the votes cast:
-  `below_threshold` (it needs MORE than the threshold, e.g. more than 50 %);
-- otherwise `decided`, for the leading option: the vote passed.
-Every outcome except `decided` means the vote was rejected; it can be proposed
-again right away. Only current votes of members who are still active count.
+- the leading option doesn't have the required share of the votes cast,
+  compared exactly (2 of 3 is at least two thirds): `below_threshold`;
+- otherwise `decided`, for the leading option.
+Every outcome except `decided` means no decision; it can be proposed again
+right away. A vote opened before the four rules is decided by its own
+`threshold_pct`: an answer needs more than that share. Only current votes of
+members who are still active count.
 """
 
 from __future__ import annotations
@@ -53,7 +56,12 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.base import anchors, community, decision_log, features
-from app.base.chain_verify import NO_DECISION, Result, tally  # noqa: F401  (re-exported)
+from app.base.chain_verify import (  # noqa: F401  (NO_DECISION, Result re-exported)
+    NO_DECISION,
+    REQUIRED_SHARES,
+    Result,
+    tally,
+)
 from app.base.config import Settings
 from app.base.events import Event, publish
 from app.base.models import User, utcnow
@@ -61,9 +69,7 @@ from app.notifications import outbox
 from app.notifications.models import Notification
 from app.voting.models import (
     MAX_OPTIONS,
-    MAX_THRESHOLD_PCT,
     MIN_OPTIONS,
-    MIN_THRESHOLD_PCT,
     Proposal,
     ProposalOption,
     Vote,
@@ -208,27 +214,10 @@ def parse_amount(raw: str) -> Decimal:
     return value.quantize(Decimal("0.01"))
 
 
-def parse_threshold(raw: str) -> Decimal:
-    """'60', '66.67' or '75 %' as a passing share: at least 50, under 100."""
-    text = (raw or "").strip().removesuffix("%").strip().replace(",", ".")
-    try:
-        value = Decimal(text)
-    except InvalidOperation:
-        raise GovernanceError("the passing share must be a number, e.g. 60") from None
-    return check_threshold(value)
-
-
-def check_threshold(value: Decimal) -> Decimal:
-    if not value.is_finite():
-        raise GovernanceError("the passing share must be a number, e.g. 60")
-    if not MIN_THRESHOLD_PCT <= value < MAX_THRESHOLD_PCT:
-        raise GovernanceError(
-            f"the passing share must be at least {MIN_THRESHOLD_PCT} % "
-            f"and under {MAX_THRESHOLD_PCT} %"
-        )
-    if value != value.quantize(Decimal("0.01")):
-        raise GovernanceError("the passing share can have at most 2 decimals")
-    return value.quantize(Decimal("0.01"))
+def check_required_share(rule: str) -> str:
+    if rule not in REQUIRED_SHARES:
+        raise GovernanceError("the required share must be one of: " + ", ".join(REQUIRED_SHARES))
+    return rule
 
 
 def _check_channel(channel: str) -> None:
@@ -284,6 +273,13 @@ def type_names(db: Session) -> dict[str, str]:
         return {t.slug: t.name for t in voting_rules(db).types}
     except GovernanceError:
         return {}
+
+
+def _rule_entry(proposal: Proposal) -> dict[str, Any]:
+    """The required share as the vote was opened with it, for its closing entry."""
+    if proposal.required_share is not None:
+        return {"required_share": proposal.required_share}
+    return {"threshold_pct": _json_pct(proposal.threshold_pct)}
 
 
 def _lock(db: Session, proposal_id: int) -> Proposal:
@@ -343,15 +339,15 @@ def open_proposal(
     why: str = "",
     amount: Decimal | None = None,
     amount_unknown: bool = False,
-    threshold_pct: Decimal | None = None,
+    required_share: str | None = None,
     now: datetime | None = None,
     tz: ZoneInfo = DEFAULT_TZ,
     anonymous: bool = False,
 ) -> Proposal:
     """Open a proposal now; it closes at 23:59 (`tz`) once its type's period has passed.
 
-    `threshold_pct` is this vote's passing share (an option needs more than it);
-    None takes the config's default. It can't be below 50 or reach 100.
+    `required_share` is the share of the votes cast an answer needs, one of
+    `REQUIRED_SHARES`; None takes the config's default.
     """
     now = now or utcnow()
     _check_may(member, PROPOSE, "start a vote")
@@ -378,9 +374,7 @@ def open_proposal(
     elif amount is not None or amount_unknown:
         raise GovernanceError(f"{kind.name} votes have no amount")
     quorum = None if rules.quorum_pct is None else _pct(rules.quorum_pct)
-    threshold = check_threshold(
-        _pct(rules.threshold_pct) if threshold_pct is None else Decimal(str(threshold_pct))
-    )
+    rule = check_required_share(required_share or rules.required_share)
 
     proposal = Proposal(
         question=question,
@@ -396,7 +390,7 @@ def open_proposal(
         opens_at=now,
         closes_at=closing_time(now, kind.duration_days, tz),
         quorum_pct=quorum,
-        threshold_pct=threshold,
+        required_share=rule,
         status="open",
     )
     db.add(proposal)
@@ -421,7 +415,7 @@ def open_proposal(
         "opens_at": decision_log.format_ts(proposal.opens_at),
         "closes_at": decision_log.format_ts(proposal.closes_at),
         "quorum_pct": _json_pct(quorum),
-        "threshold_pct": _json_pct(threshold),
+        "required_share": rule,
         "channel": channel,
     }
     if anonymous:
@@ -530,7 +524,7 @@ def _close(
         now_standing.counts,
         eligible_count(db),
         proposal.quorum_pct,
-        proposal.threshold_pct,
+        proposal.required,
         now_standing.abstained,
     )
     proposal.status = "closed"
@@ -551,7 +545,7 @@ def _close(
         "turnout": result.turnout,
         "eligible": result.eligible,
         "quorum_pct": _json_pct(proposal.quorum_pct),
-        "threshold_pct": _json_pct(proposal.threshold_pct),
+        **_rule_entry(proposal),
         "quorum_met": result.quorum_met,
         "outcome": result.outcome,
         "result": "passed" if result.decided else "rejected",

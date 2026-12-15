@@ -33,6 +33,15 @@
     sel.removeAllRanges();
     sel.addRange(range);
   }
+  // A select whose options carry data-text shows the chosen one's text elsewhere.
+  document.querySelectorAll("select[data-shows]").forEach(function (select) {
+    var target = document.getElementById(select.getAttribute("data-shows"));
+    if (!target) return;
+    select.addEventListener("change", function () {
+      var text = select.options[select.selectedIndex].getAttribute("data-text");
+      if (text) target.textContent = text;
+    });
+  });
   document.querySelectorAll("button[data-copy]").forEach(function (btn) {
     var target = document.getElementById(btn.getAttribute("data-copy"));
     if (!target) return;

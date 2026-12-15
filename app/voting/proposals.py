@@ -14,7 +14,8 @@ who chose what. Closed votes show the counts recorded in the decision log.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import ROUND_DOWN, Decimal
+from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
@@ -23,19 +24,15 @@ from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import case, select
 
 from app.base import auth, members
+from app.base.audit import decision_of, share_text
 from app.base.auth import DB, CsrfChecked, CurrentSession, SignedIn
+from app.base.chain_verify import reaches
+from app.base.community import Voting
 from app.base.features import PageSection
-from app.base.models import DecisionLog, User
+from app.base.models import DecisionLog, User, utcnow
 from app.i18n import en
 from app.voting import governance
-from app.voting.models import (
-    MAX_OPTIONS,
-    MAX_THRESHOLD_PCT,
-    MIN_OPTIONS,
-    MIN_THRESHOLD_PCT,
-    Proposal,
-    Vote,
-)
+from app.voting.models import MAX_OPTIONS, MIN_OPTIONS, Proposal, Vote
 from app.voting.permissions import CANCEL_VOTES, PROPOSE, VOTE
 
 MayCancelChecked = Annotated[CurrentSession, Depends(auth.require_with_csrf(CANCEL_VOTES))]
@@ -48,11 +45,11 @@ Why = Annotated[str, Form(max_length=governance.WHY_MAX + 50)]
 OptionLabel = Annotated[str, Form(max_length=governance.LABEL_MAX + 20)]
 Slug = Annotated[str, Form(max_length=40)]
 Amount = Annotated[str, Form(max_length=30)]
-Threshold = Annotated[str, Form(max_length=10)]
+RequiredShare = Annotated[str, Form(max_length=20)]
 Reason = Annotated[str, Form(max_length=governance.REASON_MAX + 50)]
 
 DONE = {"opened": en.PROPOSAL_OPENED, "cancelled": en.PROPOSAL_CANCELLED_DONE}
-OUTCOME_FILTERS = ("passed", "rejected", "cancelled")
+OUTCOME_FILTERS = ("decided", "undecided", "cancelled")
 LOG_KINDS = ("proposal.opened", "proposal.closed", "proposal.cancelled")
 TYPE_TINTS = 3  # .type-0 .. .type-2 in app.css, by the type's place in the config
 
@@ -71,25 +68,27 @@ def _share(n: int, of: int) -> int:
     return round(n * 100 / of) if of else 0
 
 
-def share_text(n: int, of: int) -> str:
-    """A vote share as shown: rounded DOWN to 2 decimals, the precision of a
-    passing share, so it never looks above the threshold when it isn't.
-    2 of 3 -> '66.66', 1 of 2 -> '50', 0 -> '0'."""
-    if not of:
-        return "0"
-    value = (Decimal(n * 100) / Decimal(of)).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
-    return f"{value.normalize():f}"
+def needs_text(p: Proposal) -> str:
+    """What an answer needs to be decided: 'needs at least two thirds of the votes'."""
+    if p.required_share is not None:
+        return en.REQUIRED_SHARE_NEEDS[p.required_share]
+    return en.REQUIRED_SHARE_NEEDS_NUMBER.format(pct=_pct_text(p.threshold_pct))
+
+
+def _ahead_text(p: Proposal) -> str:
+    if p.required_share is not None:
+        return en.REQUIRED_SHARE_AHEAD[p.required_share]
+    return en.REQUIRED_SHARE_AHEAD_NUMBER.format(pct=_pct_text(p.threshold_pct))
+
+
+def _sentence(text: str) -> str:
+    return text[:1].upper() + text[1:]
 
 
 def _pct_text(value: Decimal | float | int | None) -> str:
     if value is None:
         return ""
     return f"{Decimal(str(value)).normalize():f} %"
-
-
-def _pct_number(value: Decimal | float | int) -> str:
-    """50 -> '50', 66.67 -> '66.67': the form field's value, without the % sign."""
-    return f"{Decimal(str(value)).normalize():f}"
 
 
 def amount_text(p: Proposal) -> str | None:
@@ -123,7 +122,7 @@ class VoteView:
     proposer: str
     proposer_chat: str | None  # open votes, not your own, proposer still active
     amount: str | None
-    threshold: str  # this vote's passing share, e.g. "50 %"
+    needs: str  # what an answer needs, e.g. "Needs at least two thirds of the votes"
     options: list[OptionView]
     show_counts: bool
     cast: int | None
@@ -134,10 +133,9 @@ class VoteView:
     mine: governance.Choice | None
     mine_label: str | None
     can_vote: bool
-    note: str | None  # live hint: is any option above the threshold?
-    result: str | None  # passed / rejected / cancelled
+    note: str | None  # live hint: has any option the required share?
+    result: str | None  # decided / undecided / cancelled
     result_text: str | None
-    result_pct: str | None
     log_seq: dict[str, int]  # kind -> seq of this proposal's log entries
 
     @property
@@ -214,28 +212,20 @@ def build_views(db: DB, member: User, proposals: list[Proposal]) -> list[VoteVie
         ]
         note = None
         if p.status == "open" and show:
-            threshold = _pct_text(p.threshold_pct)
+            ahead = _ahead_text(p)
             lead = next((o for o in options if o.leading), None)
             if cast == 0:
                 note = en.VOTES_NOTE_NONE
-            elif lead and lead.count * 100 > p.threshold_pct * cast:
-                note = en.VOTES_NOTE_PASSING.format(label=lead.label, threshold=threshold)
+            elif lead and reaches(lead.count or 0, cast, p.required):
+                note = en.VOTES_NOTE_AHEAD.format(label=lead.label, ahead=ahead)
             else:
-                note = en.VOTES_NOTE_FAILING.format(threshold=threshold)
-        result = result_text = result_pct = None
+                note = en.VOTES_NOTE_BEHIND.format(ahead=ahead)
+        result = result_text = None
         if p.status == "cancelled":
-            result, result_text = "cancelled", en.VOTES_RESULT["cancelled"]
-        elif p.status == "closed":
-            result = "passed" if p.outcome == "decided" else "rejected"
-            result_pct = share_text(top, cast) if cast else None
-            if result == "passed":
-                result_text = en.VOTES_RESULT["passed"].format(pct=result_pct)
-            elif p.outcome == "tie":
-                result_text = en.VOTES_RESULT["tie"]
-            elif result_pct is None:
-                result_text = en.VOTES_RESULT["no_votes"]
-            else:
-                result_text = en.VOTES_RESULT["rejected"].format(pct=result_pct)
+            result, result_text = "cancelled", en.VOTES_CANCELLED
+        elif p.status == "closed" and closed is not None:
+            result = "decided" if p.outcome == "decided" else "undecided"
+            result_text = decision_of(closed)
         views.append(
             VoteView(
                 p=p,
@@ -251,7 +241,7 @@ def build_views(db: DB, member: User, proposals: list[Proposal]) -> list[VoteVie
                     else None
                 ),
                 amount=amount_text(p),
-                threshold=_pct_text(p.threshold_pct),
+                needs=_sentence(needs_text(p)),
                 options=options,
                 show_counts=show,
                 cast=cast if show else None,
@@ -271,7 +261,6 @@ def build_views(db: DB, member: User, proposals: list[Proposal]) -> list[VoteVie
                 note=note,
                 result=result,
                 result_text=result_text,
-                result_pct=result_pct,
                 log_seq={kind: seq for kind, (seq, _) in logged.items()},
             )
         )
@@ -373,11 +362,27 @@ def list_proposals(
         outcome_filters=OUTCOME_FILTERS,
         done=message,
         pct=_pct_text,
-        limits_min=MIN_THRESHOLD_PCT,
     )
 
 
 # --- new ---------------------------------------------------------------------
+
+
+def day_text(ts: datetime, tz: ZoneInfo, now: datetime) -> str:
+    """'Wednesday, 2 December', with the year when it isn't this year's."""
+    local = ts.astimezone(tz)
+    text = f"{local:%A}, {local.day} {local:%B}"
+    return text if local.year == now.astimezone(tz).year else f"{text} {local.year}"
+
+
+def _runs_until(rules: Voting | None, now: datetime, tz: ZoneInfo) -> dict[str, str]:
+    """Type slug -> the day a vote opened now would close at its end."""
+    if rules is None:
+        return {}
+    return {
+        t.slug: day_text(governance.closing_time(now, t.duration_days, tz), tz, now)
+        for t in rules.types
+    }
 
 
 def _form(
@@ -389,6 +394,8 @@ def _form(
     status: int = 200,
 ) -> Response:
     rules = _rules(db)
+    tz = ZoneInfo(request.app.state.settings.timezone)
+    now = utcnow()
     count = MIN_OPTIONS + (rules.extra_options if rules else 2)
     form["options"] = (list(form["options"]) + [""] * MAX_OPTIONS)[: min(count, MAX_OPTIONS)]
     return _render(
@@ -401,12 +408,12 @@ def _form(
         rules=rules,
         error=error or (None if rules else en.VOTES_NOT_CONFIGURED),
         pct=_pct_text,
+        runs_until=_runs_until(rules, now, tz),
+        shown_on=now.astimezone(tz).date().isoformat(),
         limits={
             "question": governance.QUESTION_MAX,
             "why": governance.WHY_MAX,
             "option": governance.LABEL_MAX,
-            "threshold_min": MIN_THRESHOLD_PCT,
-            "threshold_max": MAX_THRESHOLD_PCT,
         },
     )
 
@@ -422,7 +429,7 @@ def new_proposal(request: Request, db: DB, current: MayPropose) -> Response:
         "options": list(en.VOTES_DEFAULT_OPTIONS),
         "amount": "",
         "amount_unknown": False,
-        "threshold_pct": _pct_number(rules.threshold_pct) if rules else "",
+        "required_share": rules.required_share if rules else "",
         "anonymous": False,
     }
     return _form(request, db, current, form)
@@ -438,8 +445,9 @@ def create_proposal(
     why: Why = "",
     amount: Amount = "",
     amount_unknown: Annotated[str, Form(max_length=5)] = "",
-    threshold_pct: Threshold = "",
+    required_share: RequiredShare = "",
     anonymous: Annotated[str, Form(max_length=5)] = "",
+    shown_on: Annotated[str, Form(max_length=10)] = "",
     option_1: OptionLabel = "",
     option_2: OptionLabel = "",
     option_3: OptionLabel = "",
@@ -448,7 +456,7 @@ def create_proposal(
     option_6: OptionLabel = "",
 ) -> Response:
     """Member: open a vote. Its type sets the voting period; the proposer may set
-    the passing share (at least 50 %; empty = the community's default)."""
+    the required share (one of four rules; empty = the community's default)."""
     options = [option_1, option_2, option_3, option_4, option_5, option_6]
     unknown = amount_unknown == "1"
     hide_name = anonymous == "1"
@@ -459,12 +467,21 @@ def create_proposal(
         "options": options,
         "amount": amount,
         "amount_unknown": unknown,
-        "threshold_pct": threshold_pct,
+        "required_share": required_share,
         "anonymous": hide_name,
     }
+    tz = ZoneInfo(request.app.state.settings.timezone)
+    now = utcnow()
+    rules = _rules(db)
+    # The proposer saw the closing day of a vote opened on `shown_on`; after midnight
+    # it would close a day later than that, so they see the new day first.
+    if shown_on and shown_on != now.astimezone(tz).date().isoformat():
+        kind = next((t for t in rules.types if t.slug == vote_type), None) if rules else None
+        if kind is not None:
+            day = day_text(governance.closing_time(now, kind.duration_days, tz), tz, now)
+            return _form(request, db, current, form, en.PROPOSAL_DAY_CHANGED.format(day=day), 409)
     try:
         value = governance.parse_amount(amount) if amount.strip() else None
-        threshold = governance.parse_threshold(threshold_pct) if threshold_pct.strip() else None
         proposal = governance.open_proposal(
             db,
             current.member,
@@ -474,11 +491,12 @@ def create_proposal(
             why=why,
             amount=value,
             amount_unknown=unknown,
-            threshold_pct=threshold,
+            required_share=required_share or None,
             anonymous=hide_name,
             signer=request.app.state.log_signer,
             channel="web",
-            tz=ZoneInfo(request.app.state.settings.timezone),
+            now=now,
+            tz=tz,
         )
     except governance.GovernanceError as e:
         db.rollback()
@@ -506,10 +524,10 @@ def _detail(
     if done == "voted" and view.mine_label:
         message = en.VOTES_VOTED.format(label=view.mine_label, question=proposal.question)
     if proposal.quorum_pct is None:
-        rules = en.VOTES_RULE_NO_QUORUM.format(threshold=_pct_text(proposal.threshold_pct))
+        rules = en.VOTES_RULE_NO_QUORUM.format(needs=needs_text(proposal))
     else:
         rules = en.VOTES_RULE_QUORUM.format(
-            quorum=_pct_text(proposal.quorum_pct), threshold=_pct_text(proposal.threshold_pct)
+            quorum=_pct_text(proposal.quorum_pct), needs=needs_text(proposal)
         )
     return _render(
         request,

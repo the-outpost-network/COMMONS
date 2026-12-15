@@ -23,6 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.base import community_room, decision_log
+from app.base.audit import decision_of
 from app.base.models import DecisionLog, User
 from app.i18n import en
 from app.notifications import feed
@@ -30,7 +31,7 @@ from app.notifications.models import Notification
 from app.notifications.outbox import DROP, WAIT, Block, facts_text
 from app.voting import governance
 from app.voting.models import Proposal, Vote
-from app.voting.proposals import amount_text
+from app.voting.proposals import amount_text, needs_text
 
 log = logging.getLogger("commons.vote_chat")
 
@@ -103,7 +104,7 @@ def recent_votes(db: Session, now: datetime) -> list[Proposal]:
     )
 
 
-def for_model(p: Proposal, tz: ZoneInfo) -> str:
+def for_model(db: Session, p: Proposal, tz: ZoneInfo) -> str:
     """One vote in one line, the same for everyone: nothing about who voted or how."""
     parts = [en.VOTE_CHAT_TITLE.format(id=p.id, question=p.question)]
     if p.why:
@@ -112,14 +113,13 @@ def for_model(p: Proposal, tz: ZoneInfo) -> str:
         parts.append(en.VOTE_CHAT_AMOUNT.format(amount=amount))
     parts.append(en.VOTE_STATE_PROPOSER.format(name=_proposer(p)))
     parts.append(en.VOTE_ROOM_OPTIONS.format(options=" / ".join(o.label for o in p.options)))
+    parts.append(en.VOTE_MSG_NEEDS.format(needs=needs_text(p)))
     if p.status == "open":
         parts.append(en.VOTE_CHAT_CLOSES.format(when=when_text(p.closes_at, tz)))
     elif p.status == "cancelled":
         parts.append(en.VOTE_STATE_CANCELLED)
-    elif p.outcome == "decided":
-        parts.append(en.VOTE_STATE_DECIDED.format(choice=_label(p, p.outcome_option_id)))
     else:
-        parts.append(en.VOTE_STATE_UNDECIDED)
+        parts.append(en.VOTE_STATE_ENDED.format(decision=decision(db, p)))
     return "- " + " | ".join(" ".join(part.split()) for part in parts)
 
 
@@ -272,6 +272,7 @@ def _invitation(db: Session, n: Notification, p: Proposal, tz: ZoneInfo) -> list
         en.VOTE_MSG_WHY.format(why=p.why) if p.why else "",
         en.VOTE_CHAT_AMOUNT.format(amount=amount) if amount is not None else "",
         en.VOTE_MSG_BY.format(name=_proposer(p), type=type_name),
+        en.VOTE_MSG_NEEDS.format(needs=needs_text(p)),
     ]
     options: Block = [
         en.VOTE_MSG_OPTIONS,
@@ -282,22 +283,31 @@ def _invitation(db: Session, n: Notification, p: Proposal, tz: ZoneInfo) -> list
     return [top, details, options, closes, [how]]
 
 
-def _result(db: Session, p: Proposal) -> list[Block]:
-    """The result as signed in the decision log."""
-    entry = db.scalar(
+def _closed_entry(db: Session, p: Proposal) -> DecisionLog | None:
+    return db.scalar(
         select(DecisionLog).where(
             DecisionLog.kind == "proposal.closed",
             DecisionLog.payload_json["proposal_id"].as_integer() == p.id,
         )
     )
+
+
+def _decision_unlogged(p: Proposal) -> str:
+    """Only for a close whose log entry can't be found: the result without its share."""
+    return en.decision_text(p.outcome or "", _label(p, p.outcome_option_id), "?")
+
+
+def decision(db: Session, p: Proposal) -> str:
+    """A closed vote's result as signed in the decision log, in the words every place uses."""
+    entry = _closed_entry(db, p)
+    return decision_of(entry.payload_json) if entry is not None else _decision_unlogged(p)
+
+
+def _result(db: Session, p: Proposal) -> list[Block]:
+    """The result as signed in the decision log."""
+    entry = _closed_entry(db, p)
     data: dict[str, Any] = entry.payload_json if entry is not None else {}
-    passed = p.outcome == "decided"
-    outcome = (
-        en.VOTE_CHAT_PASSED.format(option=data.get("outcome_label"))
-        if passed
-        else en.VOTE_CHAT_REJECTED.get(p.outcome or "", en.VOTE_CHAT_REJECTED["no_votes"])
-    )
-    head = en.VOTE_MSG_PASSED if passed else en.VOTE_MSG_REJECTED
+    head = en.VOTE_MSG_DECIDED if p.outcome == "decided" else en.VOTE_MSG_UNDECIDED
     counts: Block = [f"{row['label']}: {row['votes']}" for row in data.get("tally", [])]
     if entry is not None:
         counts.append(
@@ -308,7 +318,7 @@ def _result(db: Session, p: Proposal) -> list[Block]:
                 seq=entry.seq,
             )
         )
-    return [[head.format(id=p.id), p.question], [outcome], counts]
+    return [[head.format(id=p.id), p.question], [decision(db, p)], counts]
 
 
 def _facts(db: Session, n: Notification, p: Proposal, tz: ZoneInfo) -> str:
@@ -407,6 +417,7 @@ def announcement(db: Session, p: Proposal, tz: ZoneInfo) -> str:
                 en.VOTE_MSG_WHY.format(why=p.why) if p.why else "",
                 en.VOTE_CHAT_AMOUNT.format(amount=amount) if amount is not None else "",
                 en.VOTE_MSG_BY.format(name=_proposer(p), type=type_name),
+                en.VOTE_MSG_NEEDS.format(needs=needs_text(p)),
             ],
             [en.VOTE_ROOM_OPTIONS.format(options=" \u00b7 ".join(o.label for o in p.options))],
             [en.VOTE_CHAT_CLOSES.format(when=when_text(p.closes_at, tz))],
