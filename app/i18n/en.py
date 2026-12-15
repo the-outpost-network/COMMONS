@@ -1236,18 +1236,22 @@ def votes_cast_text(n: int) -> str:
 
 # --- Votes in chat (app/voting/vote_chat.py) ------------------------------------------
 VOTE_CHAT_TITLE = "Vote #{id}: {question}"
-VOTE_CHAT_AMOUNT = "Amount: {amount}"
 VOTE_CHAT_CLOSES = "Closes {when}"
 VOTE_CHAT_HOW = (
-    "Tell me how you vote in your own words, or ask me anything about it. You can change "
-    "your vote until it closes. Your choice stays secret."
+    "Tell me how you vote in your own words, or ask me anything about it. In an open vote "
+    "everyone sees your choice and you can change it until it closes; in a secret vote "
+    "nobody does, and your vote is final."
 )
 VOTE_CHAT_TAP = (
     "To vote, tap 1\ufe0f\u20e3 to {last} below ({abstain} to abstain) or just tell me. If you "
-    "have a question about it, ask me. You can change your vote until it closes. Your "
-    "choice stays secret."
+    "have a question about it, ask me. This is an open vote: everyone sees who chose what, "
+    "and you can change your vote until it closes."
 )
-VOTE_STATE_PROPOSER = "Proposed by {name}"
+VOTE_CHAT_WRITE = (
+    "This is a secret vote: tell me your answer in your own words, or vote on the Votes "
+    "page. Taps don't count here, because the chat server keeps them unencrypted. Your "
+    "vote carries no name, so nobody can see your choice, and it is final."
+)
 VOTE_STATE_ENDED = "Ended: {decision}"
 VOTE_STATE_CANCELLED = "Cancelled"
 VOTE_ROOM_OPTIONS = "Options: {options}"
@@ -1259,23 +1263,23 @@ WELCOME_FACTS = (
     "What they can do with you here: log what they used or brought (\u201cused 2 m\u00b3 "
     "firewood\u201d), ask about levels (\u201chow much water is left?\u201d), rent things "
     "(\u201cI need the car tomorrow 9:00 to 13:00\u201d), see open votes.\n"
-    "Votes come to them here: they tap an emoji on the vote, reply to it, or tell you in "
-    "their own words. Their choice stays secret and they can change it until the vote "
-    "closes.\n"
+    "Votes come to them here: they tap an emoji on an open vote, reply to it, or tell you "
+    "in their own words. In an open vote everyone sees their choice and they can change "
+    "it until it closes; in a secret vote nobody does, and their vote is final.\n"
     "They can write to you as they would to a person."
 )
 CHAT_PROPOSE_WHAT = "What should the question for everyone be?"
 CHAT_PROPOSE_ALREADY = "That vote is already open: #{id}, \u201c{question}\u201d."
-CHAT_PROPOSE_TYPES = "The community's vote types: {types}."
 CHAT_LEDGER_RESOURCES = "The community's resources: {resources}."
 CHAT_RENT_THINGS = "The things members can rent: {things}."
 CHAT_PROPOSE_REFUSED = "I didn't open the vote: {reason}."
 CHAT_PROPOSE_DRAFT = (
-    "Not open yet. The draft: \u201c{question}\u201d ({options}), {kind}{amount}. Once it "
+    "Not open yet. The draft: \u201c{question}\u201d ({options}), {kind}, until the end of "
+    "{day}. Once it "
     "opens, everyone is told and it can't be changed, so it opens only after the member "
     "has seen it and said yes."
 )
-CHAT_PROPOSE_AMOUNT = ", {amount}"
+CHAT_PROPOSE_KIND = {False: "an open vote", True: "a secret vote"}
 CHAT_PROPOSE_NO_DRAFT = "Nothing opened: there is no draft vote yet."
 CHAT_PROPOSE_NOT_SEEN = (
     "Nothing opened: the member hasn't seen this draft yet. Show it to them; it can open "
@@ -1287,9 +1291,8 @@ CHAT_PROPOSE_DONE = (
 )
 VOTE_ROOM_HEAD = "\U0001f5f3\ufe0f New vote #{id}"
 VOTE_ROOM_HOW = (
-    "Vote in your private chat with me, where I sent you this vote too: reply there or "
-    "tap an emoji. Ballots are secret, so votes aren't taken here. The decision will be "
-    "posted here when the vote closes."
+    "Vote in your private chat with me, where I sent you this vote too, or on the Votes "
+    "page. Votes aren't taken here. The decision will be posted here when the vote closes."
 )
 VOTE_CHAT_NONE = "There are no open votes right now."
 VOTE_CHAT_NOT_VOTED = "You haven't voted yet."
@@ -1305,6 +1308,11 @@ VOTE_CHAT_UNAVAILABLE = "I can't record votes right now. Please vote on the Vote
 VOTE_CHAT_RECORDED = (
     "Recorded your vote: {choice} on \u201c{question}\u201d. You can change it until {when}."
 )
+VOTE_CHAT_RECORDED_HIDDEN = (
+    "Recorded your vote: {choice} on \u201c{question}\u201d. It is secret and final: it "
+    "carries no name, so only you know your choice."
+)
+VOTE_CHAT_VOTED_HIDDEN = "You have voted. Your choice is secret, so I can't look it up."
 VOTE_CHAT_RECORDED_LAST = (
     "Recorded your vote: {choice} on \u201c{question}\u201d. "
     "Everyone has voted, so the vote is now closed."
@@ -1335,7 +1343,7 @@ VOTE_MSG_UNDECIDED = "\u23f9\ufe0f Vote #{id} closed"
 VOTE_MSG_CANCELLED = "\U0001f6ab Vote #{id} cancelled"
 VOTE_MSG_WHY = "Why: {why}"
 VOTE_MSG_NEEDS = "To be decided, an answer {needs}."
-VOTE_MSG_BY = "Proposed by {name} \u00b7 {type}"
+VOTE_MSG_BY = "Proposed by {name} \u00b7 {kind}"
 VOTE_MSG_OPTIONS = "Options"
 VOTE_MSG_REASON = "Reason: {reason}"
 VOTE_CHAT_COUNTS = (
@@ -1347,7 +1355,7 @@ VOTE_CHAT_CANCELLED = "Vote #{id} was cancelled: {question}\nReason: {reason}"
 # --- Votes tab (app/voting/proposals.py, app/voting/templates/_vote.html) -------------
 PROPOSALS_NAV = "Votes"
 VOTES_TITLE = "Votes"
-VOTES_SUMMARY = "{open} open · {eligible} members can vote · ballots are secret"
+VOTES_SUMMARY = "{open} open · {eligible} members can vote"
 VOTES_PROPOSE = "+ Propose a vote"
 VOTES_HOW = "How voting works"
 VOTES_OPEN = "Open votes"
@@ -1358,34 +1366,25 @@ VOTES_PAST = "Past votes"
 VOTES_PAST_HINT = "Newest first · each row links to the decision log"
 VOTES_NONE_PAST = "No vote has closed yet."
 VOTES_NONE_PAST_FILTERED = "No past votes match this filter."
-VOTES_ALL_TYPES = "All types"
 VOTES_ALL_RESULTS = "All results"
 VOTES_FILTER = {"decided": "Decided", "undecided": "No decision", "cancelled": "Cancelled"}
 VOTES_FILTER_GO = "Filter"
 VOTES_FILTER_CLEAR = "Clear filter"
 VOTES_COL_CLOSED = "Closed"
 VOTES_COL_QUESTION = "Question"
-VOTES_COL_TYPE = "Type"
 VOTES_COL_RESULT = "Result"
 VOTES_COL_TURNOUT = "Turnout"
 VOTES_COL_LOG = "Log"
-VOTES_COL_VOTING = "Voting"
-VOTES_COL_COUNTS = "Counts"
+VOTES_COL_BALLOTS = "Kind"
 VOTES_BACK = "All votes"
 VOTES_NOT_CONFIGURED = "Voting isn't set up yet: an admin has to add the voting rules."
 
-VOTES_BALLOT_LIVE = "Secret ballot · live counts"
-VOTES_BALLOT_AFTER = "Secret ballot · counts after the close"
 VOTES_CLOSES = "Closes {when}"
+VOTES_OPEN_BALLOTS = "Open vote"
+VOTES_HIDDEN = "Secret vote"
+VOTE_KIND = {False: "open vote", True: "secret vote"}
 VOTES_PROPOSED_BY = "Proposed by {name} · {when}"
 VOTES_MESSAGE_PROPOSER = "Message {name} in Matrix"
-VOTES_ANONYMOUS = "an anonymous member"
-PROPOSAL_ANONYMOUS = "Proposer"
-PROPOSAL_ANONYMOUS_LABEL = "Propose anonymously"
-PROPOSAL_ANONYMOUS_HINT = (
-    "Your name isn't shown on the vote, in chat or in the decision log, and nobody can "
-    "message you about it. You can't change this later."
-)
 VOTES_YOUR_VOTE = "your vote"
 VOTES_ABSTAIN = "Abstain"
 VOTES_ABSTAINED = "{n} abstained (not counted) · % of {cast_text}"
@@ -1393,35 +1392,42 @@ VOTES_YOU_ABSTAINED = "you abstained"
 VOTES_TURNOUT = "Turnout"
 VOTES_OF_VOTED = "of {eligible} voted"
 VOTES_TURNOUT_OF = "{turnout} of {eligible}"
-VOTES_HIDDEN_HINT = (
-    "The counts are shown when the vote closes. Nobody ever sees who voted what, "
-    "not even the board or the admins."
-)
 VOTES_YOU_CHOSE = "You voted {label}."
-VOTES_ONLY_YOU = "Only you see this."
+VOTES_VOTED_FINAL = "You have voted."
+VOTES_HIDDEN_HINT = "Your vote carries no name, so nobody can look up your choice, not even you."
+VOTES_NO_BALLOT = "You have no ballot for this vote: who may vote is fixed when a vote opens."
+VOTES_WHO_CHOSE = "Who chose what"
+VOTES_NOBODY_YET = "Nobody has voted yet."
 VOTES_NOT_YET = "You haven't voted yet."
 VOTES_GIVE_UP = "If you don't vote by {when}, you give up your vote on this decision."
-VOTES_CHANGE_HINT = "One tap votes. You can change it until the vote closes."
-VOTES_ONLY_ACTIVE = "Only active members can vote."
+VOTES_CHANGE_HINT = (
+    "One tap votes. Everyone sees your choice, and you can change it until the vote closes."
+)
+VOTES_HIDDEN_TAP_HINT = "One tap votes. Nobody sees your choice, and it is final."
 VOTES_NOTE_NONE = "No votes cast yet."
 VOTES_NOTE_AHEAD = (
     "\u201c{label}\u201d is ahead with {ahead}. If it stays there, {label} is decided."
 )
 VOTES_NOTE_BEHIND = "No answer has {ahead} yet. If it stays that way, there is no decision."
 VOTES_CANCELLED = "Cancelled"
-VOTES_AMOUNT_UNKNOWN = "Amount unknown"
-VOTES_VOTED = "Your vote on \u201c{question}\u201d is in: {label}. Only you see your choice."
+VOTES_VOTED = (
+    "Your vote on \u201c{question}\u201d is in: {label}. Everyone can see it, and you can "
+    "change it until the vote closes."
+)
+VOTES_VOTED_HIDDEN = (
+    "Your vote on \u201c{question}\u201d is in. It is secret and final: nobody can see your choice."
+)
 VOTES_DEFAULT_OPTIONS = ("Yes", "No")
 # Votes close at 23:59 local time, so nobody has to vote at an odd hour.
 VOTES_TYPE_RUNS_ONE = "until the end of the next day"
 VOTES_TYPE_RUNS_N = "until the end of the day {n} days after it opens"
-VOTES_TYPE_RUNS_UNTIL = "until the end of {day}"
-VOTES_RUNS_UNTIL = "Voting runs until the end of {day}."
+VOTES_DAYS_UNTIL = "{day} ({n})"
+VOTES_DAYS_ONE = "1 day"
+VOTES_DAYS_N = "{n} days"
 PROPOSAL_DAY_CHANGED = (
     "The day changed since the form opened: voting now runs until the end of {day}. "
     "Publish again if that is right."
 )
-VOTES_COUNTS = {"live": "Live", "after_close": "After the close"}
 VOTES_RECORD = "Rules and record"
 VOTES_RULE_NO_QUORUM = "An answer {needs}. Abstentions don't count. No quorum."
 VOTES_RULE_QUORUM = (
@@ -1439,17 +1445,19 @@ VOTES_HOW_GIVE_UP = "Not voted when it closes: you gave up your vote on this dec
 VOTES_HOW_UNDECIDED = (
     "No answer over the required share, or a tie: no decision. It can be proposed again right away."
 )
-VOTES_HOW_BALLOTS = (
-    "Ballots are secret: the decision log records who voted, never what they chose. "
-    "Nobody sees who voted what, not even the board or the admins."
-)
 VOTES_HOW_ANYONE = (
     "Any member can propose a vote. The board or an admin can cancel one, with a reason "
     "that is logged."
 )
-VOTES_HOW_CONFIG = (
-    "The vote type sets the voting period. Admins set the rules in the configuration."
+VOTES_HOW_OPEN = (
+    "Open vote: everyone sees who chose what, and a vote can be changed until it closes."
 )
+VOTES_HOW_HIDDEN = (
+    "Secret vote: only the totals are seen. A vote carries no name, not even in the "
+    "database, and is final. The decision log records who voted, never what they chose."
+)
+VOTES_HOW_LENGTH = "A vote runs {runs}, unless the proposer chooses otherwise."
+VOTES_HOW_CONFIG = "Admins set these defaults in the configuration."
 
 PROPOSALS_TZ_NOTE = "Times are {tz} time."
 PROPOSAL_OPENED = "Your vote is published. Members can vote now."
@@ -1468,7 +1476,6 @@ PROPOSAL_FORM_INTRO = (
 PROPOSAL_DRAFT = "New proposal · draft"
 PROPOSAL_NOT_YET_PUBLISHED = "Nothing is published until you click Publish."
 PROPOSAL_FIELDS = {
-    "vote_type": ("Type", "The closing time follows from the type."),
     "question": (
         "Question",
         "Max {n} characters, e.g. \u201cOrder 3 m\u00b3 of firewood this week?\u201d",
@@ -1479,7 +1486,10 @@ PROPOSAL_FIELDS = {
         "The first two are needed; up to {n} more, e.g. \u201cWait until Monday\u201d. "
         "Abstain is always offered.",
     ),
-    "amount": ("Amount", "For {types}: an amount, or tick \u201cAmount unknown\u201d."),
+    "days": (
+        "Voting runs until",
+        "The end of that day, 23:59, so nobody has to vote at an odd hour.",
+    ),
     "required_share": (
         "Required share",
         "How many of the votes an answer needs. Abstentions don't count. The community's "
@@ -1488,9 +1498,15 @@ PROPOSAL_FIELDS = {
 }
 PROPOSAL_OPTION_N = "Option {n}"
 PROPOSAL_OPTION_OPTIONAL = "optional alternative"
-PROPOSAL_OR = "or"
-PROPOSAL_BALLOTS = "Ballots"
-PROPOSAL_BALLOTS_TEXT = "Secret: the log records who voted, never what they chose."
+PROPOSAL_BALLOTS = "Open or secret"
+PROPOSAL_OPEN = "Open:"
+PROPOSAL_OPEN_TEXT = "everyone sees who chose what, and a vote can be changed until it closes."
+PROPOSAL_HIDDEN = "Secret:"
+PROPOSAL_HIDDEN_TEXT = (
+    "only the totals are seen. A vote carries no name, not even in the database, and is final."
+)
+PROPOSAL_OPEN_OR_HIDDEN = "Choose an open or a secret vote."
+PROPOSAL_DAYS_NUMBER = "Choose the day voting runs until."
 PROPOSAL_PUBLISH = "Publish"
 
 

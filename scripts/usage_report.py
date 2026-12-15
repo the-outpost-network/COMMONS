@@ -44,8 +44,9 @@ EXIT_REFUSED = 2
 # Governance tables may not exist yet: the report then says so instead of
 # printing a 0 that reads like "nobody voted".
 HAS_TABLE = text("SELECT to_regclass(:name) IS NOT NULL")
-PROPOSALS = text("SELECT created_at FROM proposal")
-VOTES = text("SELECT user_id, channel, cast_at, superseded_at FROM vote")
+PROPOSALS = text("SELECT opens_at FROM proposal")
+# A vote has no name or time; its ballot says who voted and when.
+BALLOTS = text("SELECT user_id, cast_at FROM ballot WHERE cast_at IS NOT NULL")
 # community.DEMO_KEY, written by scripts/seed_demo.py. Spelled out so the report
 # also runs, through stdin, in an app image that predates the demo marker.
 IS_DEMO = text("SELECT EXISTS (SELECT 1 FROM config_kv WHERE key = 'demo_data')")
@@ -82,8 +83,7 @@ class Report:
     channels: dict[str, int]
     # None: the feature's tables aren't on this box.
     proposals: int | None
-    votes_current: int | None
-    votes_changed: int | None
+    votes: int | None
 
 
 def refusal(env: Mapping[str, str], database: str | None) -> str | None:
@@ -158,16 +158,16 @@ def collect(
     ]
     kept_rentals = [b for b in rentals if b.cancelled_at is None]
 
-    proposals = votes_current = votes_changed = None
+    proposals = vote_count = None
     votes = []
     if connection.execute(HAS_TABLE, {"name": "public.proposal"}).scalar_one():
-        proposals = sum(in_period(r.created_at) for r in connection.execute(PROPOSALS))
-    if connection.execute(HAS_TABLE, {"name": "public.vote"}).scalar_one():
-        votes = [r for r in connection.execute(VOTES).all() if in_period(r.cast_at)]
-        votes_current = sum(v.superseded_at is None for v in votes)
-        votes_changed = len(votes) - votes_current
+        proposals = sum(in_period(r.opens_at) for r in connection.execute(PROPOSALS))
+    if connection.execute(HAS_TABLE, {"name": "public.ballot"}).scalar_one():
+        votes = [r for r in connection.execute(BALLOTS).all() if in_period(r.cast_at)]
+        vote_count = len(votes)
 
-    actions = [*entries, *corrections, *kept_rentals, *votes]
+    channelled = [*entries, *corrections, *kept_rentals]
+    actions = [*channelled, *votes]
     moments = [
         *(r.created_at for r in [*entries, *corrections, *kept_rentals]),
         *(v.cast_at for v in votes),
@@ -217,10 +217,9 @@ def collect(
         member_accounts=len(accounts),
         categories=categories,
         rentables=rentables,
-        channels={ch: sum(a.channel == ch for a in actions) for ch in CHANNELS},
+        channels={ch: sum(a.channel == ch for a in channelled) for ch in CHANNELS},
         proposals=proposals,
-        votes_current=votes_current,
-        votes_changed=votes_changed,
+        votes=vote_count,
     )
 
 
@@ -274,8 +273,7 @@ def to_markdown(r: Report) -> str:
             ("Governance", "Count"),
             [
                 ("Proposals", _or_not_built(r.proposals)),
-                ("Votes (current)", _or_not_built(r.votes_current)),
-                ("Votes later changed", _or_not_built(r.votes_changed)),
+                ("Votes", _or_not_built(r.votes)),
             ],
         ),
         *_table(
@@ -316,8 +314,7 @@ def to_csv(r: Report) -> str:
     # Empty, not 0, when governance isn't on this box.
     for metric, value in (
         ("proposals", r.proposals),
-        ("votes_current", r.votes_current),
-        ("votes_changed", r.votes_changed),
+        ("votes", r.votes),
     ):
         rows.append(("governance", "", metric, "" if value is None else value))
     for channel, n in r.channels.items():

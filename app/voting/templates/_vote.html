@@ -1,14 +1,12 @@
 {#- One vote as a card (Votes tab, vote page, Board tab). `v` is a proposals.VoteView:
-    anonymous counts and turnout, and the signed-in member's own choice, never anyone else's.
+    counts and turnout, and the signed-in member's own choice in an open vote.
     `back` is where the one-tap vote returns to: list, detail or board. -#}
 {% macro vote_card(v, current, back) %}
 {% set p = v.p %}
 <article class="card vote" id="vote-{{ p.id }}" aria-labelledby="q-{{ p.id }}">
   <div class="row-between">
     <span class="actions">
-      <span class="pill type-{{ v.tint }}">{{ v.type_name }}</span>
-      <span class="pill outline">{{ en.VOTES_BALLOT_LIVE if p.results == "live" else en.VOTES_BALLOT_AFTER }}</span>
-      {% if v.amount %}<span class="pill outline">{{ v.amount }}</span>{% endif %}
+      <span class="pill {{ 'dark' if p.secret else 'outline' }}">{{ en.VOTES_HIDDEN if p.secret else en.VOTES_OPEN_BALLOTS }}</span>
       <span class="pill outline">{{ v.needs }}</span>
     </span>
     {% if p.status == "open" %}
@@ -19,7 +17,7 @@
   </div>
   <p class="q" id="q-{{ p.id }}">{% if back != "detail" %}<a href="/proposals/{{ p.id }}">{{ p.question }}</a>{% else %}{{ p.question }}{% endif %}</p>
   {% if p.why and back != "board" %}<p class="lead why">{{ p.why }}</p>{% endif %}
-  <span class="small muted">{{ en.VOTES_PROPOSED_BY.format(name=v.proposer, when=p.created_at | local) }}</span>
+  <span class="small muted">{{ en.VOTES_PROPOSED_BY.format(name=v.proposer, when=p.opens_at | local) }}</span>
   {% if v.proposer_chat %}<span class="actions"><a class="btn line sm" href="{{ v.proposer_chat }}">{{ en.VOTES_MESSAGE_PROPOSER.format(name=v.proposer) }}</a></span>{% endif %}
 
   <div class="vote-body">
@@ -40,18 +38,12 @@
         <div class="bar" aria-hidden="true"><div class="fill-{{ v.turnout_fill }}"></div></div>
         {% if v.note %}<span class="fs-14">{{ v.note }}</span>{% endif %}
       </div>
-    {% else %}
-      <div class="opts">
-        <span><b class="big">{{ v.turnout }}</b> <span class="muted">{{ en.VOTES_OF_VOTED.format(eligible=v.eligible) }}</span></span>
-        <div class="bar" aria-hidden="true"><div class="fill-{{ v.turnout_fill }}"></div></div>
-        {% if p.status == "open" %}<span class="small muted">{{ en.VOTES_HIDDEN_HINT }}</span>{% endif %}
+    {% endif %}
+    {% if p.status == "open" and p.secret %}
+      <div class="turnout fs-14">
+        {% if v.voted %}<span><b>{{ en.VOTES_VOTED_FINAL }}</b> {{ en.VOTES_HIDDEN_HINT }}</span>
+        {% else %}<span><b>{{ en.VOTES_NOT_YET }}</b> {{ en.VOTES_GIVE_UP.format(when=p.closes_at | local) }}</span>{% endif %}
       </div>
-      {% if p.status == "open" %}
-        <div class="turnout fs-14">
-          {% if v.mine_label %}<span><b>{{ en.VOTES_YOU_CHOSE.format(label=v.mine_label) }}</b> {{ en.VOTES_ONLY_YOU }}</span>
-          {% else %}<span><b>{{ en.VOTES_NOT_YET }}</b> {{ en.VOTES_GIVE_UP.format(when=p.closes_at | local) }}</span>{% endif %}
-        </div>
-      {% endif %}
     {% endif %}
   </div>
 
@@ -63,12 +55,12 @@
         <button class="btn {{ 'sel' if o.mine }}" type="submit" name="choice" value="{{ o.id }}" aria-pressed="{{ 'true' if o.mine else 'false' }}">{% if o.mine %}✓ {% endif %}{{ o.label }}</button>
       {% endfor %}
       <button class="btn line {{ 'sel' if v.abstained_mine }}" type="submit" name="choice" value="abstain" aria-pressed="{{ 'true' if v.abstained_mine else 'false' }}">{% if v.abstained_mine %}✓ {% endif %}{{ en.VOTES_ABSTAIN }}</button>
-      <span class="small muted">{{ en.VOTES_CHANGE_HINT }}</span>
+      <span class="small muted">{{ en.VOTES_HIDDEN_TAP_HINT if p.secret else en.VOTES_CHANGE_HINT }}</span>
     </form>
-  {% elif p.status == "open" %}
-    <span class="small muted">{{ en.VOTES_ONLY_ACTIVE }}</span>
+  {% elif p.status == "open" and not (p.secret and v.voted) %}
+    <span class="small muted">{{ en.VOTES_NO_BALLOT }}</span>
   {% elif v.mine_label %}
-    <span class="small">{{ en.VOTES_YOU_CHOSE.format(label=v.mine_label) }} {{ en.VOTES_ONLY_YOU }}</span>
+    <span class="small">{{ en.VOTES_YOU_CHOSE.format(label=v.mine_label) }}</span>
   {% endif %}
 </article>
 {% endmacro %}

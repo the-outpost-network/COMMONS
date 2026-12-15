@@ -1,8 +1,10 @@
 """Votes in chat: the vote tools (app/voting/chat.py) and the bot's vote messages.
 
-A ballot is accepted only in a direct chat with the bot, because in a group room the
+A vote is accepted only in a direct chat with the bot, because in a group room the
 message itself would reveal the choice. Voting goes through `governance.cast_vote`,
-exactly like the web, with channel `matrix`.
+exactly like the web, with channel `matrix`. Taps count only on open votes: the chat
+server keeps reactions unencrypted, so a tap on a secret vote would show the choice.
+A secret vote is answered in words, in the encrypted direct chat, or on the web.
 
 Vote messages are notifications, one per member, queued by governance in the same
 transaction as the change (app/notifications/outbox.py). The bot fetches them over
@@ -19,7 +21,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.base import community_room, decision_log
@@ -30,8 +32,8 @@ from app.notifications import feed
 from app.notifications.models import Notification
 from app.notifications.outbox import DROP, WAIT, Block, facts_text
 from app.voting import governance
-from app.voting.models import Proposal, Vote
-from app.voting.proposals import amount_text, needs_text
+from app.voting.models import Ballot, Proposal
+from app.voting.proposals import needs_text
 
 log = logging.getLogger("commons.vote_chat")
 
@@ -69,7 +71,7 @@ def open_votes(db: Session, now: datetime) -> list[Proposal]:
     return list(
         db.scalars(
             select(Proposal)
-            .where(Proposal.status == "open", Proposal.closes_at > now)
+            .where(governance.is_open(), Proposal.closes_at > now)
             .order_by(Proposal.closes_at, Proposal.id)
         )
     )
@@ -85,8 +87,6 @@ def _card(p: Proposal, tz: ZoneInfo) -> list[str]:
     lines = [en.VOTE_CHAT_TITLE.format(id=p.id, question=p.question)]
     if p.why:
         lines.append(p.why)
-    if (amount := amount_text(p)) is not None:
-        lines.append(en.VOTE_CHAT_AMOUNT.format(amount=amount))
     lines += [f"{KEYCAPS[i]} {o.label}" for i, o in enumerate(p.options)]
     lines.append(en.VOTE_CHAT_CLOSES.format(when=when_text(p.closes_at, tz)))
     return lines
@@ -94,11 +94,12 @@ def _card(p: Proposal, tz: ZoneInfo) -> list[str]:
 
 def recent_votes(db: Session, now: datetime) -> list[Proposal]:
     """Votes that ended lately, newest first: members still talk about them."""
+    ended = func.coalesce(Proposal.closed_at, Proposal.cancelled_at)
     return list(
         db.scalars(
             select(Proposal)
-            .where(Proposal.status != "open", Proposal.ended_at > now - RECENT)
-            .order_by(Proposal.ended_at.desc(), Proposal.id.desc())
+            .where(ended > now - RECENT)
+            .order_by(ended.desc(), Proposal.id.desc())
             .limit(MAX_RECENT)
         )
     )
@@ -109,9 +110,7 @@ def for_model(db: Session, p: Proposal, tz: ZoneInfo) -> str:
     parts = [en.VOTE_CHAT_TITLE.format(id=p.id, question=p.question)]
     if p.why:
         parts.append(en.VOTE_MSG_WHY.format(why=p.why))
-    if (amount := amount_text(p)) is not None:
-        parts.append(en.VOTE_CHAT_AMOUNT.format(amount=amount))
-    parts.append(en.VOTE_STATE_PROPOSER.format(name=_proposer(p)))
+    parts.append(en.VOTE_MSG_BY.format(name=_proposer(p), kind=en.VOTE_KIND[p.secret]))
     parts.append(en.VOTE_ROOM_OPTIONS.format(options=" / ".join(o.label for o in p.options)))
     parts.append(en.VOTE_MSG_NEEDS.format(needs=needs_text(p)))
     if p.status == "open":
@@ -135,15 +134,19 @@ def listing(db: Session, member: User, *, direct: bool, now: datetime, tz: ZoneI
     for p in votes[:MAX_LISTED]:
         lines = _card(p, tz)
         if direct:  # your own choice is shown to you, never in a shared room
-            mine = governance.current_vote(db, p, member)
-            lines.append(
-                en.VOTE_CHAT_NOT_VOTED
-                if mine is None
-                else en.VOTE_CHAT_YOURS.format(choice=_label(p, mine.option_id))
-            )
+            lines.append(_yours(db, p, member))
         blocks.append("\n".join(lines))
     footer = en.VOTE_CHAT_HOW if direct else en.VOTE_CHAT_DIRECT_ONLY
     return "\n\n".join([*blocks, footer])
+
+
+def _yours(db: Session, p: Proposal, member: User) -> str:
+    if not governance.has_voted(db, p, member):
+        return en.VOTE_CHAT_NOT_VOTED
+    if p.secret:
+        return en.VOTE_CHAT_VOTED_HIDDEN
+    mine = governance.current_vote(db, p, member)
+    return en.VOTE_CHAT_YOURS.format(choice=_label(p, mine.option_id if mine else None))
 
 
 def is_named(p: Proposal, words: str) -> bool:
@@ -208,6 +211,8 @@ def _record(
     db.refresh(p)
     if p.status != "open":
         return en.VOTE_CHAT_RECORDED_LAST.format(choice=label, question=question)
+    if p.secret:
+        return en.VOTE_CHAT_RECORDED_HIDDEN.format(choice=label, question=question)
     return en.VOTE_CHAT_RECORDED.format(choice=label, question=question, when=closes)
 
 
@@ -248,8 +253,6 @@ def cancel(
 
 
 def _proposer(p: Proposal) -> str:
-    if p.anonymous:
-        return en.VOTES_ANONYMOUS
     return p.creator.display_name or p.creator.matrix_user_id.removeprefix("@").split(":", 1)[0]
 
 
@@ -266,12 +269,9 @@ def _invitation(db: Session, n: Notification, p: Proposal, tz: ZoneInfo) -> list
     top: Block = [head, p.question]
     if n.kind == "vote.reminder":
         top.append(en.VOTE_CHAT_NOT_VOTED)
-    amount = amount_text(p)
-    type_name = governance.type_names(db).get(p.vote_type, p.vote_type)
     details: Block = [
         en.VOTE_MSG_WHY.format(why=p.why) if p.why else "",
-        en.VOTE_CHAT_AMOUNT.format(amount=amount) if amount is not None else "",
-        en.VOTE_MSG_BY.format(name=_proposer(p), type=type_name),
+        en.VOTE_MSG_BY.format(name=_proposer(p), kind=en.VOTE_KIND[p.secret]),
         en.VOTE_MSG_NEEDS.format(needs=needs_text(p)),
     ]
     options: Block = [
@@ -279,7 +279,10 @@ def _invitation(db: Session, n: Notification, p: Proposal, tz: ZoneInfo) -> list
         *(f"{KEYCAPS[i]} {o.label}" for i, o in enumerate(p.options)),
     ]
     closes: Block = [en.VOTE_CHAT_CLOSES.format(when=when_text(p.closes_at, tz))]
-    how = en.VOTE_CHAT_TAP.format(last=KEYCAPS[len(p.options) - 1], abstain=ABSTAIN_KEY)
+    if p.secret:
+        how = en.VOTE_CHAT_WRITE
+    else:
+        how = en.VOTE_CHAT_TAP.format(last=KEYCAPS[len(p.options) - 1], abstain=ABSTAIN_KEY)
     return [top, details, options, closes, [how]]
 
 
@@ -292,22 +295,24 @@ def _closed_entry(db: Session, p: Proposal) -> DecisionLog | None:
     )
 
 
-def _decision_unlogged(p: Proposal) -> str:
-    """Only for a close whose log entry can't be found: the result without its share."""
-    return en.decision_text(p.outcome or "", _label(p, p.outcome_option_id), "?")
+def _decision_unlogged(db: Session, p: Proposal) -> str:
+    """Only for a close whose log entry can't be found: counted again, without its share."""
+    counted = governance.result(db, p)
+    return en.decision_text(counted.outcome, _label(p, counted.option_id), "?")
 
 
 def decision(db: Session, p: Proposal) -> str:
     """A closed vote's result as signed in the decision log, in the words every place uses."""
     entry = _closed_entry(db, p)
-    return decision_of(entry.payload_json) if entry is not None else _decision_unlogged(p)
+    return decision_of(entry.payload_json) if entry is not None else _decision_unlogged(db, p)
 
 
 def _result(db: Session, p: Proposal) -> list[Block]:
     """The result as signed in the decision log."""
     entry = _closed_entry(db, p)
     data: dict[str, Any] = entry.payload_json if entry is not None else {}
-    head = en.VOTE_MSG_DECIDED if p.outcome == "decided" else en.VOTE_MSG_UNDECIDED
+    outcome = data.get("outcome") if entry is not None else governance.result(db, p).outcome
+    head = en.VOTE_MSG_DECIDED if outcome == "decided" else en.VOTE_MSG_UNDECIDED
     counts: Block = [f"{row['label']}: {row['votes']}" for row in data.get("tally", [])]
     if entry is not None:
         counts.append(
@@ -337,8 +342,10 @@ def _facts(db: Session, n: Notification, p: Proposal, tz: ZoneInfo) -> str:
 def _has_voted(db: Session, p: Proposal, user_id: int) -> bool:
     return (
         db.scalar(
-            select(Vote.id).where(
-                Vote.proposal_id == p.id, Vote.user_id == user_id, Vote.superseded_at.is_(None)
+            select(Ballot.id).where(
+                Ballot.proposal_id == p.id,
+                Ballot.user_id == user_id,
+                Ballot.cast_at.is_not(None),
             )
         )
         is not None
@@ -395,7 +402,7 @@ def vote_message(
         "facts": _facts(db, n, p, tz),
         "proposal_id": p.id,
         # Pre-react with these, and report the message so taps can be mapped.
-        "keys": tap_keys(p) if n.kind in TAPPABLE else [],
+        "keys": tap_keys(p) if n.kind in TAPPABLE and not p.secret else [],
     }
 
 
@@ -408,15 +415,12 @@ def tap_keys(p: Proposal) -> list[str]:
 
 def announcement(db: Session, p: Proposal, tz: ZoneInfo) -> str:
     """The room post for a new vote. It never takes ballots: those stay in direct chats."""
-    amount = amount_text(p)
-    type_name = governance.type_names(db).get(p.vote_type, p.vote_type)
     return facts_text(
         [
             [en.VOTE_ROOM_HEAD.format(id=p.id), p.question],
             [
                 en.VOTE_MSG_WHY.format(why=p.why) if p.why else "",
-                en.VOTE_CHAT_AMOUNT.format(amount=amount) if amount is not None else "",
-                en.VOTE_MSG_BY.format(name=_proposer(p), type=type_name),
+                en.VOTE_MSG_BY.format(name=_proposer(p), kind=en.VOTE_KIND[p.secret]),
                 en.VOTE_MSG_NEEDS.format(needs=needs_text(p)),
             ],
             [en.VOTE_ROOM_OPTIONS.format(options=" \u00b7 ".join(o.label for o in p.options))],
@@ -529,7 +533,9 @@ def tap(
     if message is None or message.details.get("room_id") != room_id:
         return None
     p = db.get(Proposal, message.subject_id)
-    choice = _choice_for_key(p, key) if p is not None else None
-    if p is None or choice is None:
+    if p is None or p.secret:  # a tap is stored unencrypted: never a secret ballot
+        return None
+    choice = _choice_for_key(p, key)
+    if choice is None:
         return None
     return _record(db, member, p, choice, signer, now, tz)

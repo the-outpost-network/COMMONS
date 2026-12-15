@@ -9,7 +9,7 @@ from __future__ import annotations
 import anyio
 import pytest
 from sqlalchemy import func, select
-from tests.conftest import INTERNAL_TOKEN, SERVER, VOTING, calls, says
+from tests.conftest import INTERNAL_TOKEN, SERVER, VOTING, calls, says, votes_cast
 
 from app.base import community_room, members
 from app.base.assistant import SlidingWindowLimit
@@ -17,7 +17,6 @@ from app.base.models import ConfigKV, DecisionLog, utcnow
 from app.notifications import feed as room_feed
 from app.notifications.models import Notification
 from app.voting import governance
-from app.voting.models import Vote
 from bot.feed import RoomFeed
 from bot.notify import Notifier
 
@@ -40,7 +39,7 @@ def people(db, log_signer):
 
 def open_vote(db, signer, member, **kw):
     p = governance.open_proposal(
-        db, member, "Buy a new pump?", ("Yes", "No"), vote_type_slug="rules",
+        db, member, "Buy a new pump?", ("Yes", "No"), days=3,
         signer=signer, channel="web", **kw,
     )  # fmt: skip
     db.commit()
@@ -81,9 +80,8 @@ def tap(client, sender, event, key, room="!dm:x"):
     return r.json()["reply"]
 
 
-def ballots(db):
-    db.expire_all()
-    return db.scalars(select(Vote).where(Vote.superseded_at.is_(None))).all()
+def ballots(db, member=None):
+    return votes_cast(db, member)
 
 
 # --- the room announcement ----------------------------------------------------------
@@ -97,17 +95,17 @@ def test_opening_announces_the_vote_in_the_room(db, log_signer, people):
     assert "Buy a new pump?" in text
     assert "Options: Yes · No" in text
     assert ONE not in text  # nothing to react to: ballots aren't taken in the room
-    assert "votes aren't taken here" in text
+    assert "Votes aren't taken here" in text
     assert "The decision will be posted here" in text
     assert "Closes " in text
-    assert "Ballots are secret" in text
+    assert "open vote" in text
     assert row["proposal_id"] == p.id
 
 
-def test_anonymous_proposer_stays_anonymous_in_the_room(db, log_signer, people):
-    open_vote(db, log_signer, people["anna"], anonymous=True)
+def test_the_room_says_when_a_vote_is_secret(db, log_signer, people):
+    open_vote(db, log_signer, people["anna"], secret=True)
     (row,) = feed(db, "proposal.opened")
-    assert "Anna" not in row["facts"]
+    assert "secret vote" in row["facts"]
 
 
 def test_the_announcement_is_remembered(client, db, log_signer, people):
@@ -192,8 +190,7 @@ def test_a_tap_in_your_own_direct_chat_is_your_ballot(client, db, log_signer, pe
     assert "No" in tap(client, BEN, "$ben", "2⃣")  # without the variation selector
     assert "Abstain" in tap(client, BEN, "$ben", SHRUG)
     (ballot,) = ballots(db)
-    assert (ballot.user_id, ballot.option_id, ballot.channel) == (people["ben"].id, None,
-                                                                   "matrix")  # fmt: skip
+    assert (ballot.user_id, ballot.option_id) == (people["ben"].id, None)
 
 
 @pytest.mark.parametrize(
@@ -243,22 +240,28 @@ def test_taps_after_the_close_are_refused(client, db, log_signer, people):
     assert ballots(db) == []
 
 
-def test_a_changed_tap_supersedes_and_is_logged_without_the_choice(client, db, log_signer, people):
+def test_a_changed_tap_replaces_the_vote(client, db, log_signer, people):
     p = open_vote(db, log_signer, people["anna"])
     remember(client, p.id, kind="direct", event="$ben", user=BEN)
     tap(client, BEN, "$ben", ONE)
     tap(client, BEN, "$ben", TWO)
-    db.expire_all()
-    rows = db.scalars(select(Vote).order_by(Vote.id)).all()
-    assert [r.superseded_at is None for r in rows] == [False, True]
-    assert rows[-1].option_id == p.options[1].id
+    assert [r.option_id for r in ballots(db)] == [p.options[1].id]
     kinds = db.scalars(
         select(DecisionLog.kind).where(DecisionLog.kind.in_(("vote.cast", "vote.changed")))
     ).all()
     assert kinds == ["vote.cast", "vote.changed"]
     entry = db.scalar(select(DecisionLog).where(DecisionLog.kind == "vote.changed"))
-    assert entry.payload_json["channel"] == "matrix"
-    assert "No" not in str(entry.payload_json)
+    assert (entry.payload_json["channel"], entry.payload_json["option_id"]) == (
+        "matrix",
+        p.options[1].id,
+    )
+
+
+def test_taps_never_count_in_a_secret_vote(client, db, log_signer, people):
+    p = open_vote(db, log_signer, people["anna"], secret=True)
+    remember(client, p.id, kind="direct", event="$ben", user=BEN)
+    assert tap(client, BEN, "$ben", ONE) is None
+    assert ballots(db) == []
 
 
 def test_taps_are_rate_limited_per_sender(app, client, db, log_signer, people):
@@ -289,7 +292,7 @@ def test_a_reply_to_the_vote_message_is_read_with_the_message(
     assert reply(client, "2", quoted=message).startswith("Recorded your vote: No")
     assert message in fake_model.seen[0][-1].content
     (ballot,) = ballots(db)
-    assert (ballot.option_id, ballot.channel) == (p.options[1].id, "matrix")
+    assert ballot.option_id == p.options[1].id
 
 
 def test_an_ended_vote_takes_no_ballot(client, db, fake_model, log_signer, people):

@@ -13,18 +13,24 @@ Verification, in order:
    under the entry's key.
 2. Every known anchor (a `seq` and hash posted to the community room) is in
    the chain unchanged.
-3. Tally replay. Ballots are secret: `vote.*` entries say who voted, never what
-   they chose, so single ballots can't be recounted. Per proposal the replay
-   checks that votes only come between its opening and its close or
-   cancellation, that a member's first vote is `vote.cast` and later ones
-   `vote.changed`, that the logged turnout matches the members who voted (a
-   member deactivated after voting may drop out of it), that the counts add
-   up, that the rules match the ones it opened with, and that `tally` over the
-   logged counts gives the logged outcome. A vote opened with one of the
-   `REQUIRED_SHARES` is recounted by that rule; one opened before them, with a
-   `threshold_pct`, by its number, as it was decided then. This catches a forged outcome and
-   invented or dropped voters, but not votes moved from one option to another:
-   that is the price of secret ballots.
+3. Tally replay. Per proposal the replay checks that votes only come between
+   its opening and its close or cancellation, that a member's first vote is
+   `vote.cast` and later ones `vote.changed`, that the counts add up, that the
+   rules match the ones it opened with, and that `tally` over the logged counts
+   gives the logged outcome. A vote opened with one of the `REQUIRED_SHARES` is
+   recounted by that rule; one opened before them, with a `threshold_pct`, by
+   its number, as it was decided then.
+
+   A vote opened with ballots (its opening says `secret` and lists the `voters`)
+   is checked exactly: only those voters vote, the logged turnout is the number
+   who did, and the eligible count is the number of ballots. In an open vote
+   each `vote.*` entry names the choice, so every count is recounted vote by
+   vote. In a secret vote it never does, and a secret vote can't be changed;
+   that catches a forged outcome and invented or dropped voters, but not votes
+   moved from one option to another: the price of secret ballots.
+
+   Votes opened before ballots logged no choice either. For them a member
+   deactivated after voting may drop out of the turnout, as it was counted then.
 """
 
 from __future__ import annotations
@@ -267,8 +273,12 @@ class _Vote:
     quorum_pct: Any
     required_share: str | None
     threshold_pct: Any
+    # With ballots: whether it is secret, and who may vote. None for older votes.
+    secret: bool | None = None
+    voters: frozenset[int] = frozenset()
     status: str = "open"
     voted: dict[int, int] = field(default_factory=dict)  # member id -> seq of last vote
+    chose: dict[int, int | None] = field(default_factory=dict)  # open votes: member -> option
 
 
 @dataclass(frozen=True)
@@ -366,7 +376,18 @@ def _opened(payload: Mapping[str, Any]) -> _Vote:
             raise _Bad("a vote has a required share or a threshold_pct, not both")
     elif _pct(payload.get("threshold_pct"), "threshold_pct") is None:
         raise _Bad("the required share is missing")
-    return _Vote(options, payload.get("quorum_pct"), rule, payload.get("threshold_pct"))
+    vote = _Vote(options, payload.get("quorum_pct"), rule, payload.get("threshold_pct"))
+    if "secret" in payload:
+        secret = payload["secret"]
+        if not isinstance(secret, bool):
+            raise _Bad("secret is not true or false")
+        if payload.get("ballots") != ("secret" if secret else "open"):
+            raise _Bad("the ballots are said to be open and secret at once")
+        voters = [_int(m, "a voter") for m in payload["voters"]]
+        if len(set(voters)) != len(voters):
+            raise _Bad("a voter is listed twice")
+        vote.secret, vote.voters = secret, frozenset(voters)
+    return vote
 
 
 def _ballot(kind: str, payload: Mapping[str, Any], actor: Any, vote: _Vote, seq: int) -> None:
@@ -377,6 +398,19 @@ def _ballot(kind: str, payload: Mapping[str, Any], actor: Any, vote: _Vote, seq:
         raise _Bad(f"member {member} has a second vote.cast (a change is vote.changed)")
     if kind == "vote.changed" and member not in vote.voted:
         raise _Bad(f"member {member} changes a vote they never cast")
+    if vote.secret is not None:
+        if member not in vote.voters:
+            raise _Bad(f"member {member} votes without a ballot")
+        if vote.secret:
+            if kind == "vote.changed":
+                raise _Bad(f"member {member} changes a secret vote, which is final")
+            if "option_id" in payload:
+                raise _Bad("a secret vote's entry names the choice")
+        else:
+            option = payload["option_id"]
+            if option is not None and _int(option, "option_id") not in vote.options:
+                raise _Bad(f"member {member} chose option {option}, which the vote didn't offer")
+            vote.chose[member] = option
     vote.voted[member] = seq
 
 
@@ -404,9 +438,21 @@ def _closed(payload: Mapping[str, Any], vote: _Vote, deactivated: Mapping[int, i
     if turnout != cast + abstained:
         raise _Bad(f"turnout is {turnout}, not cast plus abstained ({cast + abstained})")
     voters = len(vote.voted)
-    gone = sum(1 for m, at in vote.voted.items() if deactivated.get(m, 0) > at)
-    if not voters - gone <= turnout <= voters:
-        raise _Bad(f"turnout is {turnout}, but {voters} members voted in the log")
+    if vote.secret is None:
+        gone = sum(1 for m, at in vote.voted.items() if deactivated.get(m, 0) > at)
+        if not voters - gone <= turnout <= voters:
+            raise _Bad(f"turnout is {turnout}, but {voters} members voted in the log")
+    else:
+        if turnout != voters:
+            raise _Bad(f"turnout is {turnout}, but {voters} members voted in the log")
+        if eligible != len(vote.voters):
+            raise _Bad(f"eligible is {eligible}, but {len(vote.voters)} could vote")
+        if vote.secret is False:
+            chosen = list(vote.chose.values())
+            if abstained != chosen.count(None) or any(
+                counts[oid] != chosen.count(oid) for oid in counts
+            ):
+                raise _Bad("the counts differ from the votes in the log")
     if turnout > eligible:
         raise _Bad(f"turnout {turnout} is more than the {eligible} members who could vote")
     if payload["trigger"] == "all_voted" and turnout != eligible:

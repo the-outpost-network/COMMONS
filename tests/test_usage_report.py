@@ -174,13 +174,13 @@ def test_an_empty_box_reports_nothing_rather_than_failing(report_module, clean_d
 def without_governance(engine):
     """A box from before the votes migrations."""
     with engine.begin() as connection:
-        connection.exec_driver_sql("DROP TABLE vote, proposal_option, proposal CASCADE")
+        connection.exec_driver_sql("DROP TABLE vote, ballot, proposal_option, proposal CASCADE")
 
 
 def test_governance_is_not_shown_as_zero_before_it_exists(report_module, box):
     without_governance(box)
     r = report(report_module, box)
-    assert (r.proposals, r.votes_current, r.votes_changed) == (None, None, None)
+    assert (r.proposals, r.votes) == (None, None)
     assert "| Proposals | not on this box yet |" in report_module.to_markdown(r)
     rows = list(csv.DictReader(io.StringIO(report_module.to_csv(r))))
     assert next(x for x in rows if x["metric"] == "proposals")["value"] == ""
@@ -189,24 +189,20 @@ def test_governance_is_not_shown_as_zero_before_it_exists(report_module, box):
 def test_counts_proposals_and_votes_once_they_exist(report_module, box):
     without_governance(box)
     with box.begin() as connection:
-        connection.exec_driver_sql("CREATE TABLE proposal (id int, created_at timestamptz)")
-        connection.exec_driver_sql(
-            "CREATE TABLE vote (user_id int, channel text, cast_at timestamptz, "
-            "superseded_at timestamptz)"
-        )
+        connection.exec_driver_sql("CREATE TABLE proposal (id int, opens_at timestamptz)")
+        connection.exec_driver_sql("CREATE TABLE ballot (user_id int, cast_at timestamptz)")
         connection.exec_driver_sql("INSERT INTO proposal VALUES (1, '2026-11-15T09:00Z')")
         connection.exec_driver_sql(
-            "INSERT INTO vote SELECT id, 'matrix', '2026-11-15T09:00Z', '2026-11-15T10:00Z' "
+            "INSERT INTO ballot SELECT id, '2026-11-15T10:00Z' "
             "FROM \"user\" WHERE matrix_user_id = '@una:example.test'"
         )
         connection.exec_driver_sql(
-            "INSERT INTO vote SELECT id, 'matrix', '2026-11-15T10:00Z', NULL "
-            "FROM \"user\" WHERE matrix_user_id = '@una:example.test'"
+            'INSERT INTO ballot SELECT id, NULL FROM "user" WHERE matrix_user_id <> '
+            "'@una:example.test'"
         )
     r = report(report_module, box)
-    assert (r.proposals, r.votes_current, r.votes_changed) == (1, 1, 1)
+    assert (r.proposals, r.votes) == (1, 1)  # a ballot not yet cast is no vote
     assert r.active_members == 2  # Una voted
-    assert r.channels["matrix"] == 4
 
 
 @pytest.mark.parametrize("output", ["markdown", "csv"])

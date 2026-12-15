@@ -45,9 +45,9 @@ def people(db, log_signer, voting):
     return p
 
 
-def open_(db, signer, member, options=("Yes", "No")):
+def open_(db, signer, member, options=("Yes", "No"), secret=False):
     p = governance.open_proposal(
-        db, member, "Buy a pump?", options, vote_type_slug="rules", signer=signer, channel="web"
+        db, member, "Buy a pump?", options, days=3, signer=signer, channel="web", secret=secret
     )
     db.commit()
     return p
@@ -129,16 +129,78 @@ def test_a_forged_outcome_is_caught_although_it_is_signed(history, log_signer):
     assert "outcome" in result.reason
 
 
-def test_moved_counts_that_change_the_outcome_are_caught(history, log_signer):
-    def swap(entries):
-        i = index_of(entries, "proposal.closed")
-        tally = entries[i]["payload"]["tally"]
-        tally[0]["votes"], tally[1]["votes"] = tally[1]["votes"], tally[0]["votes"]
-        return i
+def swap(entries):
+    i = index_of(entries, "proposal.closed")
+    tally = entries[i]["payload"]["tally"]
+    tally[0]["votes"], tally[1]["votes"] = tally[1]["votes"], tally[0]["votes"]
+    return i
 
+
+def test_moved_counts_in_an_open_vote_are_caught_vote_by_vote(history, log_signer):
     result, _ = forge(history, log_signer, swap)
     assert not result.ok
+    assert "counts differ from the votes in the log" in result.reason
+
+
+@pytest.fixture
+def secret_history(db, log_signer, people):
+    p = open_(db, log_signer, people["nora"], ("Yes", "No", "Later"), secret=True)
+    for name, position in (("ada", 1), ("bo", 1), ("nora", 2)):
+        vote(db, log_signer, people[name], p, position)
+    close(db, log_signer, p)
+    return decision_log.load_entries(db), decision_log.public_keys(db)
+
+
+def test_a_secret_vote_logs_only_who_voted(secret_history):
+    entries, keys = secret_history
+    assert chain_verify.verify_chain(entries, keys).ok
+    opened = entries[index_of(entries, "proposal.opened")]["payload"]
+    assert (opened["secret"], opened["ballots"]) == (True, "secret")
+    for e in entries:
+        if e["kind"] == "vote.cast":
+            assert "option_id" not in e["payload"]
+
+
+def test_moved_counts_in_a_secret_vote_are_caught_when_they_change_the_outcome(
+    secret_history, log_signer
+):
+    result, _ = forge(secret_history, log_signer, swap)
+    assert not result.ok
     assert "outcome" in result.reason
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("changed", "secret vote, which is final"),
+        ("named", "names the choice"),
+        ("no_ballot", "without a ballot"),
+        ("both", "open and secret at once"),
+    ],
+)
+def test_secret_vote_records_that_do_not_add_up_are_caught(
+    secret_history, log_signer, change, reason
+):
+    def edit(entries):
+        i = index_of(entries, "vote.cast")
+        cast = entries[i]
+        if change == "changed":
+            entries.insert(i + 1, copy.deepcopy(cast) | {"kind": "vote.changed"})
+            return i + 1
+        if change == "named":
+            cast["payload"]["option_id"] = 1
+            return i
+        opened = index_of(entries, "proposal.opened")
+        if change == "no_ballot":
+            entries[opened]["payload"]["voters"].remove(cast["actor"])
+            return opened  # re-signed from here on; it fails at the vote
+        entries[opened]["payload"]["ballots"] = "open"
+        return opened
+
+    result, seq = forge(secret_history, log_signer, edit)
+    assert not result.ok
+    assert result.failed_seq >= seq
+    assert reason in result.reason
 
 
 def test_an_invented_voter_is_caught(history, log_signer):
@@ -292,19 +354,20 @@ def test_older_votes_are_recounted_by_their_own_number(db, log_signer, people, t
 ])  # fmt: skip
 def test_votes_by_a_rule_are_recounted_by_it(db, log_signer, people, rule, choices, outcome):
     p = governance.open_proposal(
-        db, people["nora"], "Paint it?", ("Yes", "No"), vote_type_slug="rules",
+        db, people["nora"], "Paint it?", ("Yes", "No"), days=3,
         signer=log_signer, channel="web", required_share=rule,
     )  # fmt: skip
     db.commit()
     for name, choice in zip(("ada", "bo", "ben"), choices, strict=True):
         vote(db, log_signer, people[name], p, choice)
     close(db, log_signer, p)
-    assert p.outcome == outcome
+    assert decision_log.load_entries(db)[-1]["payload"]["outcome"] == outcome
     check = decision_log.verify_db(db)
     assert (check.ok, check.tallies) == (True, 1)
 
 
-def test_a_member_deactivated_after_voting_drops_out_of_the_turnout(db, log_signer, people):
+def test_a_member_deactivated_after_voting_still_counts(db, log_signer, people):
+    """Who may vote is fixed when the vote opens; a cast ballot stays cast."""
     p = open_(db, log_signer, people["nora"])
     vote(db, log_signer, people["ada"], p, 1)
     vote(db, log_signer, people["ben"], p, 2)
@@ -312,7 +375,7 @@ def test_a_member_deactivated_after_voting_drops_out_of_the_turnout(db, log_sign
     db.commit()
     close(db, log_signer, p)
     closed = decision_log.load_entries(db)[-1]["payload"]
-    assert closed["turnout"] == 1
+    assert (closed["turnout"], closed["eligible"]) == (2, 4)
     assert decision_log.verify_db(db).ok
 
 

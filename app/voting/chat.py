@@ -4,10 +4,10 @@ Tools to see the votes, to vote, to draft a vote and open it once the member has
 the draft (app/voting/chat_proposal.py) and, for the board, to cancel one, always as
 the member who is writing and through `governance`, like the web.
 
-A ballot is only taken in a direct chat with COMMONS, because in a shared room the
+A vote is only taken in a direct chat with COMMONS, because in a shared room the
 message itself would show the choice. Its confirmation is the reply as code writes it,
 and it is left out of what the model reads later (`vote_chat.without_ballots`): how a
-member voted stays secret, also from the model.
+member voted is never kept in the chat history, in an open vote or a secret one.
 """
 
 from __future__ import annotations
@@ -39,8 +39,8 @@ and in a direct chat whether the member has voted."""
             return vote_chat.listing(db, member, direct=turn.direct, now=now, tz=tz)
 
         def vote(vote_number: int, choice: str) -> str:
-            """Record the member's own vote on an open vote. They can change it until the \
-vote closes.
+            """Record the member's own vote on a vote that is still running. In an open \
+vote they can change it until it closes; in a secret vote it is final.
 
             Args:
                 vote_number: The vote's number (#12).
@@ -50,15 +50,12 @@ vote closes.
                 return en.VOTE_CHAT_UNAVAILABLE
             return vote_chat.cast(db, member, vote_number, choice, signer=signer, now=now, tz=tz)
 
-        types = ", ".join(t.name for t in voting.types)
-
         def draft_vote(
             question: str,
             options: str = "",
-            vote_type: str = "",
             reason: str = "",
-            amount: float = 0,
-            anonymous: bool = False,
+            secret: bool = False,
+            days: int = 0,
         ) -> str:
             """Write down a new vote that puts a question to all members, who then choose \
 between the options. It is only a draft: show it to the member. Once they say yes, \
@@ -67,21 +64,21 @@ open_vote opens it.
             Args:
                 question: The question for everyone, as one short sentence.
                 options: The answers to choose from, separated by commas. Empty for Yes and No.
-                vote_type: The kind of vote, one of the community's vote types.
                 reason: Why, in the member's own words, if they gave a reason.
-                amount: The money it is about, if the member gave an amount.
-                anonymous: True if the member asked not to be named as the one who proposed it.
+                secret: True if the member asked for a secret vote, where nobody sees who \
+chose what. Otherwise it is an open vote, where everyone does.
+                days: How many days voting runs, if the member said. 0 for the default.
             """
             return chat_proposal.draft(
                 db,
                 member,
                 question=question,
                 options=[o.strip() for o in options.split(",") if o.strip()] or None,
-                vote_type=vote_type or None,
                 reason=reason or None,
-                amount=amount or None,
-                anonymous=anonymous,
+                secret=secret,
+                days=days or None,
                 now=now,
+                tz=tz,
             )
 
         def open_vote() -> str:
@@ -104,7 +101,6 @@ which every member is told.
             return vote_chat.cancel(db, member, vote_number, reason, signer=signer, now=now)
 
         draft = tool(draft_vote)
-        draft.description += " " + en.CHAT_PROPOSE_TYPES.format(types=types)
         found = [tool(votes)]
         if turn.direct:
             found.append(tool(vote, return_direct=True))

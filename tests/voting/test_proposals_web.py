@@ -1,4 +1,4 @@
-"""The Votes tab in the browser: propose, one-tap vote, secret ballots, results, log."""
+"""The Votes tab in the browser: propose, one-tap vote, open and secret votes, results, log."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
-from tests.conftest import SERVER, VOTING, sign_in
+from tests.conftest import SERVER, VOTING, sign_in, votes_cast
 
 from app.base import members, textfmt
 from app.base.models import ConfigKV, DecisionLog, User, utcnow
@@ -62,7 +62,8 @@ def people(app, client, fake_matrix, db, log_signer, voting):
 
 
 NEW = {
-    "vote_type": "rules",
+    "days": "3",
+    "ballots": "open",
     "question": "Raise the firewood alert to 8 baskets?",
     "why": "This week the alert at 5 came a day too late.",
     "option_1": "Yes",
@@ -97,7 +98,7 @@ def test_any_member_proposes_and_others_vote_with_one_tap(db, people):
     assert "This week the alert at 5 came a day too late." in page
     # Sign-in takes names from the Matrix profile; the fake one has none, so ids show.
     assert f"Proposed by @anna:{SERVER}" in page
-    assert "Secret ballot · live counts" in page
+    assert "Open vote" in page
     assert 'name="choice" value="abstain"' in page
 
     yes, no = option_ids(db, pid)
@@ -110,32 +111,29 @@ def test_any_member_proposes_and_others_vote_with_one_tap(db, people):
 
     assert ben.vote(pid, no).status_code == 303
     assert anna.vote(pid, "abstain").status_code == 303
-    db.expire_all()
-    current = db.scalars(select(Vote).where(Vote.superseded_at.is_(None))).all()
-    assert {(v.user_id, v.option_id, v.channel) for v in current} == {
-        (ben.member.id, no, "web"),
-        (anna.member.id, None, "web"),
-    }
-    assert db.query(Vote).count() == 3  # ben's first vote is kept, superseded
+    assert {(v.user_id, v.option_id) for v in votes_cast(db)} == {
+        (ben.member.id, no),
+        (anna.member.id, None),
+    }  # ben's first vote is replaced, without a history
     kinds = list(db.scalars(select(DecisionLog.kind).order_by(DecisionLog.seq)))
     assert kinds[-4:] == ["proposal.opened", "vote.cast", "vote.changed", "vote.cast"]
 
 
-def test_new_form_offers_the_types_and_yes_no(people):
+def test_new_form_offers_the_length_open_or_secret_and_yes_no(people):
     page = unescape(people["anna"].get("/proposals/new").text)
-    for name in ("Spending", "Rules", "Events"):
-        assert f">{name}</option>" in page
+    assert 'name="days"' in page
+    assert '<input type="radio" name="ballots" value="open" checked>' in page
+    assert 'name="ballots" value="secret"' in page
+    assert 'name="anonymous"' not in page
     assert page.count('name="option_') == 4  # 2 + extra_options
     assert 'name="option_1" value="Yes"' in page
     assert 'name="option_2" value="No"' in page
-    assert 'name="amount_unknown"' in page
     # The required share is one of four rules and starts at the community's default.
     assert 'name="required_share"' in page
     assert '<option value="more_than_half" selected>More than half</option>' in page
     for words in ("At least two thirds", "At least three quarters", "Everyone who votes"):
         assert f">{words}</option>" in page
     assert "default is more than half" in page
-    assert "duration_days" not in page  # the type sets the closing time
 
 
 @pytest.mark.parametrize(
@@ -146,11 +144,10 @@ def test_new_form_offers_the_types_and_yes_no(people):
         ({"question": "x" * 141}, "at most 140"),
         ({"option_2": "yes"}, "different"),
         ({"option_2": "Abstain"}, "always offered"),
-        ({"vote_type": "elections"}, "not one of the vote types"),
-        ({"amount": "100"}, "Rules votes have no amount"),
-        ({"vote_type": "spending"}, "give the amount"),
-        ({"vote_type": "spending", "amount": "lots"}, "must be a number"),
-        ({"vote_type": "spending", "amount": "5", "amount_unknown": "1"}, "not both"),
+        ({"ballots": "public"}, "Choose an open or a secret vote."),
+        ({"days": "31"}, "Choose the day voting runs until."),
+        ({"days": "0"}, "Choose the day voting runs until."),
+        ({"days": "x"}, "Choose the day voting runs until."),
         ({"required_share": "66.67"}, "the required share must be one of"),
     ],
 )
@@ -201,25 +198,15 @@ def test_shares_are_rounded_to_the_nearest(n, of, text):
     assert proposals.share_text(n, of) == text
 
 
-def test_spending_votes_show_their_amount(db, people):
-    anna = people["anna"]
-    priced = open_via_web(anna, vote_type="spending", question="Buy a chainsaw?", amount="6,500")
-    unknown = open_via_web(anna, vote_type="spending", question="Order wood?", amount_unknown="1")
-    assert "6,500 SEK" in anna.get(f"/proposals/{priced}").text
-    assert "Amount unknown" in anna.get(f"/proposals/{unknown}").text
-    p = db.get(Proposal, priced)
-    assert (p.vote_type, str(p.amount), p.currency) == ("spending", "6500.00", "SEK")
-
-
 def test_overlong_fields_are_refused(db, people):
     r = people["anna"].post("/proposals", {**NEW, "question": "x" * 5000})
     assert r.status_code == 400
     assert db.scalar(select(Proposal.id)) is None
 
 
-def test_closing_time_is_set_by_the_type_and_shown_in_local_time(db, people):
+def test_closing_time_is_chosen_and_shown_in_local_time(db, people):
     now = utcnow()
-    pid = open_via_web(people["anna"], vote_type="events", question="Host the choir?")
+    pid = open_via_web(people["anna"], days="2", question="Host the choir?")
     p = db.get(Proposal, pid)
     assert timedelta(days=2) <= p.closes_at - now <= timedelta(days=3)
     local = p.closes_at.astimezone(ZoneInfo("Europe/Stockholm")).strftime("%d.%m.%y %H:%M")
@@ -230,46 +217,44 @@ def test_closing_time_is_set_by_the_type_and_shown_in_local_time(db, people):
     assert "Europe/Stockholm time" in page
 
 
-# --- secret ballots --------------------------------------------------------------
+# --- open and secret votes --------------------------------------------------------
 
 
-def test_nobody_sees_who_voted_what(db, people):
+def test_an_open_vote_shows_who_chose_what(db, people):
     board, anna, ben = people["board"], people["anna"], people["ben"]
     pid = open_via_web(board)
     yes, _ = option_ids(db, pid)
+    assert "Nobody has voted yet." in ben.get(f"/proposals/{pid}").text
     anna.vote(pid, yes)
-    for who in (board, ben):  # not even the board
-        for url in (f"/proposals/{pid}", "/proposals", "/"):
-            page = who.get(url).text
-            assert "@anna" not in page, url
-    page = unescape(board.get(f"/proposals/{pid}").text)
-    assert "<b>1</b> · 100 %" in page  # anonymous counts
-    assert "You haven't voted yet" not in page  # live type: no reminder box
-    assert "your vote" not in page
+    page = unescape(ben.get(f"/proposals/{pid}").text)
+    assert "Who chose what" in page
+    assert f"@anna:{SERVER}: Yes" in page
+    assert "<b>1</b> · 100 %" in page
+    assert "Everyone sees your choice, and you can change it" in page
     mine = unescape(anna.get(f"/proposals/{pid}").text)
     assert "Yes</b> · your vote" in mine
 
 
-def test_after_close_types_show_only_turnout_while_open(db, people, log_signer):
+def test_nobody_sees_who_voted_what_in_a_secret_vote(db, people):
     board, anna, ben = people["board"], people["anna"], people["ben"]
-    pid = open_via_web(board, vote_type="events", question="Host the choir weekend?")
-    yes, _ = option_ids(db, pid)
-    anna.vote(pid, yes)
-    page = unescape(ben.get(f"/proposals/{pid}").text)
-    assert "Secret ballot · counts after the close" in page
-    assert '<b class="big">1</b>' in page
-    assert " · 100 %" not in page
-    assert "abstained (not counted)" not in page
-    assert "The counts are shown when the vote closes." in page
-    assert "You haven't voted yet." in page
-    assert "You voted Yes." in unescape(anna.get(f"/proposals/{pid}").text)
-    assert "You voted Yes." not in page
-    # Closed: the counts from the log are shown.
-    governance.close_if_due(db, pid, signer=log_signer, now=utcnow() + timedelta(days=5))
-    db.commit()
-    page = unescape(ben.get(f"/proposals/{pid}").text)
-    assert "<b>1</b> · 100 %" in page
-    assert "Decided: Yes · 100 %" in page
+    pid = open_via_web(board, ballots="secret", question="Secret one?")
+    assert db.get(Proposal, pid).secret
+    yes, no = option_ids(db, pid)
+    r = anna.vote(pid, yes)
+    assert "It is secret and final" in unescape(anna.get(r.headers["location"]).text)
+    for who in (board, ben, anna):  # not even the board, not even herself
+        for url in (f"/proposals/{pid}", "/proposals", "/"):
+            page = unescape(who.get(url).text)
+            assert f"@anna:{SERVER}: " not in page, url
+            assert "· your vote" not in page, url
+            assert "Who chose what" not in page, url
+    page = unescape(anna.get(f"/proposals/{pid}").text)
+    assert "Secret vote" in page
+    assert "You have voted." in page
+    assert f'action="/proposals/{pid}/vote"' not in page  # final
+    assert anna.vote(pid, no).status_code == 400
+    (vote,) = votes_cast(db)
+    assert (vote.user_id, vote.option_id) == (None, yes)
 
 
 def test_log_page_lists_the_vote_but_no_ballots(db, people):
@@ -295,7 +280,7 @@ def test_last_vote_closes_and_shows_the_result(db, people):
     assert "Decided: Yes · 100 %" in page
     assert "1 abstained (not counted)" in page
     assert f'action="/proposals/{pid}/vote"' not in page
-    assert "You voted Yes. Only you see this." in page
+    assert "You voted Yes." in page
     r = anna.vote(pid, no)
     assert r.status_code == 400
     assert "votes are no longer taken" in r.text
@@ -360,18 +345,14 @@ def test_one_vote_cast_is_singular(db, people):
 STOCKHOLM = ZoneInfo("Europe/Stockholm")
 
 
-def test_the_form_shows_the_day_each_type_closes(people):
+def test_the_form_shows_the_day_each_length_closes(people):
     page = unescape(people["anna"].get("/proposals/new").text)
     now = utcnow()
-    for t in VOTING["types"]:
-        closes = governance.closing_time(now, t["duration_days"], STOCKHOLM)
-        day = proposals.day_text(closes, STOCKHOLM, now)
-        assert f'data-text="Voting runs until the end of {day}."' in page
-        assert f"{t['name']}: until the end of {day}" in page
-    spending = governance.closing_time(now, 1, STOCKHOLM)  # the first type is chosen
-    shown = f"Voting runs until the end of {proposals.day_text(spending, STOCKHOLM, now)}."
-    assert f'aria-live="polite">{shown}</span>' in page
-    assert "1 day" not in page
+    for n in (1, 2, 30):
+        day = proposals.day_text(governance.closing_time(now, n, STOCKHOLM), STOCKHOLM, now)
+        length = "1 day" if n == 1 else f"{n} days"
+        selected = " selected" if n == VOTING["duration_days"] else ""
+        assert f'<option value="{n}" {selected.strip()}>{day} ({length})</option>' in page
 
 
 def test_a_day_text_names_the_weekday_and_the_year_only_when_needed():
@@ -395,28 +376,26 @@ def test_after_midnight_the_proposer_sees_the_new_closing_day_first(db, people):
     assert anna.post("/proposals", {**NEW, "shown_on": today}).status_code == 303
 
 
-def test_the_types_say_how_long_voting_really_runs(people):
+def test_the_default_length_says_how_long_voting_really_runs(people):
     page = unescape(people["anna"].get("/proposals").text)
-    assert "until the end of the next day" in page  # spending
-    assert "until the end of the day 3 days after it opens" in page  # rules
-    assert "1 day" not in page
+    assert "A vote runs until the end of the day 2 days after it opens" in page
 
 
 def test_a_late_close_shows_when_voting_ended(db, people, log_signer):
     anna = people["anna"]
     p = governance.open_proposal(
-        db, anna.member, "Late close?", ("Yes", "No"), vote_type_slug="spending",
-        signer=log_signer, channel="web", now=utcnow() - timedelta(days=4), amount_unknown=True,
+        db, anna.member, "Late close?", ("Yes", "No"), days=1,
+        signer=log_signer, channel="web", now=utcnow() - timedelta(days=4),
     )  # fmt: skip
     db.commit()
     # COMMONS wasn't running at 23:59 and records the close 23 minutes later.
     governance.close_if_due(db, p.id, signer=log_signer, now=p.closes_at + timedelta(minutes=23))
     db.commit()
-    assert p.ended_at > p.closes_at
-    assert p.voting_ended_at == p.closes_at
+    assert p.closed_at == p.closes_at  # when voting ended, not when it was recorded
     page = unescape(anna.get("/proposals").text)
     assert textfmt.web_time(p.closes_at, STOCKHOLM) in page
-    assert textfmt.web_time(p.ended_at, STOCKHOLM) not in page
+    late = p.closes_at + timedelta(minutes=23)
+    assert textfmt.web_time(late, STOCKHOLM) not in page
 
 
 def test_when_everyone_voted_early_that_time_shows(db, people):
@@ -426,18 +405,21 @@ def test_when_everyone_voted_early_that_time_shows(db, people):
         who.vote(pid, yes)
     db.expire_all()
     p = db.get(Proposal, pid)
-    assert p.ended_at < p.closes_at
-    assert p.voting_ended_at == p.ended_at
+    assert p.closed_at < p.closes_at
 
 
 def test_past_votes_filter_and_link_to_the_log(db, people, log_signer):
     anna = people["anna"]
     old = utcnow() - timedelta(days=10)
-    for question, vote_type in (("Old rule?", "rules"), ("Old party?", "events")):
+    for question, voters in (("Old rule?", people.values()), ("Old party?", ())):
         p = governance.open_proposal(
-            db, anna.member, question, ("Yes", "No"), vote_type_slug=vote_type,
+            db, anna.member, question, ("Yes", "No"), days=1,
             signer=log_signer, channel="web", now=old,
         )  # fmt: skip
+        db.commit()
+        for who in voters:
+            governance.cast_vote(db, who.member, p.id, p.options[0].id, signer=log_signer,
+                                 channel="web", now=old)  # fmt: skip
         db.commit()
         governance.close_if_due(db, p.id, signer=log_signer)
         db.commit()
@@ -449,11 +431,11 @@ def test_past_votes_filter_and_link_to_the_log(db, people, log_signer):
         select(DecisionLog.seq).where(DecisionLog.kind == "proposal.closed").limit(1)
     )
     assert f'href="/log?before={closed_seq + 1}#entry-{closed_seq}"' in page
-    filtered = anna.get("/proposals?type=events&outcome=undecided").text
+    filtered = anna.get("/proposals?outcome=undecided").text
     past = filtered[filtered.index("Past votes") :]
     assert "Old party?" in past
     assert "Old rule?" not in past
-    none = anna.get("/proposals?outcome=decided").text
+    none = anna.get("/proposals?outcome=cancelled").text
     assert "No past votes match this filter." in none
 
 
@@ -520,8 +502,8 @@ def test_member_cannot_cancel(db, people):
 def test_board_tab_shows_the_open_vote_closing_first(db, people):
     anna = people["anna"]
     assert "No open votes." in anna.get("/").text
-    later = open_via_web(anna, question="Later one?")  # rules: 3 days
-    sooner = open_via_web(anna, vote_type="spending", question="Sooner one?", amount="800")
+    later = open_via_web(anna, question="Later one?")  # 3 days
+    sooner = open_via_web(anna, days="1", question="Sooner one?")
     page = anna.get("/").text
     assert "Sooner one?" in page
     assert "Later one?" not in page
@@ -571,28 +553,9 @@ def test_message_the_proposer_link(db, log_signer, people):
     assert link not in ben.get(f"/proposals/{pid}").text  # only while the vote is open
 
 
-def test_anonymous_proposer_is_not_shown_anywhere(db, people):
-    anna, ben = people["anna"], people["ben"]
-    assert 'name="anonymous"' in anna.get("/proposals/new").text
-    pid = open_via_web(anna, anonymous="1")
-    p = db.get(Proposal, pid)
-    assert p.anonymous
-    assert p.created_by == anna.member.id  # still attributed in the database
-    for url in (f"/proposals/{pid}", "/proposals", "/"):
-        page = ben.get(url).text
-        assert "Proposed by an anonymous member" in page
-        assert "Anna" not in page
-        assert "action=chat" not in page
-    entry = db.scalar(select(DecisionLog).where(DecisionLog.kind == "proposal.opened"))
-    assert entry.actor_user_id is None
-    assert entry.payload_json["anonymous"] is True
-    assert "anna" not in str(entry.payload_json).lower()
-    assert "Anna" not in ben.get("/log").text
-
-
-def test_anonymous_choice_is_fixed_by_the_database(db, people):
+def test_open_or_secret_is_fixed_by_the_database(db, people):
     p = db.get(Proposal, open_via_web(people["anna"]))
-    p.anonymous = True
+    p.secret = True
     with pytest.raises(DBAPIError, match="fixed once it is opened"):
         db.commit()
     db.rollback()

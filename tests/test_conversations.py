@@ -113,7 +113,7 @@ def world(db, log_signer):
         channel="web",
     )  # fmt: skip
     vote = governance.open_proposal(
-        db, people["Sarah"], "Should we buy another van?", ("Yes", "No"), vote_type_slug="rules",
+        db, people["Sarah"], "Should we buy another van?", ("Yes", "No"), days=3,
         signer=log_signer, channel="web", why="More capacity needed. Amount: 40,000 SEK",
     )  # fmt: skip
     # Where to sleep: the guest room's two single beds, the meadow, the bell tent;
@@ -185,10 +185,8 @@ def test_conversation(db, settings, log_signer, world, case):
     if case.get("draft") == "vote":
         # The vote COMMONS wrote down in the chat's last message, waiting for the yes.
         adrian = members.get_by_matrix_id(db, f"@adrian:{SERVER}")
-        plain = next(t["slug"] for t in VOTING["types"] if not t.get("amount"))
         details = {"question": "Should we paint the barn red?", "options": ["Yes", "No"],
-                   "vote_type": plain, "why": "", "amount": None, "amount_unknown": False,
-                   "anonymous": False}  # fmt: skip
+                   "why": "", "secret": False, "days": None}  # fmt: skip
         drafts.save(db, adrian, "vote", details, utcnow() - timedelta(minutes=1))
         db.commit()
 

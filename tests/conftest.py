@@ -46,15 +46,9 @@ ADMIN_SECRET = "admin-client-test-secret"
 VOTING = {
     "quorum_pct": None,
     "required_share": "more_than_half",
+    "duration_days": 2,
     "extra_options": 2,
-    "currency": "SEK",
-    "types": [
-        {"slug": "spending", "name": "Spending", "duration_days": 1, "results": "live",
-         "amount": True},
-        {"slug": "rules", "name": "Rules", "duration_days": 3, "results": "live"},
-        {"slug": "events", "name": "Events", "duration_days": 2, "results": "after_close"},
-    ],
-}  # fmt: skip
+}
 
 
 @dataclass
@@ -605,3 +599,18 @@ def room_lines(db, kind: str | None = None) -> list[str]:
     if kind is not None:
         q = q.where(Notification.kind == kind)
     return [n.details["facts"] for n in db.scalars(q)]
+
+
+def votes_cast(db, member=None) -> list:
+    """Each vote as (user_id, option_id); user_id is None for a secret vote."""
+    from sqlalchemy import select
+
+    from app.voting.models import Ballot, Vote
+
+    query = select(Ballot.user_id, Vote.option_id, Vote.proposal_id).outerjoin(
+        Ballot, Vote.ballot_id == Ballot.id
+    )
+    if member is not None:
+        query = query.where(Ballot.user_id == member.id)
+    db.expire_all()
+    return list(db.execute(query.order_by(Vote.proposal_id)).all())
