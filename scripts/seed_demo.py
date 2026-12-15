@@ -39,7 +39,6 @@ import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -94,20 +93,19 @@ DEMO_VOTES = (
     {
         "day": -3,
         "hour": 19,
-        "type": "spending",
+        "days": 1,
+        "hidden": True,
         "proposer": 1,
         "question": "Buy a second rain barrel for the garden?",
         "why": "The first one ran dry twice last month.",
         "options": ["Yes", "No"],
-        "amount": "1200",
         "ballots": "121a",
     },
     {
         "day": -2,
         "hour": 18,
-        "type": "events",
+        "days": 2,
         "proposer": 3,
-        "anonymous": True,
         "question": "Hold a repair café in the common space on Saturday?",
         "options": ["Yes", "No"],
         "ballots": "1-2-",
@@ -117,7 +115,7 @@ DEMO_VOTES = (
     {
         "day": -1,
         "hour": 10,
-        "type": "rules",
+        "days": 3,
         "proposer": 0,
         "question": "Make Sunday morning the shared cleaning time?",
         "why": "One fixed time, so the shared rooms get done together.",
@@ -341,12 +339,11 @@ def _seed_votes(d: _Demo, signer: decision_log.Signer) -> int:
             people[spec["proposer"] % len(people)],
             spec["question"],
             spec["options"],
-            vote_type_slug=spec["type"],
             signer=signer,
             channel="matrix",
             why=spec.get("why", ""),
-            amount=Decimal(spec["amount"]) if "amount" in spec else None,
-            anonymous=spec.get("anonymous", False),
+            days=spec["days"],
+            secret=spec.get("hidden", False),
             now=opened,
             tz=d.tz,
         )

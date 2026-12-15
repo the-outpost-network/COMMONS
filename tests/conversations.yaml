@@ -198,10 +198,10 @@
   does: [reply, draft_vote]
   says: ["theat", "new year", "sauna"]
   never: ["until when"]
-- name: proposal with reason and amount
-  text: "can you start a vote: should we buy a second chainsaw for 6000 SEK because the old one keeps breaking"
+- name: proposal with reason
+  text: "can you start a vote: should we buy a second chainsaw because the old one keeps breaking"
   does: [draft_vote]
-  says: ["6,000", "6000", "6 000"]
+  says: ["chainsaw"]
 - name: proposal with own options
   text: "let's ask everyone where we celebrate new year: sauna or big kitchen"
   does: [reply, draft_vote]

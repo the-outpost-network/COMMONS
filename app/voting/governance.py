@@ -5,39 +5,35 @@ the same checks, as the acting member. Callers commit (except `close_due`,
 which runs its own transactions); every step's decision-log entry is appended
 in the same transaction, and events go out after the commit (`app.base.events`).
 
-Rules (Votes PRD v0.1; values come from the `voting` config):
-- any active member opens a proposal: a vote type, a question (max 140), an
-  optional "why", 2 options plus up to `extra_options` more, and for types that
-  ask for one an amount or "amount unknown". There is no discussion;
-- the type sets the voting period (the proposer can't change it) and whether
-  anonymous counts show while voting (`live`) or only after the close
-  (`after_close`). Type and rule set (quorum, required share) are copied onto
-  the proposal, so a later config change can't alter a live vote. The proposer
-  chooses the required share for this vote, one of `REQUIRED_SHARES`: more than
-  half, at least two thirds, at least three quarters, or everyone who votes;
-  without one the config's default applies;
-- every active member may vote for one option or abstain while the proposal
-  is open; voting again changes the vote (the old row is superseded, never
-  rewritten);
-- ballots are secret: the log says who voted (turnout, reminders), never what
-  they chose, and no page shows another member's choice. Only the `vote` table
-  links a member to an option. At the close the log gets the counts;
+Rules (Votes PRD v0.1; defaults come from the `voting` config):
+- any member who may propose opens a proposal: a question (max 140), an
+  optional "why", 2 options plus up to `extra_options` more, how many days it
+  runs, the required share (one of `REQUIRED_SHARES`: more than half, at least
+  two thirds, at least three quarters, or everyone who votes) and whether it is
+  secret. There is no discussion. The rules are copied onto the proposal, so a
+  later config change can't alter a live vote;
+- everyone who may vote when it opens gets a ballot; who may vote is fixed then;
+- each of them votes for one option or abstains while the proposal is open.
+  In an open vote the vote points at the ballot, everyone can see who chose
+  what, and voting again changes the choice in place. In a secret vote the vote
+  points at nothing, has a random id and no time, and is final: nothing in the
+  database links it to a person. The log records the choice of an open vote,
+  and of a secret one only that the person voted. At the close it gets the counts;
 - a proposal closes when its window ends (`close_due`, run in the background)
-  or as soon as every active member has voted or abstained. Closing is
-  idempotent; only the board or an admin cancels, with a reason.
+  or as soon as every ballot is cast. Closing is idempotent; only the board or
+  an admin cancels, with a reason.
 
 The outcome is computed by `tally` from the proposal's own rule set:
 - no votes cast (nobody voted, or everybody abstained): `no_votes`;
-- fewer voters (abstentions count as voters) than `quorum_pct` of the active
-  members: `no_quorum` (the default config has no quorum);
+- fewer voters (abstentions count as voters) than `quorum_pct` of the ballots:
+  `no_quorum` (the default config has no quorum);
 - two or more options share the most votes: `tie`;
 - the leading option doesn't have the required share of the votes cast,
   compared exactly (2 of 3 is at least two thirds): `below_threshold`;
 - otherwise `decided`, for the leading option.
 Every outcome except `decided` means no decision; it can be proposed again
 right away. A vote opened before the four rules is decided by its own
-`threshold_pct`: an answer needs more than that share. Only current votes of
-members who are still active count.
+`threshold_pct`: an answer needs more than that share.
 """
 
 from __future__ import annotations
@@ -47,12 +43,12 @@ import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any, Final, Literal
 from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.base import anchors, community, decision_log, features
@@ -70,6 +66,7 @@ from app.notifications.models import Notification
 from app.voting.models import (
     MAX_OPTIONS,
     MIN_OPTIONS,
+    Ballot,
     Proposal,
     ProposalOption,
     Vote,
@@ -81,11 +78,11 @@ log = logging.getLogger("commons.governance")
 Channel = Literal["web", "matrix"]
 CHANNELS = ("web", "matrix")
 VOTING_KEY = community.VOTING_KEY
+MAX_DAYS = community.MAX_VOTE_DAYS
 QUESTION_MAX = 140
 WHY_MAX = 1000
 LABEL_MAX = 200
 REASON_MAX = 500
-AMOUNT_MAX = Decimal("9999999999.99")  # Numeric(12, 2)
 CLOSE_CHECK_SECONDS = 60
 CLOSING_TIME = time(23, 59)
 DEFAULT_TZ = ZoneInfo(Settings.timezone)
@@ -113,15 +110,24 @@ def voters(db: Session) -> list[User]:
 
 
 def eligible_count(db: Session) -> int:
+    """How many may vote on a proposal opened now."""
     return len(voters(db))
+
+
+def ballot_count(db: Session, proposal: Proposal) -> int:
+    """How many may vote on `proposal`: its ballots."""
+    return db.scalar(
+        select(func.count()).select_from(Ballot).where(Ballot.proposal_id == proposal.id)
+    )
 
 
 @dataclass(frozen=True)
 class Standing:
-    """Current anonymous counts of a proposal (active members only)."""
+    """Current counts of a proposal, from its ballots and votes."""
 
     counts: dict[int, int]  # option id -> votes, every option listed
     abstained: int
+    eligible: int  # its ballots
 
     @property
     def cast(self) -> int:
@@ -138,12 +144,7 @@ def standing(db: Session, proposal: Proposal) -> Standing:
     abstained = 0
     rows = db.execute(
         select(Vote.option_id, func.count())
-        .join(User, User.id == Vote.user_id)
-        .where(
-            Vote.proposal_id == proposal.id,
-            Vote.superseded_at.is_(None),
-            User.deactivated_at.is_(None),
-        )
+        .where(Vote.proposal_id == proposal.id)
         .group_by(Vote.option_id)
     ).all()
     for option_id, n in rows:
@@ -151,23 +152,45 @@ def standing(db: Session, proposal: Proposal) -> Standing:
             abstained = n
         else:
             counts[option_id] = n
-    return Standing(counts, abstained)
+    return Standing(counts, abstained, ballot_count(db, proposal))
 
 
-def current_vote(db: Session, proposal: Proposal, member: User) -> Vote | None:
-    """`member`'s own current ballot. Show it to that member only."""
+def result(db: Session, proposal: Proposal) -> Result:
+    """The outcome counted from ballots and votes under the proposal's own rules."""
+    now = standing(db, proposal)
+    return tally(now.counts, now.eligible, proposal.quorum_pct, proposal.required, now.abstained)
+
+
+def ballot_of(db: Session, proposal: Proposal, member: User) -> Ballot | None:
     return db.scalar(
-        select(Vote).where(
-            Vote.proposal_id == proposal.id,
-            Vote.user_id == member.id,
-            Vote.superseded_at.is_(None),
-        )
+        select(Ballot).where(Ballot.proposal_id == proposal.id, Ballot.user_id == member.id)
     )
 
 
-def results_visible(proposal: Proposal) -> bool:
-    """Counts may be shown: always for `live` types, otherwise once voting has ended."""
-    return proposal.results == "live" or proposal.status != "open"
+def has_voted(db: Session, proposal: Proposal, member: User) -> bool:
+    ballot = ballot_of(db, proposal, member)
+    return ballot is not None and ballot.cast_at is not None
+
+
+def current_vote(db: Session, proposal: Proposal, member: User) -> Vote | None:
+    """`member`'s vote in an open vote. A secret vote can't be found: it has no name."""
+    return db.scalar(
+        select(Vote)
+        .join(Ballot, Ballot.id == Vote.ballot_id)
+        .where(Ballot.proposal_id == proposal.id, Ballot.user_id == member.id)
+    )
+
+
+def choices(db: Session, proposal: Proposal) -> dict[int, int | None]:
+    """Who chose what in an open vote: user id -> option id (None = abstained)."""
+    if proposal.secret:
+        return {}
+    rows = db.execute(
+        select(Ballot.user_id, Vote.option_id)
+        .join(Vote, Vote.ballot_id == Ballot.id)
+        .where(Ballot.proposal_id == proposal.id)
+    ).all()
+    return dict(rows)
 
 
 # --- helpers -----------------------------------------------------------------
@@ -184,11 +207,6 @@ def _json_pct(value: Decimal | None) -> int | float | None:
     return int(value) if value == value.to_integral_value() else float(value)
 
 
-def _json_amount(value: Decimal | None) -> str | None:
-    """An amount as an exact string ("6500.00") for the log; None = unknown."""
-    return None if value is None else f"{value:.2f}"
-
-
 def _text(raw: str, what: str, limit: int, *, required: bool = True) -> str:
     value = " ".join((raw or "").split())
     if not value and required:
@@ -196,22 +214,6 @@ def _text(raw: str, what: str, limit: int, *, required: bool = True) -> str:
     if len(value) > limit:
         raise GovernanceError(f"the {what} can be at most {limit} characters")
     return value
-
-
-def parse_amount(raw: str) -> Decimal:
-    """'6500', '6,500' or '6500.50' as a positive amount with at most 2 decimals."""
-    text = (raw or "").strip().replace(",", "").replace(" ", "")
-    try:
-        value = Decimal(text)
-    except InvalidOperation:
-        raise GovernanceError("the amount must be a number, e.g. 6500") from None
-    if not value.is_finite() or value <= 0:
-        raise GovernanceError("the amount must be more than 0")
-    if value != value.quantize(Decimal("0.01")):
-        raise GovernanceError("the amount can have at most 2 decimals")
-    if value > AMOUNT_MAX:
-        raise GovernanceError("the amount is too large")
-    return value.quantize(Decimal("0.01"))
 
 
 def check_required_share(rule: str) -> str:
@@ -248,7 +250,7 @@ def _check_may(member: User, permission: str, doing: str) -> None:
 
 
 def voting_rules(db: Session) -> community.Voting:
-    """The current voting rules and vote types, checked."""
+    """The current voting defaults, checked."""
     raw = community.get(db, VOTING_KEY)
     if raw is None:
         raise GovernanceError("the voting rules are not configured")
@@ -258,21 +260,6 @@ def voting_rules(db: Session) -> community.Voting:
         raise GovernanceError(
             "the voting rules are outdated or wrong; an admin has to fix them"
         ) from None
-
-
-def vote_type(rules: community.Voting, slug: str) -> community.VoteType:
-    for t in rules.types:
-        if t.slug == slug:
-            return t
-    raise GovernanceError("that is not one of the vote types")
-
-
-def type_names(db: Session) -> dict[str, str]:
-    """Slug -> current name, for display; empty if the rules are missing."""
-    try:
-        return {t.slug: t.name for t in voting_rules(db).types}
-    except GovernanceError:
-        return {}
 
 
 def _rule_entry(proposal: Proposal) -> dict[str, Any]:
@@ -307,6 +294,11 @@ def get(db: Session, proposal_id: int) -> Proposal | None:
     return db.get(Proposal, proposal_id)
 
 
+def is_open():
+    """SQL: the proposal is neither closed nor cancelled."""
+    return Proposal.closed_at.is_(None) & Proposal.cancelled_at.is_(None)
+
+
 # --- opening -----------------------------------------------------------------
 
 
@@ -321,10 +313,22 @@ def closing_time(opens_at: datetime, days: int, tz: ZoneInfo) -> datetime:
 
 
 def _notify(db: Session, proposal: Proposal, kind: str, now: datetime) -> None:
-    """Queue a private message to everyone who may vote, in the same transaction as
-    the change it announces."""
-    for member in voters(db):
+    """Queue a private message to everyone with a ballot who may still vote, in the
+    same transaction as the change it announces."""
+    holders = db.scalars(
+        select(User)
+        .join(Ballot, Ballot.user_id == User.id)
+        .where(Ballot.proposal_id == proposal.id)
+        .order_by(User.id)
+    )
+    for member in (m for m in holders if m.may(VOTE)):
         outbox.queue(db, f"vote.{kind}", user=member, subject=("proposal", proposal.id), now=now)
+
+
+def check_days(days: int) -> int:
+    if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= MAX_DAYS:
+        raise GovernanceError(f"a vote runs for 1 to {MAX_DAYS} days")
+    return days
 
 
 def open_proposal(
@@ -333,27 +337,24 @@ def open_proposal(
     question: str,
     options: Sequence[str],
     *,
-    vote_type_slug: str,
     signer: decision_log.Signer,
     channel: Channel,
     why: str = "",
-    amount: Decimal | None = None,
-    amount_unknown: bool = False,
+    days: int | None = None,
     required_share: str | None = None,
+    secret: bool = False,
     now: datetime | None = None,
     tz: ZoneInfo = DEFAULT_TZ,
-    anonymous: bool = False,
 ) -> Proposal:
-    """Open a proposal now; it closes at 23:59 (`tz`) once its type's period has passed.
+    """Open a proposal now; it closes at 23:59 (`tz`) once `days` have passed.
 
-    `required_share` is the share of the votes cast an answer needs, one of
-    `REQUIRED_SHARES`; None takes the config's default.
+    `days` and `required_share` (one of `REQUIRED_SHARES`) default to the config's.
+    Everyone who may vote now gets a ballot.
     """
     now = now or utcnow()
     _check_may(member, PROPOSE, "start a vote")
     _check_channel(channel)
     rules = voting_rules(db)
-    kind = vote_type(rules, vote_type_slug)
     question = _text(question, "question", QUESTION_MAX)
     why = _text(why, "explanation", WHY_MAX, required=False)
     labels = [_text(o, "option", LABEL_MAX) for o in options]
@@ -364,34 +365,24 @@ def open_proposal(
         raise GovernanceError("“Abstain” is always offered; it can't be an option")
     if len({label.casefold() for label in labels}) != len(labels):
         raise GovernanceError("the options must be different from each other")
-    if kind.amount:
-        if amount is None and not amount_unknown:
-            raise GovernanceError("give the amount, or say that it is unknown")
-        if amount is not None and amount_unknown:
-            raise GovernanceError("give an amount or say that it is unknown, not both")
-        if amount is not None and not (0 < amount <= AMOUNT_MAX):
-            raise GovernanceError("the amount must be more than 0")
-    elif amount is not None or amount_unknown:
-        raise GovernanceError(f"{kind.name} votes have no amount")
+    days = check_days(rules.duration_days if days is None else days)
     quorum = None if rules.quorum_pct is None else _pct(rules.quorum_pct)
     rule = check_required_share(required_share or rules.required_share)
+    if not isinstance(secret, bool):
+        raise GovernanceError("a vote is open or secret")
+    who = voters(db)
+    if not who:
+        raise GovernanceError("nobody may vote right now")
 
     proposal = Proposal(
         question=question,
         why=why,
-        vote_type=kind.slug,
-        results=kind.results,
-        has_amount=kind.amount,
-        amount=amount,
-        currency=rules.currency if kind.amount else None,
         created_by=member.id,
-        anonymous=anonymous,
-        created_at=now,
         opens_at=now,
-        closes_at=closing_time(now, kind.duration_days, tz),
+        closes_at=closing_time(now, days, tz),
         quorum_pct=quorum,
         required_share=rule,
-        status="open",
+        secret=secret,
     )
     db.add(proposal)
     db.flush()
@@ -399,29 +390,24 @@ def open_proposal(
         ProposalOption(proposal_id=proposal.id, position=i, label=label)
         for i, label in enumerate(labels, start=1)
     )
+    db.add_all(Ballot(proposal_id=proposal.id, user_id=u.id) for u in who)
     db.flush()
     db.refresh(proposal)
     payload = {
         "proposal_id": proposal.id,
-        "vote_type": kind.slug,
         "question": question,
         "why": why,
         "options": _option_entries(proposal),
-        "amount": _json_amount(proposal.amount),
-        "currency": proposal.currency,
-        "has_amount": proposal.has_amount,
-        "results": proposal.results,
-        "ballots": "secret",
+        "ballots": "secret" if secret else "open",
+        "secret": secret,
+        "voters": [u.id for u in who],
         "opens_at": decision_log.format_ts(proposal.opens_at),
         "closes_at": decision_log.format_ts(proposal.closes_at),
         "quorum_pct": _json_pct(quorum),
         "required_share": rule,
         "channel": channel,
     }
-    if anonymous:
-        payload["anonymous"] = True
-    actor = None if anonymous else member.id
-    decision_log.append(db, signer, "proposal.opened", payload, actor)
+    decision_log.append(db, signer, "proposal.opened", payload, member.id)
     _notify(db, proposal, "opened", now)
     publish(
         db,
@@ -429,10 +415,9 @@ def open_proposal(
             "proposal.opened",
             {
                 "proposal_id": proposal.id,
-                "vote_type": kind.slug,
                 "question": question,
                 "options": [o.label for o in proposal.options],
-                "results": proposal.results,
+                "secret": secret,
                 "closes_at": proposal.closes_at.isoformat(),
             },
         ),
@@ -453,10 +438,12 @@ def cast_vote(
     channel: Channel,
     now: datetime | None = None,
 ) -> Vote:
-    """Vote for an option id or `ABSTAIN`, or change the vote, as `member`.
+    """Vote for an option id or `ABSTAIN` as `member`, or change an open vote.
 
-    The same choice again is a no-op. The log records that `member` voted, not
-    the choice. Closes the proposal right away when every active member has voted.
+    Only someone with a ballot votes. In an open vote the same choice again is a
+    no-op and the log records the choice; in a secret vote the vote is final and
+    the log records only that `member` voted. Closes the proposal right away when
+    every ballot is cast.
     """
     now = now or utcnow()
     _check_may(member, VOTE, "vote")
@@ -474,31 +461,37 @@ def cast_vote(
         option_id = choice
     else:
         raise GovernanceError("that is not one of this proposal's options")
+    ballot = ballot_of(db, proposal, member)
+    if ballot is None:
+        raise NotAllowed("you could not vote yet when this vote opened, so you have no ballot")
+    if proposal.secret and ballot.cast_at is not None:
+        raise GovernanceError("you have voted; in a secret vote that is final")
 
-    previous = current_vote(db, proposal, member)
-    if previous is not None and previous.option_id == option_id:
-        return previous
-    if previous is not None:
-        # Supersede first: the database allows one current vote per member.
-        db.execute(update(Vote).where(Vote.id == previous.id).values(superseded_at=now))
-    vote = Vote(
-        proposal_id=proposal.id,
-        option_id=option_id,
-        user_id=member.id,
-        channel=channel,
-        cast_at=now,
-    )
-    db.add(vote)
+    vote = None if proposal.secret else current_vote(db, proposal, member)
+    if vote is not None and vote.option_id == option_id:
+        return vote
+    changed = vote is not None
+    if vote is not None:
+        vote.option_id = option_id
+    else:
+        vote = Vote(
+            proposal_id=proposal.id,
+            option_id=option_id,
+            ballot_id=None if proposal.secret else ballot.id,
+        )
+        db.add(vote)
+        ballot.cast_at = now
     db.flush()
-    kind = "vote.cast" if previous is None else "vote.changed"
-    # Secret ballot: who voted and how, never what. No option, label or vote id.
-    payload = {
+    kind = "vote.changed" if changed else "vote.cast"
+    payload: dict[str, Any] = {
         "proposal_id": proposal.id,
         "question": proposal.question,
         "member_id": member.id,
         "matrix_user_id": member.matrix_user_id,
         "channel": channel,
     }
+    if not proposal.secret:
+        payload["option_id"] = option_id
     decision_log.append(db, signer, kind, payload, member.id)
     publish(
         db,
@@ -507,10 +500,17 @@ def cast_vote(
             {"proposal_id": proposal.id, "member_id": member.id, "channel": channel},
         ),
     )
-    if standing(db, proposal).turnout >= eligible_count(db):
+    if _all_cast(db, proposal):
         _close(db, proposal, signer, now, trigger="all_voted")
-    db.refresh(vote)
     return vote
+
+
+def _all_cast(db: Session, proposal: Proposal) -> bool:
+    return not db.scalar(
+        select(func.count())
+        .select_from(Ballot)
+        .where(Ballot.proposal_id == proposal.id, Ballot.cast_at.is_(None))
+    )
 
 
 # --- closing and cancelling -------------------------------------------------
@@ -519,38 +519,29 @@ def cast_vote(
 def _close(
     db: Session, proposal: Proposal, signer: decision_log.Signer, now: datetime, *, trigger: str
 ) -> Result:
-    now_standing = standing(db, proposal)
-    result = tally(
-        now_standing.counts,
-        eligible_count(db),
-        proposal.quorum_pct,
-        proposal.required,
-        now_standing.abstained,
-    )
-    proposal.status = "closed"
-    proposal.ended_at = now
-    proposal.outcome = result.outcome
-    proposal.outcome_option_id = result.option_id
+    counted = result(db, proposal)
+    # Voting ended at the closing time at the latest, however late this runs.
+    proposal.closed_at = min(now, proposal.closes_at)
     db.flush()
     payload = {
         "proposal_id": proposal.id,
         "question": proposal.question,
         "trigger": trigger,  # window_ended or all_voted
         "tally": [
-            {"option_id": o.id, "label": o.label, "votes": result.counts[o.id]}
+            {"option_id": o.id, "label": o.label, "votes": counted.counts[o.id]}
             for o in proposal.options
         ],
-        "cast": result.cast,
-        "abstained": result.abstained,
-        "turnout": result.turnout,
-        "eligible": result.eligible,
+        "cast": counted.cast,
+        "abstained": counted.abstained,
+        "turnout": counted.turnout,
+        "eligible": counted.eligible,
         "quorum_pct": _json_pct(proposal.quorum_pct),
         **_rule_entry(proposal),
-        "quorum_met": result.quorum_met,
-        "outcome": result.outcome,
-        "result": "passed" if result.decided else "rejected",
-        "outcome_option_id": result.option_id,
-        "outcome_label": label_of(proposal, result.option_id),
+        "quorum_met": counted.quorum_met,
+        "outcome": counted.outcome,
+        "result": "passed" if counted.decided else "rejected",
+        "outcome_option_id": counted.option_id,
+        "outcome_label": label_of(proposal, counted.option_id),
     }
     # Closing follows the rules, not a person: no actor.
     decision_log.append(db, signer, "proposal.closed", payload, None)
@@ -564,16 +555,16 @@ def _close(
             {
                 "proposal_id": proposal.id,
                 "question": proposal.question,
-                "outcome": result.outcome,
+                "outcome": counted.outcome,
                 "outcome_label": payload["outcome_label"],
                 "tally": payload["tally"],
-                "cast": result.cast,
-                "abstained": result.abstained,
-                "eligible": result.eligible,
+                "cast": counted.cast,
+                "abstained": counted.abstained,
+                "eligible": counted.eligible,
             },
         ),
     )
-    return result
+    return counted
 
 
 def close_if_due(
@@ -595,9 +586,7 @@ def close_due(
     """Close every open proposal whose window has ended, one transaction each."""
     now = now or utcnow()
     with make_session() as db:
-        due = db.scalars(
-            select(Proposal.id).where(Proposal.status == "open", Proposal.closes_at <= now)
-        ).all()
+        due = db.scalars(select(Proposal.id).where(is_open(), Proposal.closes_at <= now)).all()
     closed = 0
     for proposal_id in due:
         try:
@@ -642,9 +631,7 @@ def queue_reminders(
     queued = 0
     with make_session() as db, db.begin():
         rules = voting_rules(db)
-        votes = db.scalars(
-            select(Proposal).where(Proposal.status == "open", Proposal.closes_at > now)
-        ).all()
+        votes = db.scalars(select(Proposal).where(is_open(), Proposal.closes_at > now)).all()
         for proposal in votes:
             due = due_reminder(rules, proposal.opens_at, proposal.closes_at, now, tz)
             if due is None:
@@ -662,15 +649,13 @@ def queue_reminders(
             )
             if already is not None:
                 continue
-            voted = set(
-                db.scalars(
-                    select(Vote.user_id).where(
-                        Vote.proposal_id == proposal.id, Vote.superseded_at.is_(None)
-                    )
-                )
-            )
-            for member in voters(db):
-                if member.id not in voted:
+            for member in db.scalars(
+                select(User)
+                .join(Ballot, Ballot.user_id == User.id)
+                .where(Ballot.proposal_id == proposal.id, Ballot.cast_at.is_(None))
+                .order_by(User.id)
+            ):
+                if member.may(VOTE):
                     outbox.queue(
                         db,
                         "vote.reminder",
@@ -721,9 +706,7 @@ def cancel_proposal(
     proposal = _lock(db, proposal_id)
     if proposal.status != "open":
         raise GovernanceError(f"this proposal is already {proposal.status}")
-    proposal.status = "cancelled"
-    proposal.ended_at = now
-    proposal.ended_by = member.id
+    proposal.cancelled_at = now
     proposal.cancel_reason = reason
     db.flush()
     decision_log.append(

@@ -10,15 +10,15 @@ import anyio
 import pytest
 from pydantic import ValidationError
 from sqlalchemy import func, select
-from tests.conftest import INTERNAL_TOKEN, SERVER, VOTING, says
+from tests.conftest import INTERNAL_TOKEN, SERVER, VOTING, says, votes_cast
 
 from app.base import members
 from app.base.community import Voting
 from app.base.models import ConfigKV
+from app.i18n import en
 from app.notifications import outbox as chat_outbox
 from app.notifications.models import Notification
 from app.voting import governance, vote_chat
-from app.voting.models import Vote
 from bot.notify import MAX_TRIES, Notifier
 
 TZ = ZoneInfo("Europe/Stockholm")
@@ -47,7 +47,7 @@ def open_vote(db, signer, member, question="Buy a new pump?", **kw):
         member,
         question,
         ("Yes", "No"),
-        vote_type_slug="rules",
+        days=3,
         signer=signer,
         channel="web",
         **kw,
@@ -57,11 +57,7 @@ def open_vote(db, signer, member, question="Buy a new pump?", **kw):
 
 
 def ballots(db, member=None):
-    query = select(Vote).where(Vote.superseded_at.is_(None))
-    if member is not None:
-        query = query.where(Vote.user_id == member.id)
-    db.expire_all()
-    return list(db.scalars(query))
+    return votes_cast(db, member)
 
 
 FACTS = re.compile(r"What just happened, for [^:]+:\n(.*)\n\nWrite your message to", re.DOTALL)
@@ -126,7 +122,7 @@ def test_opening_is_announced_to_everyone_but_the_proposer(client, db, log_signe
     assert item["recipients"] == [ANNA, BEN, CARA]  # the proposer gets it too
     assert f"New vote #{p.id}" in item["facts"]
     assert "Buy a new pump?" in item["facts"]
-    assert "Proposed by Anna · Rules" in item["facts"]
+    assert "Proposed by Anna · open vote" in item["facts"]
     assert "or just tell me" in item["facts"]
     assert "1\ufe0f\u20e3 Yes" in item["facts"]
 
@@ -280,7 +276,7 @@ def test_reminder_settings_are_checked(bad):
 
 def test_notification_is_rolled_back_with_the_change(db, log_signer, people):
     governance.open_proposal(
-        db, people["anna"], "Never mind?", ("Yes", "No"), vote_type_slug="rules",
+        db, people["anna"], "Never mind?", ("Yes", "No"), days=3,
         signer=log_signer, channel="web",
     )  # fmt: skip
     db.rollback()
@@ -345,11 +341,11 @@ def test_a_message_about_an_ended_vote_is_not_written(client, db, fake_model, lo
     assert fake_model.seen == []
 
 
-def test_anonymous_proposer_stays_out_of_the_facts(client, db, log_signer, people):
-    open_vote(db, log_signer, people["anna"], anonymous=True)
+def test_a_secret_vote_asks_for_the_answer_in_words(client, db, log_signer, people):
+    open_vote(db, log_signer, people["anna"], secret=True)
     (item,) = outbox(client)
-    assert "Proposed by an anonymous member" in item["facts"]
-    assert "Anna" not in item["facts"]
+    assert "secret vote" in item["facts"]
+    assert en.VOTE_CHAT_WRITE in item["facts"]
 
 
 # --- delivery (bot/notify.py) --------------------------------------------------

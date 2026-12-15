@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import time
 from functools import cache
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
@@ -100,43 +100,49 @@ class Role(Strict):
     name: Name
 
 
-class VoteType(Strict):
-    """A kind of vote: how long voting runs and when the counts are shown."""
-
-    slug: Slug
-    name: Name
-    duration_days: Annotated[int, Field(ge=1, le=90)]
-    # live: anonymous counts while voting; after_close: only turnout until it closes.
-    results: Literal["live", "after_close"] = "live"
-    # True: the proposer states an amount (or "amount unknown"), e.g. for spending.
-    amount: bool = False
-
+MAX_VOTE_DAYS = 30
 
 # For rules given as a number (more than that %): the first rule at least as strict.
 OLDER_NUMBER_RULES = (("more_than_half", 50), ("two_thirds", 66.67), ("three_quarters", 75))
 
 
 class Voting(Strict):
-    """Votes are secret: the log records who voted, never what they chose."""
+    """The defaults a proposer starts from. Each vote keeps its own copy."""
 
     # None = no quorum: every vote counts however many members voted.
     quorum_pct: Annotated[float, Field(ge=0, le=100)] | None = None
     # The share of the votes cast an answer needs, unless the proposer chooses
     # another rule for their vote. Abstentions don't count as votes for an answer.
     required_share: RequiredShare = "more_than_half"
+    # How many days a vote runs unless the proposer chooses otherwise; it closes at
+    # 23:59 on the last day.
+    duration_days: Annotated[int, Field(ge=1, le=MAX_VOTE_DAYS)] = 2
     # Answers beyond the first two (e.g. "Wait until Monday").
     extra_options: Annotated[int, Field(ge=0, le=4)] = 2
-    currency: Annotated[str, Field(pattern=r"^[A-Z]{3}$")] | None = None
     # Local times on the closing day when the bot reminds members who haven't voted.
     reminder_times: Annotated[list[time], Field(max_length=4)] = [time(9, 0), time(18, 0)]
     # Reminders are only ever sent between these two local times.
     reminder_window: tuple[time, time] = (time(8, 0), time(22, 0))
-    types: Annotated[list[VoteType], Field(min_length=1)]
 
-    @field_validator("types")
+    @model_validator(mode="before")
     @classmethod
-    def _unique_types(cls, v: list[VoteType]) -> list[VoteType]:
-        return unique_slugs(v)
+    def _older_vote_types(cls, data: Any) -> Any:
+        """Rules stored or written while votes had types, with a currency for amounts.
+
+        Types and amounts are gone; the first type's length becomes the default, so
+        that the admin's file and the stored rules keep working without an edit.
+        """
+        if not isinstance(data, Mapping) or not {"types", "currency"} & data.keys():
+            return data
+        data = dict(data)
+        types = data.pop("types", None)
+        data.pop("currency", None)
+        if "duration_days" not in data and isinstance(types, list) and types:
+            first = types[0]
+            days = first.get("duration_days") if isinstance(first, Mapping) else None
+            if isinstance(days, int) and not isinstance(days, bool) and days >= 1:
+                data["duration_days"] = min(days, MAX_VOTE_DAYS)
+        return data
 
     @model_validator(mode="before")
     @classmethod
@@ -165,12 +171,6 @@ class Voting(Strict):
             raise ValueError("reminder_window must start before it ends")
         if any(not start <= t <= end for t in self.reminder_times):
             raise ValueError("every reminder time must lie inside reminder_window")
-        return self
-
-    @model_validator(mode="after")
-    def _currency_for_amounts(self) -> Voting:
-        if self.currency is None and any(t.amount for t in self.types):
-            raise ValueError("a vote type asks for an amount, so set a currency (e.g. SEK)")
         return self
 
 

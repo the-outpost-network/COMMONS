@@ -21,7 +21,7 @@ from app.notifications.models import Notification
 from app.rentals.models import Rentable, Rental
 from app.resources import categories, ledger
 from app.resources.models import ResourceEntry
-from app.voting.models import Proposal, Vote
+from app.voting.models import Ballot, Proposal, Vote
 
 ROOT = Path(__file__).resolve().parents[1]
 AS_OF = date(2026, 11, 18)
@@ -182,26 +182,23 @@ def test_votes_show_a_pass_a_cancel_and_one_still_open(seeded):
     with make_sessionmaker(seeded)() as db:
         votes = db.scalars(select(Proposal).order_by(Proposal.opens_at)).all()
         assert [p.status for p in votes] == ["closed", "cancelled", "open"]
-        assert votes[0].outcome is not None
-        assert votes[0].outcome_option_id is not None  # passed
         end = datetime(2026, 11, 18, tzinfo=UTC)
-        assert votes[0].closes_at < end < votes[2].closes_at
-        assert {p.vote_type for p in votes} == {"spending", "rules", "events"}
-        assert any(p.anonymous for p in votes)
-        ballots = db.scalars(select(Vote)).all()
-        assert all(v.cast_at < end for v in ballots)
-        assert any(v.superseded_at is not None for v in ballots)  # a changed vote
-        assert any(v.option_id is None for v in ballots)  # an abstention
+        assert votes[0].closed_at <= votes[0].closes_at < end < votes[2].closes_at
+        assert [p.secret for p in votes] == [True, False, False]
+        cast = db.scalars(select(Ballot.cast_at).where(Ballot.cast_at.is_not(None))).all()
+        assert all(when < end for when in cast)
+        assert any(v.option_id is None for v in db.scalars(select(Vote)))  # an abstention
+        secret = select(Vote).where(Vote.proposal_id == votes[0].id)
+        assert all(v.ballot_id is None for v in db.scalars(secret))
 
 
 def test_open_votes_wait_for_someone(seeded):
     with make_sessionmaker(seeded)() as db:
-        voters = db.scalar(select(func.count()).select_from(User))
-        for p in db.scalars(select(Proposal).where(Proposal.status == "open")):
-            current = select(func.count()).where(
-                Vote.proposal_id == p.id, Vote.superseded_at.is_(None)
-            )
-            assert 0 < db.scalar(current) < voters
+        for p in db.scalars(select(Proposal).where(Proposal.closed_at.is_(None),
+                                                   Proposal.cancelled_at.is_(None))):  # fmt: skip
+            votes = db.scalar(select(func.count()).where(Vote.proposal_id == p.id))
+            ballots = db.scalar(select(func.count()).where(Ballot.proposal_id == p.id))
+            assert 0 < votes < ballots
 
 
 def test_no_old_vote_message_reaches_the_bot(seeded):

@@ -4,11 +4,10 @@ has seen the draft, cancel one, as the member."""
 from __future__ import annotations
 
 from datetime import timedelta
-from decimal import Decimal
 
 import pytest
 from sqlalchemy import delete, func, select
-from tests.conftest import INTERNAL_TOKEN, SERVER, VOTING, calls, says
+from tests.conftest import INTERNAL_TOKEN, SERVER, VOTING, calls, says, votes_cast
 
 from app.base import members
 from app.base.models import ChatDraft, ConfigKV, DecisionLog, Role, RolePermission, utcnow
@@ -35,9 +34,9 @@ def people(db, log_signer):
     return found
 
 
-def open_vote(db, signer, member, question="Buy a new pump?", options=("Yes", "No")):
+def open_vote(db, signer, member, question="Buy a new pump?", options=("Yes", "No"), **kw):
     p = governance.open_proposal(
-        db, member, question, options, vote_type_slug="rules", signer=signer, channel="web"
+        db, member, question, options, days=3, signer=signer, channel="web", **kw
     )
     db.commit()
     return p
@@ -87,20 +86,12 @@ def start(client, fake_model, sender=BEN, **args) -> str:
 
 
 def ballots(db, member=None):
-    query = select(Vote).where(Vote.superseded_at.is_(None))
-    if member is not None:
-        query = query.where(Vote.user_id == member.id)
-    db.expire_all()
-    return list(db.scalars(query))
+    return votes_cast(db, member)
 
 
 def proposals(db):
     db.expire_all()
     return db.scalars(select(Proposal).order_by(Proposal.id)).all()
-
-
-def type_named(*, amount: bool) -> str:
-    return next(t["name"] for t in VOTING["types"] if bool(t.get("amount")) is amount)
 
 
 # --- which tools -----------------------------------------------------------------------
@@ -116,12 +107,6 @@ def test_who_is_offered_which_voting_tool(client, db, log_signer, people, fake_m
     assert "vote" not in room
     board_member(db, log_signer, people["cara"])
     assert "cancel_vote" in offered(client, fake_model, CARA)
-
-
-def test_draft_vote_names_the_vote_types(client, db, people, fake_model):
-    offered(client, fake_model)
-    types = ", ".join(t["name"] for t in VOTING["types"])
-    assert fake_model.described["draft_vote"].endswith(en.CHAT_PROPOSE_TYPES.format(types=types))
 
 
 # --- votes ------------------------------------------------------------------------------
@@ -152,10 +137,22 @@ def test_a_vote_is_recorded_like_on_the_web(
     assert reply.startswith(f"Recorded your vote: {label} on “Buy a new pump?”.")
     assert len(fake_model.seen) == 1  # the confirmation is code's, not the model's
     (b,) = ballots(db, people["ben"])
-    assert (b.channel, b.option_id) == ("matrix", p.options[position - 1].id)
+    assert b.option_id == p.options[position - 1].id
     entry = db.scalar(select(DecisionLog).where(DecisionLog.kind == "vote.cast"))
     assert entry.payload_json["channel"] == "matrix"
-    assert label not in str(entry.payload_json)
+    assert entry.payload_json["option_id"] == b.option_id
+
+
+def test_a_secret_vote_from_chat_is_final_and_logs_no_choice(
+    client, db, log_signer, people, fake_model
+):
+    p = open_vote(db, log_signer, people["anna"], secret=True)
+    reply = ballot(client, fake_model, vote_number=p.id, choice="Yes")
+    assert "Yes" in reply
+    assert "final" in ballot(client, fake_model, vote_number=p.id, choice="No")
+    assert [(b.user_id, b.option_id) for b in ballots(db)] == [(None, p.options[0].id)]
+    entry = db.scalar(select(DecisionLog).where(DecisionLog.kind == "vote.cast"))
+    assert "option_id" not in entry.payload_json
 
 
 def test_a_vote_can_be_changed_and_abstained(client, db, log_signer, people, fake_model):
@@ -164,7 +161,7 @@ def test_a_vote_can_be_changed_and_abstained(client, db, log_signer, people, fak
     ballot(client, fake_model, vote_number=p.id, choice="abstain")
     (b,) = ballots(db, people["ben"])
     assert b.option_id is None
-    assert db.scalar(select(func.count()).select_from(Vote)) == 2
+    assert db.scalar(select(func.count()).select_from(Vote)) == 1  # replaced, no history
 
 
 @pytest.mark.parametrize(
@@ -234,12 +231,13 @@ def test_a_draft_opens_nothing_and_says_what_it_would_be(client, db, people, fak
 
 def test_open_vote_opens_the_draft_after_the_members_next_message(client, db, people, fake_model):
     use(client, fake_model, "draft_vote", question="Where do we celebrate new year?",
-        options="Sauna, Big kitchen", anonymous=True)  # fmt: skip
+        options="Sauna, Big kitchen", secret=True, days=4)  # fmt: skip
     result = use(client, fake_model, "open_vote")
     (p,) = proposals(db)
     assert result.startswith(f"Opened vote #{p.id}: “Where do we celebrate new year?”")
     assert "Sauna / Big kitchen" in result
-    assert (p.created_by, p.anonymous) == (people["ben"].id, True)
+    assert (p.created_by, p.secret) == (people["ben"].id, True)
+    assert (p.closes_at - p.opens_at).days >= 4
     assert [o.label for o in p.options] == ["Sauna", "Big kitchen"]
     assert use(client, fake_model, "open_vote") == en.CHAT_PROPOSE_NO_DRAFT  # used up
 
@@ -284,18 +282,11 @@ def test_without_options_it_is_yes_or_no(client, db, people, fake_model):
     assert [o.label for o in p.options] == list(en.VOTES_DEFAULT_OPTIONS)
 
 
-def test_the_reason_and_amount_are_kept(client, db, people, fake_model):
+def test_the_reason_is_kept_and_votes_are_open_by_default(client, db, people, fake_model):
     start(client, fake_model, question="Buy a second chainsaw?",
-          vote_type=type_named(amount=True), reason="the old one keeps breaking",
-          amount=6000)  # fmt: skip
+          reason="the old one keeps breaking")  # fmt: skip
     (p,) = proposals(db)
-    assert (p.amount, p.why) == (Decimal(6000), "the old one keeps breaking")
-
-
-def test_an_amount_only_counts_for_a_vote_type_with_one(client, db, people, fake_model):
-    start(client, fake_model, question="Paint the barn?",
-          vote_type=type_named(amount=False), amount=500)  # fmt: skip
-    assert proposals(db)[0].amount is None
+    assert (p.why, p.secret) == ("the old one keeps breaking", False)
 
 
 def test_the_same_question_is_not_opened_twice(client, db, people, fake_model):

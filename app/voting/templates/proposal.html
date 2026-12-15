@@ -16,9 +16,18 @@
     </section>
   {% endif %}
 
+  {% if not p.secret and p.status != "cancelled" %}
+    <section class="card tight" aria-labelledby="h-chosen">
+      <h2 id="h-chosen">{{ en.VOTES_WHO_CHOSE }}</h2>
+      {% if v.chosen %}
+        <ul class="plain">{% for name, label in v.chosen %}<li>{{ name }}: {{ label }}</li>{% endfor %}</ul>
+      {% else %}<span class="empty">{{ en.VOTES_NOBODY_YET }}</span>{% endif %}
+    </section>
+  {% endif %}
+
   <section class="card tight" aria-labelledby="h-record">
     <h2 id="h-record">{{ en.VOTES_RECORD }}</h2>
-    <span>{{ rules }} {{ en.VOTES_HOW_BALLOTS }}</span>
+    <span>{{ rules }} {{ en.VOTES_HOW_HIDDEN if p.secret else en.VOTES_HOW_OPEN }}</span>
     <span class="small">
       {% if v.log_seq.get("proposal.opened") %}{{ log_link(v.log_seq["proposal.opened"], en.VOTES_LOG_OPENED.format(seq=v.log_seq["proposal.opened"])) }}{% endif %}
       {% if v.log_seq.get("proposal.closed") %} · {{ log_link(v.log_seq["proposal.closed"], en.VOTES_LOG_CLOSED.format(seq=v.log_seq["proposal.closed"])) }}{% endif %}

@@ -269,7 +269,7 @@ def test_migrations_adopt_a_database_built_before_alembic(pg_engine):
 
     with pg_engine.connect() as connection:
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            "0027_required_share"
+            "0028_ballots"
         )
         assert connection.execute(text("SELECT name FROM community")).scalar_one() == "The Outpost"
         assert connection.execute(text("SELECT amount FROM resource_entry")).scalar_one() == 2400
@@ -478,7 +478,7 @@ def test_the_guards_name_the_user_table_after_the_migration(clean_db):
         bodies = connection.execute(
             text(
                 "SELECT prosrc FROM pg_proc WHERE proname IN "
-                "('resource_entry_guard', 'rental_guard', 'vote_guard')"
+                "('resource_entry_guard', 'rental_guard', 'vote_guard', 'ballot_guard')"
             )
         ).scalars()
         joined = "\n".join(bodies)

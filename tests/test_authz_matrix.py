@@ -197,7 +197,8 @@ FORMS: dict[str, dict] = {
                                  "description": ""},
     "/ledger/entries": {"entry_type": "reading", "amount": "800"},
     "/proposals": {
-        "vote_type": "rules", "question": "Yes or no?", "option_1": "Yes", "option_2": "No",
+        "days": "2", "ballots": "open", "question": "Yes or no?", "option_1": "Yes",
+        "option_2": "No",
     },
     "/proposals/{proposal_id}/cancel": {"reason": "matrix test"},
     "/calendar/rentals": {"thing": "thing", "note": "matrix test"},
@@ -228,10 +229,8 @@ def test_matrix_covers_every_route(app):
 
 
 def _sign_in_as(client: TestClient, fake_matrix, db, signer, caller: str) -> str:
-    """Sign `client` in as a member with the caller's roles; returns the CSRF token."""
+    """Sign `client` in as the caller's member; returns the CSRF token."""
     user_id = f"@{caller}:{SERVER}"
-    members.add_member(db, user_id, caller.title(), ROLES[caller], signer=signer)
-    db.commit()
     fake_matrix.user_id = user_id
     assert sign_in(client, fake_matrix).status_code == 303
     page = client.get("/").text
@@ -254,9 +253,12 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
     )
     db.add(invite)
     db.add(ConfigKV(key="voting", value_json=VOTING))
+    if caller in ROLES:  # a member before the vote opens, so they have a ballot
+        members.add_member(db, f"@{caller}:{SERVER}", caller.title(), ROLES[caller],
+                           signer=log_signer)  # fmt: skip
     db.flush()
     proposal = governance.open_proposal(
-        db, target, "Buy a tank?", ("Yes", "No"), vote_type_slug="rules", signer=log_signer,
+        db, target, "Buy a tank?", ("Yes", "No"), days=3, signer=log_signer,
         channel="web",
     )  # fmt: skip
     water = categories.create(

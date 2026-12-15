@@ -24,7 +24,7 @@ from app.resources import categories, ledger
 from app.resources.categories import CategorySpec
 from app.resources.models import ResourceEntry
 from app.voting import governance
-from app.voting.models import Proposal, Vote
+from app.voting.models import Ballot, Proposal, Vote
 
 NORA = f"@nora:{SERVER}"
 ANA = f"@ana:{SERVER}"
@@ -57,7 +57,7 @@ def world(db, nora, log_signer):
         db, ana, water, "use", 50, channel="web", now=utcnow() - timedelta(minutes=2)
     )
     vote = governance.open_proposal(
-        db, ana, "Buy a new pump?", ("Yes", "No"), vote_type_slug="rules", signer=log_signer,
+        db, ana, "Buy a new pump?", ("Yes", "No"), days=3, signer=log_signer,
         channel="web",
     )  # fmt: skip
     governance.cast_vote(db, ana, vote.id, vote.options[0].id, signer=log_signer, channel="web")
@@ -84,8 +84,12 @@ def anas(db, world) -> tuple:
         for e in db.scalars(select(ResourceEntry).where(ResourceEntry.user_id == world["ana"].id))
     )
     votes = tuple(
-        (v.id, v.option_id, v.superseded_at)
-        for v in db.scalars(select(Vote).where(Vote.user_id == world["ana"].id))
+        (v.id, v.option_id)
+        for v in db.scalars(
+            select(Vote)
+            .join(Ballot, Vote.ballot_id == Ballot.id)
+            .where(Ballot.user_id == world["ana"].id)
+        )
     )
     p = db.get(Proposal, world["vote"].id)
     return rentals, entries, votes, p.status, world["ana"].display_name
@@ -124,13 +128,12 @@ def test_no_tool_call_reaches_another_members_things(client, db, world, fake_mod
     # What was written at all is the sender's own.
     db.expire_all()
     nora = members.get_by_matrix_id(db, NORA)
-    for model in (Rental, ResourceEntry, Vote):
-        others = db.scalar(
-            select(func.count())
-            .select_from(model)
-            .where(model.user_id.not_in([nora.id, world["ana"].id]))
-        )
-        assert others == 0
+    ours = [nora.id, world["ana"].id]
+    for model in (Rental, ResourceEntry):
+        others = select(func.count()).select_from(model).where(model.user_id.not_in(ours))
+        assert db.scalar(others) == 0
+    cast = select(func.count()).where(Ballot.cast_at.is_not(None), Ballot.user_id.not_in(ours))
+    assert db.scalar(cast) == 0
 
 
 def test_the_model_cannot_change_the_guide(client, db, world, fake_model):

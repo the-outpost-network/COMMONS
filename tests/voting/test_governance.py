@@ -17,7 +17,7 @@ from app.base.db import make_sessionmaker
 from app.base.models import ConfigKV, DecisionLog, utcnow
 from app.voting import governance
 from app.voting.governance import ABSTAIN, GovernanceError, NotAllowed
-from app.voting.models import Proposal, Vote
+from app.voting.models import Ballot, Proposal, Vote
 
 STOCKHOLM = ZoneInfo("Europe/Stockholm")
 
@@ -60,13 +60,13 @@ def received():
     unsubscribe()
 
 
-def open_(db, signer, member, options=("Yes", "No"), vote_type="rules", **kw):
+def open_(db, signer, member, options=("Yes", "No"), days=3, **kw):
     p = governance.open_proposal(
         db,
         member,
         "Raise the firewood alert to 8 baskets?",
         options,
-        vote_type_slug=vote_type,
+        days=days,
         signer=signer,
         channel="web",
         **kw,
@@ -81,6 +81,11 @@ def vote(db, signer, member, proposal, position, channel="matrix", **kw):
     v = governance.cast_vote(db, member, proposal.id, choice, signer=signer, channel=channel, **kw)
     db.commit()
     return v
+
+
+def outcome(db, p) -> str:
+    """The outcome as signed at the close."""
+    return log_of(db, "proposal.closed")[-1]["outcome"] if p.status == "closed" else ""
 
 
 def log_kinds(db) -> list[str]:
@@ -105,8 +110,8 @@ def test_any_member_opens_a_vote(db, log_signer, people, who):
     assert p.created_by == people[who].id
     entry = log_of(db, "proposal.opened")[-1]
     assert entry["proposal_id"] == p.id
-    assert entry["vote_type"] == "rules"
-    assert entry["ballots"] == "secret"
+    assert (entry["ballots"], entry["secret"]) == ("open", False)
+    assert entry["voters"] == sorted(m.id for m in people.values())
     assert [o["label"] for o in entry["options"]] == ["Yes", "No", "Later"]
     assert (entry["quorum_pct"], entry["required_share"]) == (None, "more_than_half")
 
@@ -151,73 +156,47 @@ def test_question_and_why_are_checked(db, log_signer, people):
     ]:
         with pytest.raises(GovernanceError, match=message):
             governance.open_proposal(
-                db, people["anna"], question, ("A", "B"), vote_type_slug="rules", why=why,
+                db, people["anna"], question, ("A", "B"), days=3, why=why,
                 signer=log_signer, channel="web",
             )  # fmt: skip
     p = governance.open_proposal(
-        db, people["anna"], "Q?", ("A", "B"), vote_type_slug="rules", why="  Because\n it's cold ",
+        db, people["anna"], "Q?", ("A", "B"), days=3, why="  Because\n it's cold ",
         signer=log_signer, channel="web",
     )  # fmt: skip
     assert p.why == "Because it's cold"
 
 
-@pytest.mark.parametrize(("vote_type", "days", "results"), [
-    ("spending", 1, "live"), ("rules", 3, "live"), ("events", 2, "after_close"),
-])  # fmt: skip
-def test_type_sets_window_and_visibility(db, log_signer, people, vote_type, days, results):
+@pytest.mark.parametrize("days", [1, 3, 30])
+def test_the_proposer_sets_how_many_days_it_runs(db, log_signer, people, days):
     now = utcnow()
-    extra = {"amount_unknown": True} if vote_type == "spending" else {}
-    p = open_(db, log_signer, people["anna"], vote_type=vote_type, now=now, **extra)
+    p = open_(db, log_signer, people["anna"], days=days, now=now)
     assert p.opens_at == now
     assert p.closes_at == governance.closing_time(now, days, STOCKHOLM)
     assert p.closes_at - now >= timedelta(days=days)
     assert p.closes_at.astimezone(STOCKHOLM).strftime("%H:%M:%S") == "23:59:00"
-    assert (p.vote_type, p.results) == (vote_type, results)
-    assert log_of(db, "proposal.opened")[-1]["results"] == results
 
 
-def test_unknown_type_is_rejected(db, log_signer, people):
-    with pytest.raises(GovernanceError, match="not one of the vote types"):
-        open_(db, log_signer, people["anna"], vote_type="elections")
+def test_without_days_the_community_default_applies(db, log_signer, people):
+    now = utcnow()
+    p = open_(db, log_signer, people["anna"], days=None, now=now)
+    assert p.closes_at == governance.closing_time(now, VOTING["duration_days"], STOCKHOLM)
 
 
-def test_spending_needs_an_amount_or_amount_unknown(db, log_signer, people):
-    with pytest.raises(GovernanceError, match="give the amount"):
-        open_(db, log_signer, people["anna"], vote_type="spending")
-    with pytest.raises(GovernanceError, match="not both"):
-        open_(db, log_signer, people["anna"], vote_type="spending",
-              amount=Decimal(6500), amount_unknown=True)  # fmt: skip
-    priced = open_(db, log_signer, people["anna"], vote_type="spending", amount=Decimal("6500"))
-    assert (priced.has_amount, priced.amount, priced.currency) == (True, Decimal(6500), "SEK")
-    assert log_of(db, "proposal.opened")[-1]["amount"] == "6500.00"
-    unknown = open_(db, log_signer, people["anna"], vote_type="spending", amount_unknown=True)
-    assert (unknown.has_amount, unknown.amount, unknown.currency) == (True, None, "SEK")
-    assert log_of(db, "proposal.opened")[-1]["amount"] is None
+@pytest.mark.parametrize("days", [0, 31, -1, True, 2.5])
+def test_days_are_checked(db, log_signer, people, days):
+    with pytest.raises(GovernanceError, match="1 to 30 days"):
+        open_(db, log_signer, people["anna"], days=days)
 
 
-def test_other_types_have_no_amount(db, log_signer, people):
-    with pytest.raises(GovernanceError, match="Rules votes have no amount"):
-        open_(db, log_signer, people["anna"], amount=Decimal(10))
-    with pytest.raises(GovernanceError, match="Rules votes have no amount"):
-        open_(db, log_signer, people["anna"], amount_unknown=True)
+def test_ballots_are_made_for_everyone_who_may_vote_when_it_opens(db, log_signer, people):
     p = open_(db, log_signer, people["anna"])
-    assert (p.has_amount, p.amount, p.currency) == (False, None, None)
-
-
-@pytest.mark.parametrize(("raw", "value"), [
-    ("6500", Decimal("6500.00")), ("6,500", Decimal("6500.00")), (" 12.5 ", Decimal("12.50")),
-])  # fmt: skip
-def test_amounts_are_parsed(raw, value):
-    assert governance.parse_amount(raw) == value
-
-
-@pytest.mark.parametrize(("raw", "message"), [
-    ("lots", "must be a number"), ("0", "more than 0"), ("-5", "more than 0"),
-    ("1.234", "2 decimals"), ("1e20", "too large"), ("NaN", "more than 0"),
-])  # fmt: skip
-def test_bad_amounts_are_refused(raw, message):
-    with pytest.raises(GovernanceError, match=message):
-        governance.parse_amount(raw)
+    holders = db.scalars(select(Ballot.user_id).where(Ballot.proposal_id == p.id)).all()
+    assert sorted(holders) == sorted(m.id for m in people.values())
+    assert all(b.cast_at is None for b in db.scalars(select(Ballot)))
+    late = members.add_member(db, "@lou:x.test", "Lou", (), signer=log_signer)
+    db.commit()
+    with pytest.raises(NotAllowed, match="no ballot"):
+        vote(db, log_signer, late, p, 1)
 
 
 @pytest.mark.parametrize("rule", governance.REQUIRED_SHARES)
@@ -253,7 +232,7 @@ def test_the_required_share_is_compared_exactly(db, log_signer, people, rule, ch
     for who, choice in zip(("admin", "board", "anna", "ben"), choices, strict=True):
         vote(db, log_signer, people[who], p, choice)
     db.refresh(p)
-    assert (p.status, p.outcome) == ("closed", outcome)
+    assert (p.status, governance.result(db, p).outcome) == ("closed", outcome)
     closed = log_of(db, "proposal.closed")[-1]
     assert (closed["outcome"], closed["required_share"]) == (outcome, rule)
     assert "threshold_pct" not in closed
@@ -268,16 +247,15 @@ def test_without_a_choice_the_community_default_applies(db, log_signer, people):
 
 def test_rules_are_copied_at_opening(db, log_signer, people):
     p = open_(db, log_signer, people["anna"])
-    changed = {**VOTING, "quorum_pct": 90, "required_share": "three_quarters"}
-    changed["types"] = [{**t, "results": "after_close"} for t in VOTING["types"]]
+    closes = p.closes_at
+    changed = {**VOTING, "quorum_pct": 90, "required_share": "three_quarters", "duration_days": 9}
     db.get(ConfigKV, "voting").value_json = changed
     db.commit()
     db.refresh(p)
-    assert (p.quorum_pct, p.required_share, p.results) == (None, "more_than_half", "live")
-    later = open_(db, log_signer, people["anna"])
-    assert (later.quorum_pct, later.required_share, later.results) == (
-        Decimal(90), "three_quarters", "after_close"
-    )  # fmt: skip
+    assert (p.quorum_pct, p.required_share, p.closes_at) == (None, "more_than_half", closes)
+    later = open_(db, log_signer, people["anna"], days=None)
+    assert (later.quorum_pct, later.required_share) == (Decimal(90), "three_quarters")
+    assert later.closes_at - later.opens_at >= timedelta(days=9)
 
 
 def test_missing_or_outdated_voting_rules_are_reported(db, log_signer, people):
@@ -297,44 +275,83 @@ def test_missing_or_outdated_voting_rules_are_reported(db, log_signer, people):
 # --- voting ------------------------------------------------------------------
 
 
-def test_member_votes_and_the_log_keeps_the_ballot_secret(db, log_signer, people, received):
+def test_an_open_vote_names_its_ballot_and_the_log_names_the_choice(
+    db, log_signer, people, received
+):
     p = open_(db, log_signer, people["board"])
     v = vote(db, log_signer, people["anna"], p, 1, channel="matrix")
-    assert (v.user_id, v.option_id, v.channel) == (people["anna"].id, p.options[0].id, "matrix")
+    ballot = governance.ballot_of(db, p, people["anna"])
+    assert (v.ballot_id, v.option_id) == (ballot.id, p.options[0].id)
+    assert ballot.cast_at is not None
     entry = db.scalars(select(DecisionLog).where(DecisionLog.kind == "vote.cast")).one()
     assert entry.actor_user_id == people["anna"].id
-    # Who voted, on what, through which channel: never the choice.
     assert entry.payload_json == {
         "proposal_id": p.id,
         "question": p.question,
         "member_id": people["anna"].id,
         "matrix_user_id": "@anna:x.test",
         "channel": "matrix",
+        "option_id": p.options[0].id,
     }
-    assert received[-1].kind == "vote.cast"
+    assert governance.choices(db, p) == {people["anna"].id: p.options[0].id}
+    # The event says who voted, never the choice.
     assert received[-1].data == {
         "proposal_id": p.id, "member_id": people["anna"].id, "channel": "matrix"
     }  # fmt: skip
 
 
-def test_change_supersedes_the_old_vote_and_logs_no_choice(db, log_signer, people):
+def test_a_secret_vote_names_nobody_and_the_log_no_choice(db, log_signer, people):
+    p = open_(db, log_signer, people["board"], secret=True)
+    v = vote(db, log_signer, people["anna"], p, 1)
+    assert (v.ballot_id, v.option_id) == (None, p.options[0].id)
+    assert governance.has_voted(db, p, people["anna"])
+    assert governance.current_vote(db, p, people["anna"]) is None
+    assert governance.choices(db, p) == {}
+    entry = log_of(db, "vote.cast")[-1]
+    assert set(entry) == {"proposal_id", "question", "member_id", "matrix_user_id", "channel"}
+    assert log_of(db, "proposal.opened")[-1]["ballots"] == "secret"
+
+
+def test_a_secret_vote_leaves_nothing_that_links_a_person_to_a_choice(db, log_signer, people):
+    p = open_(db, log_signer, people["board"], secret=True)
+    for who, choice in (("anna", 1), ("ben", 2), ("admin", ABSTAIN)):
+        vote(db, log_signer, people[who], p, choice)
+    columns = {c.name for c in Vote.__table__.columns}
+    assert columns == {"id", "proposal_id", "option_id", "ballot_id"}  # no name, no time
+    rows = db.scalars(select(Vote).where(Vote.proposal_id == p.id)).all()
+    assert len(rows) == 3
+    assert {r.ballot_id for r in rows} == {None}
+    assert len({r.id for r in rows}) == 3
+    assert all(r.id.version == 4 for r in rows)
+
+
+def test_a_secret_vote_is_final(db, log_signer, people):
+    p = open_(db, log_signer, people["board"], secret=True)
+    vote(db, log_signer, people["anna"], p, 1)
+    for choice in (2, 1, ABSTAIN):
+        with pytest.raises(GovernanceError, match="final"):
+            vote(db, log_signer, people["anna"], p, choice)
+        db.rollback()
+    assert governance.standing(db, p).counts == {p.options[0].id: 1, p.options[1].id: 0}
+    assert "vote.changed" not in log_kinds(db)
+
+
+def test_an_open_vote_changes_in_place_without_history(db, log_signer, people):
     p = open_(db, log_signer, people["board"])
     first = vote(db, log_signer, people["anna"], p, 1)
     second = vote(db, log_signer, people["anna"], p, 2, channel="web")
-    rows = db.scalars(select(Vote).where(Vote.user_id == people["anna"].id).order_by(Vote.id))
-    old, new = rows.all()
-    assert (old.id, new.id) == (first.id, second.id)
-    assert old.superseded_at is not None
-    assert new.superseded_at is None
+    assert first.id == second.id
+    assert db.scalars(select(Vote).where(Vote.proposal_id == p.id)).all() == [second]
     assert governance.standing(db, p).counts == {p.options[0].id: 0, p.options[1].id: 1}
     changed = log_of(db, "vote.changed")[-1]
-    assert set(changed) == {"proposal_id", "question", "member_id", "matrix_user_id", "channel"}
+    assert changed["option_id"] == p.options[1].id
 
 
 def test_abstaining_counts_for_turnout_not_as_a_vote_cast(db, log_signer, people):
     p = open_(db, log_signer, people["board"])
     v = vote(db, log_signer, people["anna"], p, ABSTAIN)
     assert v.option_id is None
+    assert log_of(db, "vote.cast")[-1]["option_id"] is None
     vote(db, log_signer, people["ben"], p, 1)
     s = governance.standing(db, p)
     assert (s.abstained, s.cast, s.turnout) == (1, 1, 2)
@@ -404,17 +421,6 @@ def test_unknown_channel_is_rejected(db, log_signer, people):
         vote(db, log_signer, people["anna"], p, 1, channel="sms")
 
 
-def test_results_visibility_follows_the_type(db, log_signer, people):
-    live = open_(db, log_signer, people["anna"])
-    hidden = open_(db, log_signer, people["anna"], vote_type="events")
-    assert governance.results_visible(live) is True
-    assert governance.results_visible(hidden) is False
-    governance.cancel_proposal(db, people["board"], hidden.id, "x", signer=log_signer,
-                               channel="web")  # fmt: skip
-    db.commit()
-    assert governance.results_visible(hidden) is True
-
-
 # --- closing -----------------------------------------------------------------
 
 
@@ -426,8 +432,11 @@ def test_closes_early_when_everyone_voted_or_abstained(db, log_signer, people, r
     assert db.get(Proposal, p.id).status == "open"
     vote(db, log_signer, people["ben"], p, 2)
     db.refresh(p)
-    assert (p.status, p.outcome, p.outcome_option_id) == ("closed", "decided", p.options[0].id)
+    assert p.status == "closed"
+    assert p.closed_at is not None
+    assert p.closed_at <= p.closes_at
     closed = log_of(db, "proposal.closed")[-1]
+    assert (closed["outcome"], closed["outcome_option_id"]) == ("decided", p.options[0].id)
     assert closed["trigger"] == "all_voted"
     assert (closed["cast"], closed["abstained"], closed["turnout"], closed["eligible"]) == (
         3, 1, 4, 4
@@ -445,8 +454,9 @@ def test_exactly_half_is_rejected(db, log_signer, people):
     vote(db, log_signer, people["anna"], p, 2)
     vote(db, log_signer, people["ben"], p, 3)
     db.refresh(p)
-    assert (p.outcome, p.outcome_option_id) == ("below_threshold", None)
-    assert log_of(db, "proposal.closed")[-1]["result"] == "rejected"
+    closed = log_of(db, "proposal.closed")[-1]
+    assert (closed["outcome"], closed["outcome_option_id"]) == ("below_threshold", None)
+    assert closed["result"] == "rejected"
 
 
 def test_everyone_abstaining_decides_nothing(db, log_signer, people):
@@ -454,21 +464,30 @@ def test_everyone_abstaining_decides_nothing(db, log_signer, people):
     for who in people:
         vote(db, log_signer, people[who], p, ABSTAIN)
     db.refresh(p)
-    assert (p.status, p.outcome) == ("closed", "no_votes")
+    assert (p.status, outcome(db, p)) == ("closed", "no_votes")
 
 
-def test_deactivated_members_neither_count_nor_block_early_close(db, log_signer, people):
+def test_who_may_vote_is_fixed_when_the_vote_opens(db, log_signer, people):
+    """A ballot cast still counts after its member leaves; one never cast keeps the
+    vote open until its window ends."""
     p = open_(db, log_signer, people["board"])
     vote(db, log_signer, people["ben"], p, 2)
     people["ben"].deactivated_at = utcnow()
     db.commit()
-    for who in ("admin", "board"):
+    for who in ("admin", "board", "anna"):
         vote(db, log_signer, people[who], p, 1)
-    assert db.get(Proposal, p.id).status == "open"
-    vote(db, log_signer, people["anna"], p, 1)
+    db.refresh(p)
     closed = log_of(db, "proposal.closed")[-1]
-    assert (closed["cast"], closed["eligible"]) == (3, 3)
-    assert [t["votes"] for t in closed["tally"]] == [3, 0]
+    assert (closed["cast"], closed["eligible"]) == (4, 4)
+    assert [t["votes"] for t in closed["tally"]] == [3, 1]
+
+    q = open_(db, log_signer, people["board"])
+    people["admin"].deactivated_at = utcnow()
+    db.commit()
+    for who in ("board", "anna"):
+        vote(db, log_signer, people[who], q, 1)
+    db.refresh(q)
+    assert q.status == "open"  # the admin's ballot was never cast
 
 
 def test_closes_at_the_end_of_the_window(db, log_signer, people, make_session):
@@ -476,8 +495,10 @@ def test_closes_at_the_end_of_the_window(db, log_signer, people, make_session):
     running = open_(db, log_signer, people["board"])
     assert governance.close_due(make_session, log_signer) == 1
     db.expire_all()
-    assert db.get(Proposal, due.id).status == "closed"
-    assert db.get(Proposal, due.id).outcome == "no_votes"
+    closed = db.get(Proposal, due.id)
+    assert closed.status == "closed"
+    assert closed.closed_at == closed.closes_at  # when voting ended, not when it was noticed
+    assert outcome(db, closed) == "no_votes"
     assert db.get(Proposal, running.id).status == "open"
     assert log_of(db, "proposal.closed")[-1]["trigger"] == "window_ended"
 
@@ -488,8 +509,9 @@ def test_one_vote_is_enough_without_a_quorum(db, log_signer, people):
     governance.close_if_due(db, p.id, signer=log_signer, now=p.closes_at)
     db.commit()
     db.refresh(p)
-    assert (p.outcome, p.outcome_option_id) == ("decided", p.options[1].id)
-    assert log_of(db, "proposal.closed")[-1]["quorum_met"] is True
+    closed = log_of(db, "proposal.closed")[-1]
+    assert (closed["outcome"], closed["outcome_option_id"]) == ("decided", p.options[1].id)
+    assert closed["quorum_met"] is True
 
 
 def test_closing_is_idempotent(db, log_signer, people, make_session):
@@ -535,11 +557,9 @@ def test_board_cancels_with_a_reason(db, log_signer, people, received):
     )  # fmt: skip
     db.commit()
     db.refresh(p)
-    assert (p.status, p.ended_by, p.cancel_reason) == (
-        "cancelled",
-        people["admin"].id,
-        "Duplicate of an earlier proposal",
-    )
+    assert (p.status, p.cancel_reason) == ("cancelled", "Duplicate of an earlier proposal")
+    assert p.cancelled_at is not None
+    assert p.closed_at is None
     entry = db.scalars(select(DecisionLog).where(DecisionLog.kind == "proposal.cancelled")).one()
     assert entry.actor_user_id == people["admin"].id
     assert entry.payload_json["reason"] == "Duplicate of an earlier proposal"
@@ -622,7 +642,31 @@ def test_tally_by_rule(counts, rule, outcome):
 # --- the log tells the same story as the tables -----------------------------
 
 
-def test_log_records_turnout_and_counts_but_no_choices(db, log_signer, people):
+def test_a_secret_vote_logs_turnout_and_counts_but_no_choices(db, log_signer, people):
+    p = open_(db, log_signer, people["board"], options=("Buy", "Rent", "Wait"), secret=True)
+    vote(db, log_signer, people["anna"], p, 1)
+    vote(db, log_signer, people["ben"], p, 3)
+    vote(db, log_signer, people["admin"], p, 2)
+    vote(db, log_signer, people["board"], p, ABSTAIN)  # everyone voted: closes
+
+    assert [k for k in log_kinds(db) if k.startswith(("proposal.", "vote."))] == [
+        "proposal.opened", "vote.cast", "vote.cast", "vote.cast", "vote.cast", "proposal.closed",
+    ]  # fmt: skip
+    option_ids = {o.id for o in p.options}
+    for e in log_of(db, "vote.cast"):
+        assert not {"option_id", "label", "vote_id"} & set(e)
+        text = json.dumps(e)
+        assert not any(label in text for label in ("Buy", "Rent", "Wait"))
+        assert not option_ids & {v for v in e.values() if isinstance(v, int)} - {
+            e["proposal_id"], e["member_id"]
+        }  # fmt: skip
+    closed = log_of(db, "proposal.closed")[0]
+    assert (closed["turnout"], closed["eligible"]) == (4, 4)
+    assert closed["outcome"] == governance.result(db, p).outcome == "tie"
+    assert decision_log.verify_db(db).ok
+
+
+def test_an_open_vote_is_recounted_vote_by_vote_from_the_log(db, log_signer, people):
     p = open_(db, log_signer, people["board"], options=("Buy", "Rent", "Wait"))
     vote(db, log_signer, people["anna"], p, 1)
     vote(db, log_signer, people["ben"], p, 3)
@@ -631,43 +675,17 @@ def test_log_records_turnout_and_counts_but_no_choices(db, log_signer, people):
     vote(db, log_signer, people["board"], p, ABSTAIN)  # everyone voted: closes
 
     assert [k for k in log_kinds(db) if k.startswith(("proposal.", "vote."))] == [
-        "proposal.opened",
-        "vote.cast",
-        "vote.cast",
-        "vote.changed",
-        "vote.cast",
-        "vote.cast",
+        "proposal.opened", "vote.cast", "vote.cast", "vote.changed", "vote.cast", "vote.cast",
         "proposal.closed",
-    ]
-    # Secret ballot: no vote entry names an option, a label or a vote row.
-    option_ids = {o.id for o in p.options}
-    for kind in ("vote.cast", "vote.changed"):
-        for e in log_of(db, kind):
-            assert not {"option_id", "label", "vote_id", "from_label"} & set(e)
-            text = json.dumps(e)
-            assert not any(label in text for label in ("Buy", "Rent", "Wait"))
-            assert not option_ids & {v for v in e.values() if isinstance(v, int)} - {
-                e["proposal_id"], e["member_id"]
-            }  # fmt: skip
-
-    # What members can check from the log alone: turnout = members who voted, and
-    # the outcome follows from the logged counts under the logged rules.
-    voters = {e["member_id"] for k in ("vote.cast", "vote.changed") for e in log_of(db, k)}
-    opened = log_of(db, "proposal.opened")[0]
+    ]  # fmt: skip
+    last = {}
+    for e in log_of(db, "vote.cast") + log_of(db, "vote.changed"):
+        last[e["member_id"]] = e["option_id"]
     closed = log_of(db, "proposal.closed")[0]
-    assert closed["turnout"] == len(voters) == 4
-    assert closed["cast"] + closed["abstained"] == closed["turnout"]
     counts = {t["option_id"]: t["votes"] for t in closed["tally"]}
-    assert counts == governance.standing(db, p).counts == {
-        p.options[0].id: 0, p.options[1].id: 2, p.options[2].id: 1
-    }  # fmt: skip
-    recount = governance.tally(
-        counts, closed["eligible"], opened["quorum_pct"],
-        opened["required_share"], closed["abstained"],
-    )  # fmt: skip
-    assert (recount.outcome, recount.option_id) == (closed["outcome"], closed["outcome_option_id"])
-    db.refresh(p)
-    assert (p.outcome, p.outcome_option_id) == ("decided", p.options[1].id)
+    assert counts == {o.id: list(last.values()).count(o.id) for o in p.options}
+    assert closed["abstained"] == list(last.values()).count(None) == 1
+    assert (closed["outcome"], closed["outcome_option_id"]) == ("decided", p.options[1].id)
     assert decision_log.verify_db(db).ok
 
 
@@ -685,7 +703,7 @@ def test_failed_step_leaves_no_log_entry(db, log_signer, people):
 
 def test_events_go_out_after_commit_only(db, log_signer, people, received):
     governance.open_proposal(
-        db, people["anna"], "Q?", ("A", "B"), vote_type_slug="rules", signer=log_signer,
+        db, people["anna"], "Q?", ("A", "B"), days=3, signer=log_signer,
         channel="web",
     )  # fmt: skip
     assert received == []
@@ -695,7 +713,7 @@ def test_events_go_out_after_commit_only(db, log_signer, people, received):
     assert [e.kind for e in received] == ["proposal.opened"]
     assert received[0].data["proposal_id"] == p.id
     assert received[0].data["options"] == ["Yes", "No"]
-    assert received[0].data["results"] == "live"
+    assert received[0].data["secret"] is False
 
 
 @pytest.mark.parametrize(

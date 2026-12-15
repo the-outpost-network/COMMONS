@@ -74,7 +74,7 @@ def open_vote(db, member, log_signer):
         db.add(ConfigKV(key="voting", value_json=VOTING))
         db.flush()
     return governance.open_proposal(
-        db, member, "Buy a pump?", ("Yes", "No"), vote_type_slug="rules", signer=log_signer,
+        db, member, "Buy a pump?", ("Yes", "No"), days=3, signer=log_signer,
         channel="web",
     )  # fmt: skip
 

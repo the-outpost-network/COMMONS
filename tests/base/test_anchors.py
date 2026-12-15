@@ -68,7 +68,7 @@ def closed_vote(db, signer, people):
         people["nora"],
         "Buy a pump?",
         ("Yes", "No"),
-        vote_type_slug="rules",
+        days=3,
         signer=signer,
         channel="web",
     )

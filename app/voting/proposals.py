@@ -6,9 +6,9 @@ Every POST needs the CSRF token and redirects afterwards, so reloading never
 votes twice. There are no comments or threads: a proposal is its question, its
 options and the votes.
 
-Ballots are secret. Pages show anonymous counts (for `after_close` types only
-once voting has ended), turnout, and the signed-in member's own choice, never
-who chose what. Closed votes show the counts recorded in the decision log.
+Pages show the counts, the turnout and, in an open vote, who chose what. In a
+secret vote nobody's choice can be shown, not even to themselves after they
+voted: it has no name. Closed votes show the counts recorded in the decision log.
 """
 
 from __future__ import annotations
@@ -21,18 +21,17 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse, Response
-from sqlalchemy import case, select
+from sqlalchemy import case, func, select
 
 from app.base import auth, members
 from app.base.audit import decision_of, share_text
 from app.base.auth import DB, CsrfChecked, CurrentSession, SignedIn
 from app.base.chain_verify import reaches
-from app.base.community import Voting
 from app.base.features import PageSection
 from app.base.models import DecisionLog, User, utcnow
 from app.i18n import en
 from app.voting import governance
-from app.voting.models import MAX_OPTIONS, MIN_OPTIONS, Proposal, Vote
+from app.voting.models import MAX_OPTIONS, MIN_OPTIONS, Ballot, Proposal, Vote
 from app.voting.permissions import CANCEL_VOTES, PROPOSE, VOTE
 
 MayCancelChecked = Annotated[CurrentSession, Depends(auth.require_with_csrf(CANCEL_VOTES))]
@@ -43,15 +42,13 @@ router = APIRouter(prefix="/proposals")
 Question = Annotated[str, Form(max_length=governance.QUESTION_MAX + 20)]
 Why = Annotated[str, Form(max_length=governance.WHY_MAX + 50)]
 OptionLabel = Annotated[str, Form(max_length=governance.LABEL_MAX + 20)]
-Slug = Annotated[str, Form(max_length=40)]
-Amount = Annotated[str, Form(max_length=30)]
+Days = Annotated[str, Form(max_length=3)]
 RequiredShare = Annotated[str, Form(max_length=20)]
 Reason = Annotated[str, Form(max_length=governance.REASON_MAX + 50)]
 
 DONE = {"opened": en.PROPOSAL_OPENED, "cancelled": en.PROPOSAL_CANCELLED_DONE}
 OUTCOME_FILTERS = ("decided", "undecided", "cancelled")
 LOG_KINDS = ("proposal.opened", "proposal.closed", "proposal.cancelled")
-TYPE_TINTS = 3  # .type-0 .. .type-2 in app.css, by the type's place in the config
 
 
 def _name(member: User) -> str:
@@ -91,16 +88,6 @@ def _pct_text(value: Decimal | float | int | None) -> str:
     return f"{Decimal(str(value)).normalize():f} %"
 
 
-def amount_text(p: Proposal) -> str | None:
-    if not p.has_amount:
-        return None
-    if p.amount is None:
-        return en.VOTES_AMOUNT_UNKNOWN
-    whole = p.amount == p.amount.to_integral_value()
-    number = f"{p.amount:,.0f}" if whole else f"{p.amount:,.2f}"
-    return f"{number} {p.currency}"
-
-
 @dataclass(frozen=True)
 class OptionView:
     id: int
@@ -117,11 +104,8 @@ class VoteView:
     """One proposal as a member may see it: counts only, their own choice only."""
 
     p: Proposal
-    type_name: str
-    tint: int
     proposer: str
     proposer_chat: str | None  # open votes, not your own, proposer still active
-    amount: str | None
     needs: str  # what an answer needs, e.g. "Needs at least two thirds of the votes"
     options: list[OptionView]
     show_counts: bool
@@ -130,13 +114,15 @@ class VoteView:
     turnout: int
     eligible: int
     turnout_fill: int
-    mine: governance.Choice | None
+    mine: governance.Choice | None  # open votes only
     mine_label: str | None
+    voted: bool
     can_vote: bool
     note: str | None  # live hint: has any option the required share?
     result: str | None  # decided / undecided / cancelled
     result_text: str | None
     log_seq: dict[str, int]  # kind -> seq of this proposal's log entries
+    chosen: list[tuple[str, str]]  # open votes: (name, choice), by name
 
     @property
     def abstained_mine(self) -> bool:
@@ -159,22 +145,33 @@ def _log_entries(db: DB, ids: list[int]) -> dict[int, dict[str, tuple[int, dict[
     return out
 
 
+def _who_chose(db: DB, p: Proposal) -> list[tuple[str, str]]:
+    """An open vote's choices by name; nothing for a secret one."""
+    picked = governance.choices(db, p)
+    if not picked:
+        return []
+    people = {u.id: u for u in db.scalars(select(User).where(User.id.in_(picked)))}
+    return sorted(
+        (_name(people[uid]), governance.label_of(p, oid) or en.VOTES_ABSTAIN)
+        for uid, oid in picked.items()
+    )
+
+
 def build_views(db: DB, member: User, proposals: list[Proposal]) -> list[VoteView]:
     ids = [p.id for p in proposals]
     if not ids:
         return []
-    eligible_now = governance.eligible_count(db)
-    names = governance.type_names(db)
-    order = {slug: i for i, slug in enumerate(names)}
     entries = _log_entries(db, ids)
+    ballots = {
+        b.proposal_id: b
+        for b in db.scalars(
+            select(Ballot).where(Ballot.user_id == member.id, Ballot.proposal_id.in_(ids))
+        )
+    }
     mine = {
         v.proposal_id: v.option_id
         for v in db.scalars(
-            select(Vote).where(
-                Vote.user_id == member.id,
-                Vote.superseded_at.is_(None),
-                Vote.proposal_id.in_(ids),
-            )
+            select(Vote).where(Vote.ballot_id.in_([b.id for b in ballots.values()]))
         )
     }
     views = []
@@ -188,12 +185,15 @@ def build_views(db: DB, member: User, proposals: list[Proposal]) -> list[VoteVie
             eligible = closed["eligible"]
         else:
             s = governance.standing(db, p)
-            counts, abstained, eligible = s.counts, s.abstained, eligible_now
+            counts, abstained, eligible = s.counts, s.abstained, s.eligible
         cast = sum(counts.values())
         turnout = cast + abstained
-        show = governance.results_visible(p) and p.status != "cancelled"
+        show = p.status != "cancelled"
         top = max(counts.values(), default=0)
         leaders = [oid for oid, n in counts.items() if n == top and n > 0]
+        winner = closed.get("outcome_option_id") if closed is not None else None
+        ballot = ballots.get(p.id)
+        voted = ballot is not None and ballot.cast_at is not None
         choice: governance.Choice | None = None
         if p.id in mine:
             choice = governance.ABSTAIN if mine[p.id] is None else mine[p.id]
@@ -204,14 +204,13 @@ def build_views(db: DB, member: User, proposals: list[Proposal]) -> list[VoteVie
                 count=counts.get(o.id, 0) if show else None,
                 pct=share_text(counts.get(o.id, 0), cast) if show else None,
                 fill=_fill(_share(counts.get(o.id, 0), cast)) if show else 0,
-                leading=show
-                and (o.id == p.outcome_option_id if p.status == "closed" else leaders == [o.id]),
+                leading=show and (o.id == winner if p.status == "closed" else leaders == [o.id]),
                 mine=choice == o.id,
             )
             for o in p.options
         ]
         note = None
-        if p.status == "open" and show:
+        if p.status == "open":
             ahead = _ahead_text(p)
             lead = next((o for o in options if o.leading), None)
             if cast == 0:
@@ -224,23 +223,17 @@ def build_views(db: DB, member: User, proposals: list[Proposal]) -> list[VoteVie
         if p.status == "cancelled":
             result, result_text = "cancelled", en.VOTES_CANCELLED
         elif p.status == "closed" and closed is not None:
-            result = "decided" if p.outcome == "decided" else "undecided"
+            result = "decided" if closed["outcome"] == "decided" else "undecided"
             result_text = decision_of(closed)
         views.append(
             VoteView(
                 p=p,
-                type_name=names.get(p.vote_type, p.vote_type),
-                tint=order.get(p.vote_type, 0) % TYPE_TINTS,
-                proposer=en.VOTES_ANONYMOUS if p.anonymous else _name(p.creator),
+                proposer=_name(p.creator),
                 proposer_chat=(
                     members.chat_link(p.creator)
-                    if p.status == "open"
-                    and not p.anonymous
-                    and p.created_by != member.id
-                    and p.creator.is_active
+                    if p.status == "open" and p.created_by != member.id and p.creator.is_active
                     else None
                 ),
-                amount=amount_text(p),
                 needs=_sentence(needs_text(p)),
                 options=options,
                 show_counts=show,
@@ -257,11 +250,18 @@ def build_views(db: DB, member: User, proposals: list[Proposal]) -> list[VoteVie
                     if choice is not None
                     else None
                 ),
-                can_vote=p.status == "open" and member.may(VOTE),
+                voted=voted,
+                can_vote=(
+                    p.status == "open"
+                    and ballot is not None
+                    and member.may(VOTE)
+                    and not (p.secret and voted)
+                ),
                 note=note,
                 result=result,
                 result_text=result_text,
                 log_seq={kind: seq for kind, (seq, _) in logged.items()},
+                chosen=_who_chose(db, p),
             )
         )
     return views
@@ -276,7 +276,7 @@ def soonest_open(db: DB, member: User) -> VoteView | None:
     """The open vote that closes first."""
     p = db.scalar(
         select(Proposal)
-        .where(Proposal.status == "open")
+        .where(governance.is_open())
         .order_by(Proposal.closes_at, Proposal.id)
         .limit(1)
     )
@@ -320,18 +320,18 @@ def list_proposals(
     request: Request,
     db: DB,
     current: SignedIn,
-    type: Annotated[str, Query(max_length=40)] = "",
     outcome: Annotated[str, Query(max_length=20)] = "",
     done: Annotated[str, Query(max_length=20)] = "",
     p: Annotated[int | None, Query(ge=1)] = None,
 ) -> Response:
     """Member: open votes (closing soonest first) with one-tap voting, then past votes."""
+    is_open = governance.is_open()
     proposals = list(
         db.scalars(
             select(Proposal).order_by(
-                case((Proposal.status == "open", 0), else_=1),
-                case((Proposal.status == "open", Proposal.closes_at), else_=None),
-                Proposal.ended_at.desc(),
+                case((is_open, 0), else_=1),
+                case((is_open, Proposal.closes_at), else_=None),
+                func.coalesce(Proposal.closed_at, Proposal.cancelled_at).desc(),
                 Proposal.id.desc(),
             )
         )
@@ -339,8 +339,6 @@ def list_proposals(
     views = build_views(db, current.member, proposals)
     open_ = [v for v in views if v.p.status == "open"]
     past = [v for v in views if v.p.status != "open"]
-    if type:
-        past = [v for v in past if v.p.vote_type == type]
     if outcome in OUTCOME_FILTERS:
         past = [v for v in past if v.result == outcome]
     message = None
@@ -348,6 +346,8 @@ def list_proposals(
         voted = next((v for v in open_ + past if v.p.id == p), None)
         if voted is not None and voted.mine_label:
             message = en.VOTES_VOTED.format(label=voted.mine_label, question=voted.p.question)
+        elif voted is not None and voted.voted:
+            message = en.VOTES_VOTED_HIDDEN.format(question=voted.p.question)
     return _render(
         request,
         current,
@@ -357,7 +357,6 @@ def list_proposals(
         past=past,
         rules=_rules(db),
         eligible=governance.eligible_count(db),
-        filter_type=type,
         filter_outcome=outcome if outcome in OUTCOME_FILTERS else "",
         outcome_filters=OUTCOME_FILTERS,
         done=message,
@@ -375,13 +374,11 @@ def day_text(ts: datetime, tz: ZoneInfo, now: datetime) -> str:
     return text if local.year == now.astimezone(tz).year else f"{text} {local.year}"
 
 
-def _runs_until(rules: Voting | None, now: datetime, tz: ZoneInfo) -> dict[str, str]:
-    """Type slug -> the day a vote opened now would close at its end."""
-    if rules is None:
-        return {}
+def _runs_until(now: datetime, tz: ZoneInfo) -> dict[int, str]:
+    """Days -> the day a vote opened now would close at its end."""
     return {
-        t.slug: day_text(governance.closing_time(now, t.duration_days, tz), tz, now)
-        for t in rules.types
+        days: day_text(governance.closing_time(now, days, tz), tz, now)
+        for days in range(1, governance.MAX_DAYS + 1)
     }
 
 
@@ -408,7 +405,7 @@ def _form(
         rules=rules,
         error=error or (None if rules else en.VOTES_NOT_CONFIGURED),
         pct=_pct_text,
-        runs_until=_runs_until(rules, now, tz),
+        runs_until=_runs_until(now, tz),
         shown_on=now.astimezone(tz).date().isoformat(),
         limits={
             "question": governance.QUESTION_MAX,
@@ -423,14 +420,12 @@ def new_proposal(request: Request, db: DB, current: MayPropose) -> Response:
     """Those who may propose: an empty proposal, Yes / No filled in."""
     rules = _rules(db)
     form = {
-        "vote_type": rules.types[0].slug if rules else "",
+        "days": rules.duration_days if rules else 0,
         "question": "",
         "why": "",
         "options": list(en.VOTES_DEFAULT_OPTIONS),
-        "amount": "",
-        "amount_unknown": False,
         "required_share": rules.required_share if rules else "",
-        "anonymous": False,
+        "hidden": False,
     }
     return _form(request, db, current, form)
 
@@ -440,13 +435,11 @@ def create_proposal(
     request: Request,
     db: DB,
     current: CsrfChecked,
-    vote_type: Slug,
     question: Question,
     why: Why = "",
-    amount: Amount = "",
-    amount_unknown: Annotated[str, Form(max_length=5)] = "",
+    days: Days = "",
     required_share: RequiredShare = "",
-    anonymous: Annotated[str, Form(max_length=5)] = "",
+    ballots: Annotated[str, Form(max_length=6)] = "",
     shown_on: Annotated[str, Form(max_length=10)] = "",
     option_1: OptionLabel = "",
     option_2: OptionLabel = "",
@@ -455,44 +448,43 @@ def create_proposal(
     option_5: OptionLabel = "",
     option_6: OptionLabel = "",
 ) -> Response:
-    """Member: open a vote. Its type sets the voting period; the proposer may set
-    the required share (one of four rules; empty = the community's default)."""
+    """Member: open a vote. The proposer sets how many days it runs, the required
+    share (one of four rules) and whether it is open or secret; empty = defaults."""
     options = [option_1, option_2, option_3, option_4, option_5, option_6]
-    unknown = amount_unknown == "1"
-    hide_name = anonymous == "1"
+    secret = ballots == "secret"
+    rules = _rules(db)
+    chosen_days = int(days) if days.isdecimal() else None
     form = {
-        "vote_type": vote_type,
+        "days": chosen_days or (rules.duration_days if rules else 0),
         "question": question,
         "why": why,
         "options": options,
-        "amount": amount,
-        "amount_unknown": unknown,
         "required_share": required_share,
-        "anonymous": hide_name,
+        "hidden": secret,
     }
     tz = ZoneInfo(request.app.state.settings.timezone)
     now = utcnow()
-    rules = _rules(db)
+    if ballots not in ("", "open", "secret"):
+        return _form(request, db, current, form, en.PROPOSAL_OPEN_OR_HIDDEN, 400)
     # The proposer saw the closing day of a vote opened on `shown_on`; after midnight
     # it would close a day later than that, so they see the new day first.
-    if shown_on and shown_on != now.astimezone(tz).date().isoformat():
-        kind = next((t for t in rules.types if t.slug == vote_type), None) if rules else None
-        if kind is not None:
-            day = day_text(governance.closing_time(now, kind.duration_days, tz), tz, now)
+    if shown_on and shown_on != now.astimezone(tz).date().isoformat() and rules is not None:
+        length = chosen_days or rules.duration_days
+        if 1 <= length <= governance.MAX_DAYS:
+            day = day_text(governance.closing_time(now, length, tz), tz, now)
             return _form(request, db, current, form, en.PROPOSAL_DAY_CHANGED.format(day=day), 409)
+    if days and not (chosen_days and 1 <= chosen_days <= governance.MAX_DAYS):
+        return _form(request, db, current, form, en.PROPOSAL_DAYS_NUMBER, 400)
     try:
-        value = governance.parse_amount(amount) if amount.strip() else None
         proposal = governance.open_proposal(
             db,
             current.member,
             question,
             [o for o in options if o.strip()],
-            vote_type_slug=vote_type,
             why=why,
-            amount=value,
-            amount_unknown=unknown,
+            days=chosen_days,
             required_share=required_share or None,
-            anonymous=hide_name,
+            secret=secret,
             signer=request.app.state.log_signer,
             channel="web",
             now=now,
@@ -523,6 +515,8 @@ def _detail(
     message = DONE.get(done or "")
     if done == "voted" and view.mine_label:
         message = en.VOTES_VOTED.format(label=view.mine_label, question=proposal.question)
+    elif done == "voted" and view.voted:
+        message = en.VOTES_VOTED_HIDDEN.format(question=proposal.question)
     if proposal.quorum_pct is None:
         rules = en.VOTES_RULE_NO_QUORUM.format(needs=needs_text(proposal))
     else:
@@ -550,7 +544,7 @@ def show_proposal(
     proposal_id: int,
     done: Annotated[str, Query(max_length=20)] = "",
 ) -> Response:
-    """Member: one vote, its anonymous counts, my own choice and the result."""
+    """Member: one vote, its counts, who chose what in an open vote, and the result."""
     return _detail(request, db, current, _proposal(db, proposal_id), done=done)
 
 

@@ -54,7 +54,7 @@ def test_example_is_valid():
     assert config.rentals.open_rental_hours == 2
     assert config.voting.quorum_pct is None
     assert config.voting.required_share == "more_than_half"
-    assert [t.slug for t in config.voting.types] == ["spending", "rules", "events"]
+    assert config.voting.duration_days == 2
 
 
 def test_example_guide_fits_the_model_context():
@@ -130,13 +130,24 @@ def test_roles_can_be_renamed():
     assert {r.name for r in config.roles} == {"Member", "Council", "Admin", "Visitor"}
 
 
-def test_vote_types_are_checked():
-    source = example().replace("slug: rules", "slug: spending")
-    assert "voting.types: slug 'spending' is used twice" in problems(source)
-    assert "voting.types[2] (events).results: must be 'live' or 'after_close'" in problems(
-        example().replace("results: after_close", "results: secret")
-    )
-    assert "set a currency" in problems(example().replace("currency: SEK", "currency: null"))
+def test_settings_from_before_open_and_secret_votes_keep_working():
+    """Vote types and a currency are gone; the first type's length is the default."""
+    older = {
+        "quorum_pct": 50,
+        "required_share": "more_than_half",
+        "currency": "SEK",
+        "types": [{"slug": "spending", "name": "Spending", "duration_days": 5, "amount": True},
+                  {"slug": "events", "name": "Events", "duration_days": 1}],
+    }  # fmt: skip
+    voting = community.Voting.model_validate(older)
+    assert (voting.duration_days, voting.quorum_pct) == (5, 50)
+    assert "types" not in voting.model_dump()
+
+
+@pytest.mark.parametrize("days", ["0", "31"])
+def test_the_voting_length_is_checked(days):
+    source = example().replace("duration_days: 2", f"duration_days: {days}")
+    assert "duration_days" in problems(source)
 
 
 @pytest.mark.parametrize(("number", "rule"), [
@@ -246,7 +257,7 @@ def test_outdated_voting_rules_are_replaced_once_and_signed(clean_db, signer):
     community.seed_once(clean_db, EXAMPLE, LOG, signer)
     with Session(clean_db) as db:
         voting = community.get(db, "voting")
-        assert [t["slug"] for t in voting["types"]] == ["spending", "rules", "events"]
+        assert voting["duration_days"] == 2
         last = dl.load_entries(db)[-1]
         assert last["kind"] == "config.changed"
         assert last["payload"]["key"] == "voting"
@@ -270,7 +281,7 @@ def test_missing_voting_rules_are_added_once_and_signed(clean_db, signer):
     community.seed_once(clean_db, EXAMPLE, LOG, signer)
     with Session(clean_db) as db:
         voting = community.get(db, "voting")
-        assert [t["slug"] for t in voting["types"]] == ["spending", "rules", "events"]
+        assert voting["duration_days"] == 2
         last = dl.load_entries(db)[-1]
         assert last["kind"] == "config.changed"
         assert last["payload"]["key"] == "voting"
