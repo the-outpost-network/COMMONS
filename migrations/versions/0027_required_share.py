@@ -4,8 +4,8 @@
 `threshold_pct` and are still decided and recounted by it; every proposal has
 exactly one of the two. The guard keeps both fixed once a vote is open.
 
-Revision ID: 0026_required_share
-Revises: 0025_chat_drafts
+Revision ID: 0027_required_share
+Revises: 0026_chat_messages
 """
 
 from __future__ import annotations
@@ -13,8 +13,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0026_required_share"
-down_revision = "0025_chat_drafts"
+revision = "0027_required_share"
+down_revision = "0026_chat_messages"
 branch_labels = None
 depends_on = None
 
