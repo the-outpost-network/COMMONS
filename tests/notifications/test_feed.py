@@ -82,11 +82,11 @@ class Writer:
 
     def __init__(self, down: bool = False) -> None:
         self.down = down
-        self.asked: list[tuple[str, list]] = []
+        self.asked: list[str] = []
 
-    async def write_message(self, db, facts, *, member, history=None):
+    async def write_message(self, db, facts, *, member):
         assert member is None  # the room
-        self.asked.append((facts, history))
+        self.asked.append(facts)
         return None if self.down else f"Post: {facts}"
 
 
@@ -194,7 +194,7 @@ def test_due_posts_and_latest_id(db, nora, resources):
     assert feed.due_ids(db, 0) == [first.id, second.id]
 
 
-def test_commons_writes_each_post_once_after_the_earlier_ones(db, nora, resources):
+def test_commons_writes_each_post_once(db, nora, resources):
     water, _ = resources
     add(db, nora, water, "reading", 1800)
     add(db, nora, water, "use", 20)
@@ -205,7 +205,7 @@ def test_commons_writes_each_post_once_after_the_earlier_ones(db, nora, resource
     assert post["line"] == post["text"]  # a quick fix to this entry replaces it
     assert post["entry_id"] == first.details["entry_id"]
     anyio.run(feed.written, db, writer, second.id)
-    assert writer.asked[1] == (summary(second), [{"role": "assistant", "content": post["text"]}])
+    assert writer.asked[1] == summary(second)
     again = anyio.run(feed.written, db, writer, first.id)
     assert again["text"] == post["text"]
     assert len(writer.asked) == 2  # written once

@@ -41,7 +41,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.badges.models import BadgeRule, MemberBadge
-from app.base import community, features
+from app.base import chat_memory, community, features
 from app.base.contributions import Section
 from app.base.models import User, utcnow
 from app.i18n import en
@@ -191,6 +191,7 @@ def export(db: Session, member: User) -> dict[str, Any]:
     }
     for rows in features.all_parts("member_export"):
         data.update(rows(db, member))
+    data["chat_with_commons"] = chat_memory.export(db, member)
     data["badges"] = [
         {"slug": slug, "name": name, "awarded_at": _iso(at)} for slug, name, at in badges
     ]

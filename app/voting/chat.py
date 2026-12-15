@@ -12,6 +12,7 @@ member voted stays secret, also from the model.
 
 from __future__ import annotations
 
+from langchain_core.messages import BaseMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from sqlalchemy.orm import Session
 
@@ -123,6 +124,10 @@ which every member is told.
     def without_secrets(self, history: list[dict[str, str]]) -> list[dict[str, str]]:
         # How the member voted never reaches the model; what a vote is about does.
         return vote_chat.without_ballots(history)
+
+    def keeps_out(self, turn: list[BaseMessage]) -> bool:
+        # A turn that cast a ballot is never kept: how the member voted stays secret.
+        return any(isinstance(m, ToolMessage) and m.name == "vote" for m in turn)
 
     def hides(self, quoted: str) -> bool:
         return vote_chat.shows_ballot(quoted)

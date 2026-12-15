@@ -6,8 +6,8 @@ and any fact that can't be read back later. The row exists exactly when the chan
 does, so a restart of the bot loses none. It is due at once, or when the
 community's quiet hours end.
 
-COMMONS' agent writes every message in its own words, when it goes out, after the
-chat so far (app/base/assistant.py `write_message`); the text is kept, so a message
+COMMONS' agent writes every message in its own words, when it goes out, as the next
+turn of the chat (app/base/assistant.py `write_message`); the text is kept, so a message
 sent again says the same. Code only says what happened: each feature gives the
 facts of its kinds under the part "messages" (kind -> builder). A builder gets the
 row and returns {"facts": ..., plus what the bot needs}, `WAIT` to try again later,
@@ -54,7 +54,6 @@ class Writer(Protocol):
         facts: str,
         *,
         member: User | None,
-        history: list[dict[str, str]] | None = None,
     ) -> str | None: ...
 
 
@@ -256,7 +255,6 @@ async def write(
     db: Session,
     writer: Writer,
     notification_id: int,
-    history: list[dict[str, str]],
     *,
     now: datetime,
     tz: ZoneInfo,
@@ -279,7 +277,7 @@ async def write(
         return None, False
     member, facts = n.user, made["facts"]
     db.commit()  # no open transaction while the model is thinking
-    text = await writer.write_message(db, facts, member=member, history=history)
+    text = await writer.write_message(db, facts, member=member)
     if text is None:
         return None, False
     n = db.get(Notification, notification_id)

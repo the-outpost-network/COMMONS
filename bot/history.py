@@ -1,11 +1,10 @@
-"""The chat so far, for the app: the last messages of the room, reminders included.
+"""What a shared room said, for the app: its last messages, with who wrote them.
 
-The bot reads the room's latest messages from Matrix (bot/main.py decrypts
-them) and passes the last `LIMIT`, oldest first, so "I returned it" after a
-reminder about the saw means the saw. In a shared room that includes what the
-others wrote, with who wrote it, so COMMONS knows what people are talking about
-when someone asks it something. The app acts only on the words of the member who
-asked.
+COMMONS keeps its own chats (app/base/chat_memory.py), but not what others say in a
+shared room without asking it. So for a message in a shared room the bot reads the
+room's latest messages from Matrix (bot/main.py decrypts them) and passes the last
+`LIMIT`, oldest first: COMMONS knows what people are talking about when someone
+asks it something. The app acts only on the words of the member who asked.
 """
 
 from __future__ import annotations

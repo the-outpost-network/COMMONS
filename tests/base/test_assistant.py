@@ -119,7 +119,7 @@ def test_member_text_stays_out_of_the_system_prompt(client, nora, fake_model) ->
     assert system.type == "system"
     assert system.content == en.ASSISTANT_SYSTEM_PROMPT
     assert chat[-1].type == "human"
-    assert chat[-1].content.endswith(en.ASSISTANT_FIRST.format(message=attack))
+    assert chat[-1].content.endswith(attack)
 
 
 def test_the_message_says_when_it_is_and_where(client, nora, fake_model) -> None:
@@ -134,18 +134,33 @@ def test_the_message_says_when_it_is_and_where(client, nora, fake_model) -> None
     assert fake_model.seen[0][0].content == fake_model.seen[1][0].content
 
 
-def test_the_chat_so_far_comes_from_the_bot(client, nora, fake_model) -> None:
-    """The model reads the last 10 messages of the Matrix chat, reminders included."""
-    history = history_of(*(("assistant" if n % 2 else "user", f"message {n}.") for n in range(14)))
-    fake_model.take(says("ok"))
-    reply(client, "and now?", history=history)
-    _, chat = fake_model.seen[0]
-    # One human message: the chat so far as a transcript, then the new message. Earlier
-    # replies are not the model's own turns: they come without the tool calls behind them.
-    assert chat.type == "human"
-    earlier = [f"{'COMMONS' if n % 2 else 'Member'}: message {n}." for n in range(4, 14)]
-    expected = en.ASSISTANT_EARLIER.format(earlier="\n".join(earlier), message="and now?")
-    assert chat.content.endswith("\n\n" + expected)
+def test_the_chat_goes_on_with_the_models_own_turns(client, nora, fake_model) -> None:
+    """The next message reads the earlier ones as they were, tool calls included, not
+    the room's text from the bot."""
+    fake_model.take(calls("look_up", words="saw"), says("Nobody has the saw."))
+    reply(client, "who has the saw?", direct=True, history=history_of(("user", "old text")))
+    fake_model.take(says("Ask Adelia."))
+    reply(client, "and now?", direct=True)
+    _, asked, called, looked, answered, now = fake_model.seen[-1]
+    assert [m.type for m in (asked, called, looked, answered, now)] == [
+        "human", "ai", "tool", "ai", "human"
+    ]  # fmt: skip
+    assert asked.content.endswith("\n\nwho has the saw?")
+    assert called.tool_calls[0]["name"] == "look_up"
+    assert answered.content == "Nobody has the saw."
+    assert now.content.endswith("\n\nand now?")
+    assert "old text" not in str(fake_model.seen[-1])
+
+
+def test_each_member_has_their_own_private_chat(client, db, nora, fake_model) -> None:
+    members.add_member(db, ADELIA, "Adelia")
+    db.commit()
+    fake_model.take(says("Hi Nora."))
+    reply(client, "I am Nora", direct=True)
+    fake_model.take(says("Hi."))
+    r = say(client, "hello", direct=True, sender=ADELIA, room="!other:x")
+    assert r.status_code == 200, r.text
+    assert "I am Nora" not in str(fake_model.seen[-1])
 
 
 def test_in_a_shared_room_the_model_reads_who_said_what(client, db, nora, fake_model) -> None:
