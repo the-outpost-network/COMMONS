@@ -31,7 +31,7 @@ from tests.test_security_headers import EXPECTED_CSP
 
 from app.base import members
 from app.base.models import ConfigKV, DecisionLog, Invite, utcnow
-from app.bookings import bookings, places
+from app.bookings import bookings, checklists, places
 from app.rentals import rentables
 from app.rentals import rentals as calendar
 from app.rentals.models import Rental
@@ -91,6 +91,7 @@ MATRIX: dict[tuple[str, str], tuple] = {
     ("POST", "/bookings/{booking_id}/cancel"):    (401, 403, 403, 403, 401),
     ("POST", "/bookings/{booking_id}/arrived"):   (401, 403, 403, 403, 401),
     ("POST", "/bookings/{booking_id}/left"):      (401, 403, 403, 403, 401),
+    ("POST", "/bookings/{booking_id}/checklist/{point_id}"): (401, 403, 403, 403, 401),
     # The board's planning: only who may confirm bookings.
     ("GET", "/planning"):                         (401, 403, OK,  OK,  401),
     ("GET", "/planning/{booking_id}"):            (401, 403, OK,  OK,  401),
@@ -158,6 +159,15 @@ MATRIX: dict[tuple[str, str], tuple] = {
     ("POST", "/admin/places/tents/{tent_id}/restore"):   (401, 403, 403, OK,  401),
     ("GET", "/admin/places/tents/{tent_id}/delete"):     (401, 403, 403, OK,  401),
     ("POST", "/admin/places/tents/{tent_id}/delete"):    (401, 403, 403, OK,  401),
+    ("GET", "/admin/checklists"):                        (401, 403, 403, OK,  401),
+    ("GET", "/admin/checklists/new"):                    (401, 403, 403, OK,  401),
+    ("POST", "/admin/checklists"):                       (401, 403, 403, OK,  401),
+    ("GET", "/admin/checklists/{point_id}/edit"):        (401, 403, 403, OK,  401),
+    ("POST", "/admin/checklists/{point_id}/edit"):       (401, 403, 403, OK,  401),
+    ("POST", "/admin/checklists/{point_id}/up"):         (401, 403, 403, OK,  401),
+    ("POST", "/admin/checklists/{point_id}/down"):       (401, 403, 403, OK,  401),
+    ("GET", "/admin/checklists/{point_id}/delete"):      (401, 403, 403, OK,  401),
+    ("POST", "/admin/checklists/{point_id}/delete"):     (401, 403, 403, OK,  401),
     # The bot (internal service token); Caddy also blocks /internal from outside
     ("POST", "/internal/assistant"):              (401, 401, 401, 401, OK),
     ("GET", "/internal/notifications"):           (401, 401, 401, 401, OK),
@@ -191,6 +201,8 @@ FORMS: dict[str, dict] = {
                                         "camping_spots": "9", "parking_spots": "9"},
     "/admin/places/spaces/{space_id}/beds": {"name": "Bunk 2", "capacity": "1"},
     "/admin/places/beds/{bed_id}": {"name": "Changed", "capacity": "3"},
+    "/admin/checklists": {"checklist": "leaving", "text": "Close the gate", "only": ""},
+    "/admin/checklists/{point_id}/edit": {"text": "Changed", "only": "last"},
     "/admin/places/tents": {"name": "Dome", "capacity": "2", "spots_needed": "1"},
     "/admin/places/tents/{tent_id}": {"name": "Changed", "capacity": "5", "spots_needed": "3"},
     "/admin/rentable/{thing_id}": {"name": "Changed", "type": "tool", "location": "",
@@ -275,6 +287,9 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
     stay = bookings.Stay(first, first + timedelta(days=2), (bookings.Place(1, bed=bed),))
     # A member's request: one the board books itself counts at once.
     booking = bookings.book(db, creator, stay)
+    point = checklists.create(
+        db, checklists.PointSpec(checklist="arriving", text="Say hello", only="")
+    )
     db.commit()
     thing_before = rentables.values(thing)
     places_before = (places.space_values(meadow), places.bed_values(bed), places.tent_values(tent))
@@ -301,6 +316,7 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
         tent_id=tent.id,
         rental_id=rental.id,
         booking_id=booking.id,
+        point_id=point.id,
         token="A" * 43,
         code="AAAA-BBBB-CCCC-DDDD-EEEE",
     )

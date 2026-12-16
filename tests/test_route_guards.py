@@ -128,6 +128,7 @@ SETTINGS_RIGHTS = {
     "/admin/resources": MANAGE_RESOURCES,
     "/admin/rentable": MANAGE_RENTABLES,
     "/admin/places": MANAGE_SETTINGS,
+    "/admin/checklists": MANAGE_SETTINGS,
 }
 
 

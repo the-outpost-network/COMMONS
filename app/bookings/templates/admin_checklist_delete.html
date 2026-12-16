@@ -1,0 +1,14 @@
+{% extends "settings_base.html" %}
+{% block settings %}
+  <section class="card" aria-label="{{ title }}">
+    <p><strong>{{ en.CHECKLIST_DELETE_ASK }}</strong></p>
+    <p>{{ point.text }}</p>
+    <div class="actions">
+      <form method="post" action="/admin/checklists/{{ point.id }}/delete">
+        <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+        <button class="btn danger" type="submit">Yes, delete</button>
+      </form>
+      <a class="btn secondary" href="/admin/checklists">Cancel</a>
+    </div>
+  </section>
+{% endblock %}
