@@ -19,7 +19,7 @@ from app.base import members
 from app.base.models import DecisionLog, utcnow
 from app.bookings import bookings, checklists, places, upkeep
 from app.bookings.bookings import Place, Stay
-from app.bookings.models import ChecklistTick
+from app.bookings.models import Booking, ChecklistTick
 
 NORA = f"@nora:{SERVER}"
 TOM = f"@tom:{SERVER}"
@@ -84,6 +84,11 @@ def in_tent(where) -> Place:
     return Place(1, tent=where["tent"], space=where["meadow"])
 
 
+def nobody_else_here(db, member, booking) -> None:
+    checklists.say_who_stays(db, member, booking, someone_stays=False)
+    db.commit()
+
+
 def texts(db, booking, checklist="leaving") -> list[str]:
     return [p.text for p in checklists.for_stay(db, booking, checklist)]
 
@@ -96,6 +101,8 @@ def test_the_tent_sleeper_cleans_the_tent_and_the_school_sleeper_the_school(
 ):
     tent = stay(db, people["nora"], in_tent(where))
     school = stay(db, people["tom"], Place(1, bed=where["bed"]))
+    nobody_else_here(db, people["nora"], tent)
+    nobody_else_here(db, people["tom"], school)
     assert texts(db, tent) == [
         "Empty the trash",
         "Clean and close the tent",
@@ -107,6 +114,8 @@ def test_the_tent_sleeper_cleans_the_tent_and_the_school_sleeper_the_school(
 def test_only_the_last_to_leave_switches_everything_off(db, people, where, lists):
     leaves_first = stay(db, people["nora"], in_tent(where), nights=2)
     stays_on = stay(db, people["tom"], Place(1, bed=where["bed"]), nights=5)
+    nobody_else_here(db, people["nora"], leaves_first)  # wrong: Tom is booked
+    nobody_else_here(db, people["tom"], stays_on)
     assert "Switch everything off" not in texts(db, leaves_first)
     assert "Switch everything off" in texts(db, stays_on)
     assert not checklists.is_last_to_leave(db, leaves_first)
@@ -129,11 +138,50 @@ def test_a_cancelled_stay_does_not_count_as_staying(db, people, where, lists):
     assert checklists.is_last_to_leave(db, nora)
 
 
-def test_the_last_point_tells_the_model_someone_may_be_there_unbooked(db, people, where, lists):
+def test_commons_asks_before_it_calls_someone_the_last(db, people, where, lists):
     booking = stay(db, people["nora"], in_tent(where))
+    assert checklists.asks_who_stays(db, booking)
+    assert "Switch everything off" not in texts(db, booking)
+    said = checklists.text_for_stay(db, booking, "leaving")
+    assert "Ask whether anyone else is still on the property" in said
+    nobody_else_here(db, people["nora"], booking)
+    assert not checklists.asks_who_stays(db, booking)
     said = checklists.text_for_stay(db, booking, "leaving")
     assert "3. Switch everything off" in said
-    assert "people can be here without a booking" in said
+    assert "they said nobody else is here" in said
+    assert "Ask whether" not in said
+
+
+def test_someone_still_here_keeps_the_last_points_away(db, people, where, lists):
+    booking = stay(db, people["nora"], in_tent(where))
+    checklists.say_who_stays(db, people["nora"], booking, someone_stays=True)
+    assert "Switch everything off" not in texts(db, booking)
+    assert not checklists.asks_who_stays(db, booking)
+    assert "They said someone else is still here" in checklists.text_for_stay(
+        db, booking, "leaving"
+    )
+    checklists.say_who_stays(db, people["nora"], booking, someone_stays=None)
+    assert checklists.asks_who_stays(db, booking)  # taken back: asked again
+
+
+def test_no_question_when_someone_is_booked_after_or_there_is_no_last_point(
+    db, people, where, lists
+):
+    leaves_first = stay(db, people["nora"], in_tent(where), nights=2)
+    stay(db, people["tom"], Place(1, bed=where["bed"]), nights=5)
+    assert not checklists.asks_who_stays(db, leaves_first)
+    checklists.delete(db, lists["lights"])
+    db.commit()
+    alone = stay(db, people["ada"], Place(1, bed=where["bed"]), first=10)
+    assert not checklists.asks_who_stays(db, alone)
+
+
+def test_only_the_member_answers_for_their_stay(db, people, where, lists):
+    booking = stay(db, people["nora"], in_tent(where))
+    for other in (people["tom"], people["ada"]):
+        with pytest.raises(bookings.NotAllowed):
+            checklists.say_who_stays(db, other, booking, someone_stays=False)
+    assert booking.someone_stays_on is None
 
 
 def test_kinds_of_place(db, people, where):
@@ -168,7 +216,7 @@ def test_ticks_belong_to_the_stay_and_can_be_undone(db, people, where, lists):
     checklists.tick(db, people["nora"], booking, [lists["trash"].id])
     checklists.tick(db, people["nora"], booking, [lists["trash"].id])
     db.commit()
-    assert [p.ticked for p in checklists.for_stay(db, booking, "leaving")] == [True, False, False]
+    assert [p.ticked for p in checklists.for_stay(db, booking, "leaving")] == [True, False]
     checklists.tick(db, people["nora"], booking, [lists["trash"].id], undo=True)
     db.commit()
     assert not any(p.ticked for p in checklists.for_stay(db, booking, "leaving"))
@@ -228,11 +276,22 @@ def test_in_chat_the_member_sees_and_ticks_off_their_list(
     said = told(client, fake_model, "tick_off", which="leaving", points="1, 2")
     assert said == "Ticked off: Empty the trash; Clean and close the tent."
     db.expire_all()
-    assert [p.ticked for p in checklists.for_stay(db, booking, "leaving")] == [True, True, False]
+    assert [p.ticked for p in checklists.for_stay(db, booking, "leaving")] == [True, True]
     said = told(client, fake_model, "tick_off", which="leaving", points="7")
     assert said == "There is no point 7 on that checklist."
     said = told(client, fake_model, "tick_off", which="leaving", points="2", undo=True)
     assert said == "No longer ticked off: Clean and close the tent."
+
+
+def test_in_chat_the_member_answers_who_is_still_here(client, db, people, where, lists, fake_model):
+    booking = stay(db, people["nora"], in_tent(where))
+    said = told(client, fake_model, "checklist", which="leaving")
+    assert "Ask whether anyone else is still on the property" in said
+    said = told(client, fake_model, "who_stays", someone_stays=False)
+    assert said.startswith("Written down: nobody else is on the property.")
+    assert "3. Switch everything off" in said
+    db.expire_all()
+    assert db.get(Booking, booking.id).someone_stays_on is False
 
 
 def test_in_chat_the_list_name_is_one_of_the_two(client, db, people, where, lists, fake_model):
@@ -290,6 +349,38 @@ def test_the_leaving_list_shows_once_the_stay_has_begun(
     assert "Clean and close the tent" in page
     assert "When you arrive" not in page
     assert "Vacuum the school" not in page
+
+
+def test_on_the_web_the_leaving_list_asks_who_is_still_here(
+    client, fake_matrix, db, people, where, lists
+):
+    booking = stay(db, people["nora"], in_tent(where), first=0)
+    signed_in(client, fake_matrix, NORA)
+    page = client.get("/bookings").text
+    assert "Is anyone else still on the property?" in page
+    assert "Switch everything off" not in page
+    r = post(client, f"/bookings/{booking.id}/who-stays", {"someone_stays": "no"})
+    assert (r.status_code, r.headers["location"]) == (303, "/bookings#checklist")
+    page = client.get("/bookings").text
+    assert "Switch everything off" in page
+    assert "Is anyone else still on the property?" not in page
+    post(client, f"/bookings/{booking.id}/who-stays", {"someone_stays": ""})  # change it
+    post(client, f"/bookings/{booking.id}/who-stays", {"someone_stays": "yes"})
+    page = client.get("/bookings").text
+    assert "Switch everything off" not in page
+    assert "You said someone else is still here" in page
+    assert (
+        post(client, f"/bookings/{booking.id}/who-stays", {"someone_stays": "x"}).status_code == 400
+    )
+
+
+def test_someone_else_cannot_answer_for_a_member(client, fake_matrix, db, people, where, lists):
+    booking = stay(db, people["nora"], in_tent(where))
+    signed_in(client, fake_matrix, TOM)
+    r = post(client, f"/bookings/{booking.id}/who-stays", {"someone_stays": "no"})
+    assert r.status_code == 403
+    db.expire_all()
+    assert db.get(Booking, booking.id).someone_stays_on is None
 
 
 def test_someone_else_cannot_tick_a_members_point(client, fake_matrix, db, people, where, lists):

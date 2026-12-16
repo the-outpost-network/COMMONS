@@ -495,17 +495,37 @@ CHECKLIST_DONE = {
 # The bookings page and the chat.
 CHECKLIST_TICK = "Done"
 CHECKLIST_UNTICK = "Not done"
-CHECKLIST_LAST_NOTE = "Nobody else is booked after you, but someone may be here without a booking."
+CHECKLIST_LAST_NOTE = "For the last person who leaves: you said nobody else is here."
+CHECKLIST_WHO_STAYS = "Nobody else is booked after you. Is anyone else still on the property?"
+CHECKLIST_WHO_STAYS_HINT = (
+    "People can be here without a booking. If nobody is, a few more points are yours."
+)
+CHECKLIST_SOMEONE_STAYS_BUTTON = "Someone is still here"
+CHECKLIST_I_AM_LAST_BUTTON = "I'm the last"
+CHECKLIST_SOMEONE_STAYS_SAID = (
+    "You said someone else is still here, so the points for the last person aren't yours."
+)
+CHECKLIST_CHANGE_ANSWER = "Change the answer"
 CHECKLIST_HEAD = {
     "arriving": "The checklist for arriving:",
     "leaving": "The checklist for leaving:",
 }
 CHECKLIST_LINE = "{number}. {text}"
 CHECKLIST_LINE_DONE = "{number}. {text} (ticked off)"
-CHECKLIST_LAST_CAREFUL = (
-    "   (For the last person who leaves. Nobody else is booked after this stay; "
-    "people can be here without a booking.)"
+CHECKLIST_LAST_SAID = "   (For the last person who leaves; they said nobody else is here.)"
+CHECKLIST_ASK_WHO_STAYS = (
+    "Nobody else is booked after this stay, but people can be here without a booking. "
+    "Ask whether anyone else is still on the property: if nobody is, the points for the "
+    "last person who leaves are theirs too (who_stays)."
 )
+CHECKLIST_SOMEONE_STAYS = (
+    "They said someone else is still here, so the points for the last person who leaves "
+    "are not theirs."
+)
+CHECKLIST_WHO_STAYS_SAID = {
+    True: "Written down: someone else is still on the property.",
+    False: "Written down: nobody else is on the property.",
+}
 CHECKLIST_EMPTY = {
     "arriving": "The community has written no checklist for arriving.",
     "leaving": "The community has written no checklist for leaving.",

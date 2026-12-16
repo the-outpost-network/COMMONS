@@ -3,7 +3,8 @@
 Tools to see who is on the property when (app/bookings/presence.py decides what each
 person may see; in a shared room only what every member may), one's own bookings and
 what is free, to book, change and cancel a stay, and the checklists for arriving and
-leaving with what the member ticked off. In their own chat, the board sees the requests
+leaving with what the member ticked off, and their answer whether anyone else is still
+there when they leave. In their own chat, the board sees the requests
 waiting and confirms or declines them by number. Always as the member who is writing, through
 `app.bookings.bookings` with the same checks as the web. The model gives days as
 YYYY-MM-DD and the place as one of the names `place_names` lists, the only words the
@@ -713,6 +714,25 @@ untick them.
                 return picked
             return tick_points(db, member, picked, which, points, undo)
 
+        def who_stays(someone_stays: bool, booking: str = "") -> str:
+            """Write down the member's answer whether anyone else is still on the \
+property when they leave, as the leaving checklist asks. Only once they answered.
+
+            Args:
+                someone_stays: True if someone else is still there, False if nobody is.
+                booking: The stay's number such as "#12", if the member has several.
+            """
+            picked = pick_for_checklist(db, member, booking, bookings.today(db, turn.now))
+            if isinstance(picked, str):
+                return picked
+            checklists.say_who_stays(db, member, picked, someone_stays=someone_stays)
+            db.commit()
+            return (
+                en.CHECKLIST_WHO_STAYS_SAID[someone_stays]
+                + "\n"
+                + checklists.text_for_stay(db, picked, "leaving")
+            )
+
         def requests_waiting() -> str:
             """The stays members asked for that wait for the board to confirm or \
 decline them, each with its number."""
@@ -756,6 +776,7 @@ free again. Only when this person said to decline it, and why.
             tool(left_the_property),
             tool(checklist, choices=lists),
             tool(tick_off, choices=lists),
+            tool(who_stays),
         ]
 
 

@@ -105,6 +105,8 @@ class Booking(Base):
     A booking is a request until the board confirms it (`confirmed_at`), unless the
     community books without confirmation. A request holds its places. Declining or
     cancelling frees them. `arrived_at` and `left_at` are what really happened.
+    `someone_stays_on` is the member's answer to whether anyone else is still on the
+    property when they leave (None: not asked or not answered yet).
     It is for a user. When the names are removed (`names_removed_at`), the days,
     the people and the places stay.
     """
@@ -131,6 +133,7 @@ class Booking(Base):
     leaves_on: Mapped[date] = mapped_column(Date, index=True)
     arrived_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     left_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    someone_stays_on: Mapped[bool | None] = mapped_column(Boolean)
     note: Mapped[str | None] = mapped_column(String(NOTE_MAX))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("user.id"))

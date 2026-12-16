@@ -169,10 +169,11 @@ def _checklist_stay(db: DB, mine: list[Booking], today: date) -> dict | None:
         (c, checklists.for_stay(db, b, c))
         for c in (("arriving",) if b.arrived_at is None else ()) + (("leaving",) if begun else ())
     ]
-    lists = [(c, found) for c, found in lists if found]
+    asks = begun and checklists.asks_who_stays(db, b)
+    lists = [(c, found) for c, found in lists if found or (c == "leaving" and asks)]
     if not lists:
         return None
-    return {"b": b, "lists": lists}
+    return {"b": b, "lists": lists, "asks_who_stays": asks}
 
 
 @router.post("/{booking_id}/checklist/{point_id}")
@@ -183,6 +184,19 @@ async def tick(request: Request, db: DB, current: CsrfChecked, booking_id: int, 
         raise HTTPException(status_code=404)
     undo = (await request.form()).get("undo") == "yes"
     checklists.tick(db, current.member, booking, [point_id], undo=undo)
+    db.commit()
+    return RedirectResponse(f"{HOME}#checklist", status_code=303)
+
+
+@router.post("/{booking_id}/who-stays")
+async def who_stays(request: Request, db: DB, current: CsrfChecked, booking_id: int):
+    """The member's answer whether anyone else is still there when they leave."""
+    booking = _booking(db, booking_id, current.member)
+    answer = (await request.form()).get("someone_stays")
+    said = {"yes": True, "no": False, "": None}
+    if answer not in said:
+        raise HTTPException(status_code=400)
+    checklists.say_who_stays(db, current.member, booking, someone_stays=said[answer])
     db.commit()
     return RedirectResponse(f"{HOME}#checklist", status_code=303)
 
