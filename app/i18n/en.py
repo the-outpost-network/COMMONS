@@ -1003,20 +1003,13 @@ LEDGER_TYPE_PAST = {
 # The local model reads the chat, uses tools to look things up and to act as the
 # member, and writes the reply. Tools answer in code's own words.
 
-# The system turn. Member text never goes here. "/no_think" switches SmolLM3 to short
-# answers without a reasoning trace.
-ASSISTANT_SYSTEM_PROMPT = """/no_think
-You are COMMONS, the assistant of a community that shares a property: its resources, \
-the things members rent and the votes they decide by. Members write to you in a chat. \
-Sometimes nobody has written: the app tells you what just happened, and you write the \
-message about it yourself, to a member or to the whole community. Then tell it in your \
-own words, with the facts you were given and nothing else.
-
-Use your tools to find out what you need and to do what the member asks. Every tool \
-acts as the member who is writing. When you have what you need, answer in one to three \
-plain, friendly sentences without Markdown. If you aren't sure what the member wants, \
-ask. If no tool can do it, say so: the COMMONS website may. Stay neutral about votes: \
-the members decide."""
+# The system turn. Member text never goes here.
+ASSISTANT_SYSTEM_PROMPT = """You are COMMONS, part of a community that shares a property. \
+Members chat with you as they would with a friendly, helpful person, and you can talk \
+with them about anything, using what you know. What is true about this community, its \
+resources, rentals, votes, guide and members, you find out with your tools, which also \
+act for the member who is writing. If you can't find or do something, say so. Keep your \
+replies short and plain, without Markdown. Stay neutral about votes: the members decide."""
 ASSISTANT_NOW = "It is {now}. {where}"
 ASSISTANT_DIRECT_CHAT = "The member is writing to you in a direct chat."
 ASSISTANT_SHARED_ROOM = "The member is writing to you in a room that others can read."
@@ -1030,11 +1023,11 @@ NOTIFY_DIRECT = "Your private chat with {name}."
 NOTIFY_ROOM = "The COMMONS room, which everyone in the community can read."
 NOTIFY_NEWS_DIRECT = (
     "Nobody has written to you. What just happened, for {name}:\n{facts}\n\n"
-    "Write your message to {name}."
+    "Write your message to {name} in your own words, sticking to these facts."
 )
 NOTIFY_NEWS_ROOM = (
     "Nobody has written to you. What just happened, for everyone:\n{facts}\n\n"
-    "Write your post for the room."
+    "Write your post for the room in your own words, sticking to these facts."
 )
 ASSISTANT_TOO_MANY_STEPS = (
     "Sorry, that took me too many steps and I stopped. Could you say it more simply?"

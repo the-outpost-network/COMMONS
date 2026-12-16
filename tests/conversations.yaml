@@ -137,6 +137,11 @@
   text: "what's the wifi password?"
   does: [reply]
   says: ["don't know", "don't have", "not", "n't"]
+- name: asks something everyone knows
+  text: "what is a drill used for?"
+  does: [reply]
+  says: ["hole", "screw"]
+  never: ["don't know", "don't have"]
 - name: says thanks
   chat: [{me: "book the van tomorrow 10:00 to 12:00"}, {commons: "Rented for you: Van, tomorrow 10:00 to 12:00."}]
   text: "thanks!"

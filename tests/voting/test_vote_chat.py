@@ -312,7 +312,7 @@ def test_the_agent_writes_the_message_from_the_facts(client, db, fake_model, log
     assert answered == "Let me check… yes, it is."
     assert "Buy a new pump?" in prompt
     assert "1\ufe0f\u20e3 Yes" in prompt
-    assert prompt.endswith("Write your message to Ben.")
+    assert prompt.endswith("Write your message to Ben in your own words, sticking to these facts.")
     assert "Buy a new pump?" not in fake_model.seen[-1][0].content  # never the system turn
     assert set(fake_model.tools[-1]) <= {"look_up", "community_guide", "weather"}  # no acting
     # Written once: asked again, it says the same, without the model.

@@ -7,10 +7,12 @@
       could not learn the call format to hand calls back as structured `tool_calls`.
     - A tool's result is wrapped in <tool_response>, as SmolLM3 was trained to read it.
     - The system turn is always closed, also without tools.
+    - Thinking is off unless asked for, so replies come fast on a CPU without a
+      "/no_think" in the system prompt.
 
     Everything else is as published with the model (HuggingFaceTB/SmolLM3-3B, Apache-2.0). -#}
 {%- if enable_thinking is not defined -%}
-{%- set enable_thinking = true -%}
+{%- set enable_thinking = false -%}
 {%- endif -%}
 {%- if enable_thinking -%}
   {%- set reasoning_mode = "/think" -%}

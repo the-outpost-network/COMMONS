@@ -59,7 +59,7 @@ MAX_REPLY_CHARS = 1500
 MAX_STEPS = 6
 # The Base's tools that only read, for messages nobody asked for.
 LOOK_UP_TOOLS = ("look_up", "community_guide", "weather")
-# SmolLM3 can emit an (empty) reasoning block even in /no_think mode.
+# A model can put its reasoning in the reply; it is taken out.
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
 
 
