@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block content %}
+  <section class="page-head"><div><h1 class="page-title">{{ en.TASKS_NEW }}</h1></div>
+    <a class="back" href="/tasks">{{ en.TASK_BACK }}</a></section>
+  <section class="card" aria-label="{{ en.TASKS_NEW }}">
+    <form class="form" method="post" action="/tasks" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+      {% include "_task_fields.html" %}
+      <div class="actions"><button class="btn" type="submit">{{ en.TASK_CREATE }}</button></div>
+    </form>
+  </section>
+{% endblock %}

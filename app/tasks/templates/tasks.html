@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% from "_task_line.html" import task_line with context %}
+{% block content %}
+  <section class="page-head"><div><h1 class="page-title">{{ en.TASKS_TITLE }}</h1></div>
+    <a class="btn" href="/tasks/new">{{ en.TASKS_NEW }}</a>
+  </section>
+  {% if problem %}<div class="alert-box" role="alert"><span aria-hidden="true">!</span><span>{{ problem }}</span></div>{% endif %}
+  {% for id, title, lines, empty in (("mine", en.TASKS_MINE, mine, en.TASKS_MINE_NONE), ("others", en.TASKS_OTHERS, others, en.TASKS_OTHERS_NONE), ("done", en.TASKS_DONE_LATELY, done, en.TASKS_DONE_NONE)) %}
+  <section class="card" aria-labelledby="h-{{ id }}">
+    <div class="sect-h"><h2 id="h-{{ id }}">{{ title }}</h2></div>
+    {% if lines %}<ul class="task-list">{% for l in lines %}{{ task_line(l) }}{% endfor %}</ul>
+    {% else %}<span class="empty">{{ empty }}</span>{% endif %}
+  </section>
+  {% endfor %}
+{% endblock %}

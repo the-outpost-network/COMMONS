@@ -182,6 +182,11 @@ a.back::before { content: "←"; margin-right: 6px; text-decoration: none; displ
 .checklist li { display: flex; gap: var(--s-3); align-items: baseline; }
 .checklist li.done > span { color: var(--c-ink-muted); text-decoration: line-through; }
 .who-stays { margin: 0 0 var(--s-3); }
+.task-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); }
+.task-line { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-3); align-items: center; justify-content: space-between; }
+.task-what { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.task-line.done .task-what b { color: var(--c-ink-muted); }
+.overdue-tag { background: var(--c-alert-soft); border: 1px solid var(--c-alert); align-self: flex-start; }
 .who-stays p { margin: 0 0 var(--s-2); }
 .row { display: flex; flex-wrap: wrap; gap: var(--s-4); align-items: stretch; }
 

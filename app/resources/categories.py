@@ -152,6 +152,11 @@ def list_active(db: Session) -> list[ResourceCategory]:
     return [c for c in list_all(db) if c.is_active]
 
 
+def names(db: Session) -> list[tuple[int, str, bool]]:
+    """Every resource as (id, name, still in use), for features that point at one."""
+    return [(c.id, c.name, c.is_active) for c in list_all(db)]
+
+
 def get(db: Session, category_id: int) -> ResourceCategory | None:
     return db.get(ResourceCategory, category_id)
 

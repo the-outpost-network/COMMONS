@@ -37,6 +37,7 @@ from app.rentals import rentals as calendar
 from app.rentals.models import Rental
 from app.resources import categories
 from app.resources.models import ResourceEntry
+from app.tasks import tasks
 from app.voting import governance
 from app.voting.models import Proposal, Vote
 
@@ -172,6 +173,19 @@ MATRIX: dict[tuple[str, str], tuple] = {
     # The bot (internal service token); Caddy also blocks /internal from outside
     ("POST", "/internal/assistant"):              (401, 401, 401, 401, OK),
     ("GET", "/internal/notifications"):           (401, 401, 401, 401, OK),
+    # Tasks: anyone signed in sees, creates and takes them. The task here was created
+    # and taken by someone else, so only the board and admins may change it.
+    ("GET", "/tasks"):                            (401, OK,  OK,  OK,  401),
+    ("GET", "/tasks/new"):                        (401, OK,  OK,  OK,  401),
+    ("POST", "/tasks"):                           (401, OK,  OK,  OK,  401),
+    ("GET", "/tasks/{task_id}"):                  (401, OK,  OK,  OK,  401),
+    ("POST", "/tasks/{task_id}"):                 (401, 403, OK,  OK,  401),
+    ("POST", "/tasks/{task_id}/take"):            (401, OK,  OK,  OK,  401),
+    ("POST", "/tasks/{task_id}/done"):            (401, 403, OK,  OK,  401),
+    ("POST", "/tasks/{task_id}/hand-back"):       (401, 403, OK,  OK,  401),
+    ("POST", "/tasks/{task_id}/cancel"):          (401, 403, OK,  OK,  401),
+    # Only who marked it done, that day; this one isn't done.
+    ("POST", "/tasks/{task_id}/reopen"):          (401, 403, 403, 403, 401),
     ("POST", "/internal/vote-messages"):          (401, 401, 401, 401, OK),
     ("POST", "/internal/votes"):                  (401, 401, 401, 401, OK),
     ("POST", "/internal/notifications/{notification_id}/delivered"): (401, 401, 401, 401, OK),
@@ -217,6 +231,8 @@ FORMS: dict[str, dict] = {
     "/calendar/rentals": {"thing": "thing", "note": "matrix test"},
     "/calendar/rentals/{rental_id}": {"end": "", "note": "changed"},
     "/calendar/rentals/{rental_id}/cancel": {"reason": "matrix test"},
+    "/tasks": {"title": "Sweep the barn"},
+    "/tasks/{task_id}": {"title": "Sweep the barn twice"},
 }  # fmt: skip
 
 ROLES = {"member": (), "board": ("board",), "admin": ("admin",)}
@@ -291,6 +307,8 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
     point = checklists.create(
         db, checklists.PointSpec(checklist="arriving", text="Say hello", only="")
     )
+    task = tasks.create(db, creator, tasks.TaskSpec(title="Collect firewood"))
+    tasks.take(db, creator, task)
     db.commit()
     thing_before = rentables.values(thing)
     places_before = (places.space_values(meadow), places.bed_values(bed), places.tent_values(tent))
@@ -318,6 +336,7 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
         rental_id=rental.id,
         booking_id=booking.id,
         point_id=point.id,
+        task_id=task.id,
         token="A" * 43,
         code="AAAA-BBBB-CCCC-DDDD-EEEE",
     )

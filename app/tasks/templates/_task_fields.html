@@ -1,0 +1,46 @@
+{% macro err(name) %}{% if errors.get(name) %}<span class="err" id="e-{{ name }}" role="alert">{{ errors[name] }}</span>{% endif %}{% endmacro %}
+{% macro aria(name) %}{% if errors.get(name) %}aria-invalid="true" aria-describedby="e-{{ name }}"{% endif %}{% endmacro %}
+<div class="form-grid">
+  <label for="f-title">{{ en.TASK_FIELD_TITLE }}</label>
+  <div class="field">
+    <input class="inp {{ 'bad' if errors.get('title') }}" id="f-title" name="title" value="{{ form.title }}" maxlength="120" required autocomplete="off" {{ aria("title") }}>
+    {{ err("title") }}{% if not errors.get("title") %}<span class="hint">{{ en.TASK_FIELD_TITLE_HINT }}</span>{% endif %}
+  </div>
+  <label for="f-description">{{ en.TASK_FIELD_DESCRIPTION }}</label>
+  <div class="field">
+    <textarea class="inp" id="f-description" name="description" rows="3" maxlength="1000">{{ form.description }}</textarea>
+    <span class="hint">{{ en.TASK_FIELD_OPTIONAL }}</span>
+  </div>
+  <label for="f-due_on">{{ en.TASK_FIELD_DUE }}</label>
+  <div class="field">
+    <input class="inp {{ 'bad' if errors.get('due_on') }}" id="f-due_on" name="due_on" type="date" value="{{ form.due_on }}" {{ aria("due_on") }}>
+    {{ err("due_on") }}{% if not errors.get("due_on") %}<span class="hint">{{ en.TASK_FIELD_OPTIONAL }}</span>{% endif %}
+  </div>
+  <label for="f-size">{{ en.TASK_FIELD_SIZE }}</label>
+  <div class="field">
+    <select class="inp {{ 'bad' if errors.get('size') }}" id="f-size" name="size" {{ aria("size") }}>
+      <option value="">{{ en.TASK_FIELD_NONE }}</option>
+      {% for value, label in sizes.items() %}<option value="{{ value }}" {{ 'selected' if form.size == value }}>{{ label }}</option>{% endfor %}
+    </select>
+    {{ err("size") }}
+  </div>
+  {% if resources %}
+  <label for="f-resource">{{ en.TASK_FIELD_RESOURCE }}</label>
+  <div class="field">
+    <select class="inp {{ 'bad' if errors.get('resource') }}" id="f-resource" name="resource" {{ aria("resource") }}>
+      <option value="">{{ en.TASK_FIELD_NONE }}</option>
+      {% for rid, name in resources.items() %}<option value="{{ rid }}" {{ 'selected' if form.resource == rid|string }}>{{ name }}</option>{% endfor %}
+    </select>
+    {{ err("resource") }}
+  </div>
+  {% endif %}
+  {% if people is not none %}
+  <label for="f-to">{{ en.TASK_FIELD_PERSON }}</label>
+  <div class="field">
+    <select class="inp" id="f-to" name="to">
+      <option value="">{{ en.TASK_FIELD_NONE }}</option>
+      {% for p in people %}<option value="{{ p.id }}" {{ 'selected' if form.to == p.id|string }}>{{ who(p) }}</option>{% endfor %}
+    </select>
+  </div>
+  {% endif %}
+</div>
