@@ -24,9 +24,10 @@ from app.voting.governance import NotAllowed as VoteNotAllowed
 # the migrations of features that came later.
 _BASE = import_module("migrations.versions.0018_base_tables")
 STARTING_RIGHTS = {role: set(rights) for role, rights in _BASE.STARTING_RIGHTS.items()}
-for _right, _roles in import_module("migrations.versions.0022_bookings").RIGHTS.items():
-    for _role in _roles:
-        STARTING_RIGHTS[_role].add(_right)
+for _migration in ("0022_bookings", "0031_tasks"):
+    for _right, _roles in import_module(f"migrations.versions.{_migration}").RIGHTS.items():
+        for _role in _roles:
+            STARTING_RIGHTS[_role].add(_right)
 ADA, NORA, VERA = (f"@{name}:{SERVER}" for name in ("ada", "nora", "vera"))
 
 
@@ -103,7 +104,9 @@ def test_every_right_a_guard_asks_for_is_in_the_catalogue(app):
 
 
 def test_rights_come_from_every_role_held(db, ada, nora):
-    assert nora.permissions == {"log", "rent", "propose", "vote", "book"}
+    assert nora.permissions == {
+        "log", "rent", "propose", "vote", "book", "create_tasks", "take_tasks",
+    }  # fmt: skip
     assert ada.may("manage_members")
     assert ada.may("vote")  # admins hold member too
     assert not nora.may("manage_members")

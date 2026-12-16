@@ -534,6 +534,32 @@ CHECKLIST_NO_SUCH_POINT = "There is no point {number} on that checklist."
 CHECKLIST_TICKED = "Ticked off: {points}."
 CHECKLIST_UNTICKED = "No longer ticked off: {points}."
 
+# --- Tasks (app/tasks/tasks.py) ----------------------------------------------------
+TASK_NEEDS_TITLE = "A task needs a few words that say what to do."
+TASK_BAD_SIZE = "Choose the size from the list: under an hour, half a day, or a day or more."
+TASK_DEACTIVATED = "Your membership is deactivated, so you can't do this."
+TASK_NOT_CREATOR = "You may not create tasks. Ask someone from the board."
+TASK_NOT_TAKER = "You may not take tasks. Ask someone from the board."
+TASK_NOT_ASSIGNER = (
+    "Only the board and admins give a task to someone else. You can take it yourself."
+)
+TASK_NOT_YOURS_TO_CHANGE = (
+    "You can change or cancel only a task you created, while nobody else has it. "
+    "Ask someone from the board."
+)
+TASK_NOT_YOURS = "This task isn't yours. Ask whoever has it, or someone from the board."
+TASK_NOBODY_HAS_IT = "Nobody has this task, so there is nothing to hand back."
+TASK_TAKEN = "{who} has this task already."
+TASK_SOMEONE = "Someone"
+TASK_MEMBER_DEACTIVATED = "This membership is deactivated; choose someone else."
+TASK_CANCELLED = "This task was cancelled."
+TASK_ALREADY_DONE = "This task is done already."
+TASK_NOT_DONE = "This task isn't done, so there is nothing to undo."
+TASK_ONLY_WHO_MARKED_IT = "Only the person who marked it done can undo that."
+TASK_REOPEN_SAME_DAY = (
+    '"Done" can be undone only on the day it was marked. Create a new task instead.'
+)
+
 # --- Bookings (app/bookings/bookings.py) ---------------------------------------------
 # Refusals; shown as they are.
 BOOKING_DEACTIVATED = "your membership is deactivated"

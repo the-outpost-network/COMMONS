@@ -107,9 +107,11 @@ def test_foreign_keys_enforced(file_db):
 
 def test_the_built_in_roles_start_with_what_they_could_do_before(file_db):
     rights = {r.slug: {p.permission for p in r.permissions} for r in file_db.query(Role)}
-    assert rights["member"] == {"log", "rent", "propose", "vote", "book"}
+    assert rights["member"] == {
+        "log", "rent", "propose", "vote", "book", "create_tasks", "take_tasks",
+    }  # fmt: skip
     assert rights["board"] == rights["member"] | {
-        "cancel_votes", "confirm_bookings", "book_for_others",
+        "cancel_votes", "confirm_bookings", "book_for_others", "assign_tasks", "manage_tasks",
     }  # fmt: skip
     assert rights["visitor"] == {"log", "rent", "book"}
     assert rights["admin"] > rights["board"]
@@ -269,7 +271,7 @@ def test_migrations_adopt_a_database_built_before_alembic(pg_engine):
 
     with pg_engine.connect() as connection:
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            "0030_someone_stays_on"
+            "0031_tasks"
         )
         assert connection.execute(text("SELECT name FROM community")).scalar_one() == "The Outpost"
         assert connection.execute(text("SELECT amount FROM resource_entry")).scalar_one() == 2400
