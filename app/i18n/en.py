@@ -579,6 +579,76 @@ BOOKING_MOVED_FACTS = (
     "{leaves:%A %-d %B}. They were to sleep in: {before}. Now they sleep in: {now}. "
     "Nothing else about the stay changed."
 )
+BOOKING_STAY_FACTS = (
+    "from {arrives:%A %-d %B %Y} to {leaves:%A %-d %B %Y} ({nights}), {people}, sleeping in {where}"
+)
+# To the board: they may confirm stays, in the chat or on the planning page.
+BOOKING_REQUESTED_FACTS = (
+    "{member} asks to stay {stay}. Their note: {note}. It waits for someone from the "
+    "board to confirm or decline it; this person may do that, here in the chat or on "
+    "the planning page."
+)
+BOOKING_REQUEST_CHANGED_FACTS = (
+    "{member} changed their stay; it waits again to be confirmed or declined. It was "
+    "{before}. Now it is {stay}. Their note: {note}."
+)
+BOOKING_STILL_WAITING_FACTS = (
+    "{member} asked {days} days ago to stay {stay}, and nobody from the board has "
+    "confirmed or declined it yet. Their place stays held until someone does."
+)
+BOOKING_CHANGED_FACTS = (
+    "{member} changed their confirmed stay, in a way that needs no new confirmation. "
+    "It was {before}. Now it is {stay}."
+)
+BOOKING_CANCELLED_FACTS = "{member} cancelled their stay {before}. Their places are free again."
+BOOKING_NO_NOTE = "none"
+# To the member.
+BOOKING_CONFIRMED_FACTS = "{by} from the board confirmed their stay {stay}."
+BOOKING_DECLINED_FACTS = (
+    "{by} from the board declined their request to stay {stay}. The reason: {reason}. "
+    "The places are free again; they may ask for other days or places."
+)
+BOOKING_BOOKED_FOR_FACTS = {
+    "confirmed": (
+        "{by} from the board booked a stay for them: {stay}. It is confirmed; they "
+        "can change or cancel it in the chat or on their bookings page."
+    ),
+    "request": (
+        "{by} booked a stay for them: {stay}. It waits for the board to confirm it; "
+        "they can change or cancel it in the chat or on their bookings page."
+    ),
+}
+# To the others on the board who were told of the request.
+BOOKING_ANSWERED_FACTS = {
+    "booking.confirmed": "{by} confirmed the stay {member} asked for, {stay}. Nothing to do.",
+    "booking.declined": (
+        "{by} declined the stay {member} asked for, {stay}, because: {reason}. Nothing to do."
+    ),
+}
+BOOKING_SOON_FACTS = (
+    "Their stay begins in {days} days: {stay}.\n\n{checklist}\n\nThey can tick points "
+    "off in the chat or on their bookings page."
+)
+BOOKING_LEAVING_FACTS = (
+    "They leave tomorrow, {leaves:%A %-d %B}.\n\n{checklist}\n\nThey can tick points off "
+    "in the chat or on their bookings page."
+)
+# The weekly post in the COMMONS room: only what every member may see.
+BOOKING_WEEK_FACTS = (
+    "The weekly post about who is coming to the property in the next 7 days, "
+    "{first:%A %-d %B} to {last:%A %-d %B}:\n{who}"
+)
+BOOKING_WEEK_NOBODY = (
+    "The weekly post about the property: nobody has a confirmed stay in the next 7 days, "
+    "{first:%A %-d %B} to {last:%A %-d %B}."
+)
+# The board's requests in the chat.
+CHAT_REQUESTS_NONE = "No requests are waiting."
+CHAT_REQUESTS = "Waiting for the board:\n{requests}"
+CHAT_REQUEST_LINE = "- #{number}: {member}, {stay}. Note: {note}"
+CHAT_REQUEST_WHICH = "Which request? Give its number.\n{requests}"
+CHAT_REQUEST_CONFIRMED = "Confirmed: {member}, {stay}. They are told."
+CHAT_REQUEST_DECLINED = "Declined: {member}, {stay}. They are told why, and the places are free."
 # The board's planning page (/planning).
 PLAN_WAITING = "{n} waiting"
 PLAN_TITLE = "Planning"

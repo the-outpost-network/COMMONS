@@ -15,7 +15,11 @@ from `arrives_on` up to the night before `leaves_on`.
 - Changing the days, a place or adding people makes a confirmed booking a request
   again; fewer people or leaving earlier does not.
 - The board can book for another member, and move a booking to another place for
-  the same days; the member is told.
+  the same days; the member is told of both.
+- Who is told what (`app.bookings.messages` writes the facts): a request, and a
+  change or cancellation by a member, go to everyone who may confirm; a
+  confirmation or a refusal goes to the member, and to the others who were told
+  of the request, so nobody answers it twice.
 
 Two bookings at the same moment: the database refuses a member's second booking at
 the same time (`ex_booking_overlap`), and every place a booking takes is locked
@@ -37,7 +41,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.base import community
+from app.base import community, members
 from app.base.models import ConfigKV, Space, User, utcnow
 from app.bookings.models import (
     NOTE_MAX,
@@ -52,9 +56,20 @@ from app.bookings.models import (
 from app.bookings.permissions import BOOK, BOOK_FOR_OTHERS, CONFIRM_BOOKINGS
 from app.i18n import en
 from app.notifications import outbox
+from app.notifications.models import Notification
 
 SETTINGS_KEY = "bookings"
 MOVED = "booking.moved"
+REQUESTED = "booking.requested"
+STILL_WAITING = "booking.still_waiting"
+CHANGED = "booking.changed"
+CANCELLED = "booking.cancelled"
+CONFIRMED = "booking.confirmed"
+DECLINED = "booking.declined"
+ANSWERED = "booking.answered"
+BOOKED_FOR = "booking.booked_for"
+SOON = "booking.soon"
+LEAVING = "booking.leaving"
 MAX_AHEAD = timedelta(days=2 * 366)
 
 
@@ -70,6 +85,12 @@ class BookingSettings(BaseModel):
     # On the day of arriving and of leaving, COMMONS asks from this time whether the
     # member has arrived or left (HH:MM, the community's time).
     asks_at: str = Field(default="19:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    # The board is reminded once of a request that has waited this many days.
+    reminds_board_after_days: int = Field(default=2, ge=1, le=30)
+    # The member is told where they sleep, with the checklist, this many days ahead.
+    tells_before_arrival_days: int = Field(default=2, ge=1, le=14)
+    # The COMMONS room hears once a week who is coming (0 Monday to 6 Sunday); None: never.
+    weekly_post_on: int | None = Field(default=0, ge=0, le=6)
 
 
 def settings(db: Session) -> BookingSettings:
@@ -407,6 +428,61 @@ def _confirmed_by_actor(db: Session, actor: User, booking: Booking, now: datetim
     booking.confirmed_by = actor.id if settings(db).needs_confirmation else None
 
 
+def stay_text(booking: Booking) -> str:
+    """A stay in words, as it is now: "from Monday 21 December to Wednesday 23 December
+    2026 (2 nights), 1 person, sleeping in Single bed 1 in Guest room"."""
+    nights = (booking.leaves_on - booking.arrives_on).days
+    return en.BOOKING_STAY_FACTS.format(
+        arrives=booking.arrives_on,
+        leaves=booking.leaves_on,
+        nights=en.BOOKINGS_ONE_NIGHT if nights == 1 else en.BOOKINGS_N_NIGHTS.format(n=nights),
+        people=(
+            en.BOOKINGS_ONE_PERSON
+            if booking.people == 1
+            else en.BOOKINGS_N_PEOPLE.format(n=booking.people)
+        ),
+        where=", ".join(place_name(p) for p in booking.places),
+    )
+
+
+def _tell_board(
+    db: Session, kind: str, booking: Booking, actor: User, now: datetime, **details
+) -> None:
+    """Queue `kind` for everyone who may confirm bookings, except whoever did it."""
+    for confirmer in members.who_may(db, CONFIRM_BOOKINGS):
+        if confirmer.id != actor.id:
+            outbox.queue(
+                db, kind, user=confirmer, subject=("booking", booking.id), details=details, now=now
+            )
+
+
+def _told_of_request(db: Session, booking: Booking) -> set[int]:
+    """Who was told of this booking's request, or reminded of it."""
+    return set(
+        db.scalars(
+            select(Notification.user_id).where(
+                Notification.subject_kind == "booking",
+                Notification.subject_id == booking.id,
+                Notification.kind.in_((REQUESTED, STILL_WAITING)),
+            )
+        )
+    )
+
+
+def _tell_decided(db: Session, booking: Booking, actor: User, kind: str, now: datetime) -> None:
+    """The member hears the answer; the others told of the request hear who gave it."""
+    subject = ("booking", booking.id)
+    if booking.user_id is not None and booking.user_id != actor.id:
+        outbox.queue(
+            db, kind, user=booking.user_id, subject=subject, details={"by": actor.id}, now=now
+        )
+    for other in sorted(_told_of_request(db, booking) - {actor.id, booking.user_id}):
+        outbox.queue(
+            db, ANSWERED, user=other, subject=subject,
+            details={"by": actor.id, "answer": kind}, now=now,
+        )  # fmt: skip
+
+
 def book(
     db: Session,
     actor: User,
@@ -439,6 +515,13 @@ def book(
     if counts_at_once(db, actor):
         _confirmed_by_actor(db, actor, booking, now)
     _write(db, booking, stay, lambda: db.add(booking))
+    if booking.confirmed_at is None:
+        _tell_board(db, REQUESTED, booking, actor, now)
+    if member.id != actor.id:
+        outbox.queue(
+            db, BOOKED_FOR, user=member, subject=("booking", booking.id),
+            details={"by": actor.id}, now=now,
+        )  # fmt: skip
     return booking
 
 
@@ -491,6 +574,7 @@ def change(
     _check_stay(db, stay, booking.member)
     again = booking.confirmed_at is not None and _needs_new_confirmation(booking, stay)
     at_once = counts_at_once(db, actor)
+    before = stay_text(booking)
 
     def apply() -> None:
         booking.places = _place_rows(stay)
@@ -504,6 +588,9 @@ def change(
             booking.confirmed_by = None
 
     _write(db, booking, stay, apply)
+    if not at_once and stay_text(booking) != before:
+        kind = REQUESTED if booking.confirmed_at is None else CHANGED
+        _tell_board(db, kind, booking, actor, now, before=before)
     return again and not at_once
 
 
@@ -553,6 +640,7 @@ def confirm(db: Session, actor: User, booking: Booking, *, now: datetime | None 
     booking.confirmed_at = now
     booking.confirmed_by = actor.id
     db.flush()
+    _tell_decided(db, booking, actor, CONFIRMED, now)
 
 
 def decline(
@@ -571,6 +659,7 @@ def decline(
     booking.declined_by = actor.id
     booking.decline_reason = reason
     db.flush()
+    _tell_decided(db, booking, actor, DECLINED, now)
 
 
 def cancel(db: Session, actor: User, booking: Booking, *, now: datetime | None = None) -> None:
@@ -581,6 +670,8 @@ def cancel(db: Session, actor: User, booking: Booking, *, now: datetime | None =
     booking.cancelled_at = now
     booking.cancelled_by = actor.id
     db.flush()
+    if not actor.may(CONFIRM_BOOKINGS):
+        _tell_board(db, CANCELLED, booking, actor, now, before=stay_text(booking))
 
 
 # --- arriving and leaving ----------------------------------------------------------
