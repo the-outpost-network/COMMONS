@@ -3,7 +3,8 @@
 Tools to see who is on the property when (app/bookings/presence.py decides what each
 person may see; in a shared room only what every member may), one's own bookings and
 what is free, to book, change and cancel a stay, and the checklists for arriving and
-leaving with what the member ticked off. Always as the member who is writing, through
+leaving with what the member ticked off. In their own chat, the board sees the requests
+waiting and confirms or declines them by number. Always as the member who is writing, through
 `app.bookings.bookings` with the same checks as the web. The model gives days as
 YYYY-MM-DD and the place as one of the names `place_names` lists, the only words the
 tool takes; code answers in its own words. A place that isn't free books nothing: the
@@ -474,6 +475,50 @@ def tick_points(
     return said.format(points="; ".join(p.text for p in picked))
 
 
+def waiting_requests(db: Session) -> str:
+    found = [b for b in bookings.requests(db) if b.user_id is not None]
+    if not found:
+        return en.CHAT_REQUESTS_NONE
+    lines = [
+        en.CHAT_REQUEST_LINE.format(
+            number=b.id,
+            member=members.member_name(b.member),
+            stay=bookings.stay_text(b),
+            note=b.note or en.BOOKING_NO_NOTE,
+        )
+        for b in found
+    ]
+    return en.CHAT_REQUESTS.format(requests="\n".join(lines))
+
+
+def pick_request(db: Session, which: str) -> Booking | str:
+    number = BOOKING_NUMBER.fullmatch(which.strip())
+    booking = bookings.get(db, int(number.group(1))) if number else None
+    if booking is None or booking not in bookings.requests(db):
+        return en.CHAT_REQUEST_WHICH.format(requests=waiting_requests(db))
+    return booking
+
+
+def answer_request(
+    db: Session, actor: User, which: str, *, reason: str | None = None, now: datetime
+) -> str:
+    """Confirm the request numbered `which`, or decline it with `reason`."""
+    picked = pick_request(db, which)
+    if isinstance(picked, str):
+        return picked
+    try:
+        if reason is None:
+            bookings.confirm(db, actor, picked, now=now)
+        else:
+            bookings.decline(db, actor, picked, reason, now=now)
+    except bookings.BookingError as e:
+        db.rollback()
+        return en.CHAT_BOOK_REFUSED.format(why=e)
+    db.commit()
+    done = en.CHAT_REQUEST_CONFIRMED if reason is None else en.CHAT_REQUEST_DECLINED
+    return done.format(member=members.member_name(picked.member), stay=bookings.stay_text(picked))
+
+
 def here(db: Session, viewer: User | None, first: str, last: str, today: date) -> str:
     try:
         a = _day(first) if first.strip() else today
@@ -668,9 +713,39 @@ untick them.
                 return picked
             return tick_points(db, member, picked, which, points, undo)
 
+        def requests_waiting() -> str:
+            """The stays members asked for that wait for the board to confirm or \
+decline them, each with its number."""
+            return waiting_requests(db)
+
+        def confirm_request(booking: str) -> str:
+            """Confirm a stay a member asked for; they are told. Only when this person \
+said to confirm that stay.
+
+            Args:
+                booking: The request's number such as "#12", from requests_waiting.
+            """
+            return answer_request(db, member, booking, now=turn.now)
+
+        def decline_request(booking: str, reason: str) -> str:
+            """Decline a stay a member asked for; they are told why and the places are \
+free again. Only when this person said to decline it, and why.
+
+            Args:
+                booking: The request's number such as "#12", from requests_waiting.
+                reason: Why, in this person's words; the member reads it.
+            """
+            return answer_request(db, member, booking, reason=reason, now=turn.now)
+
+        board = (
+            [tool(requests_waiting), tool(confirm_request), tool(decline_request)]
+            if turn.direct and member.may(CONFIRM_BOOKINGS)
+            else []
+        )
         named = {"place": ("", *place_names(db, member))}
         lists = {"which": CHECKLISTS}
         return [
+            *board,
             tool(who_is_here),
             tool(my_stays),
             tool(free_places),

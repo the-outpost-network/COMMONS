@@ -137,7 +137,7 @@ def test_only_the_member_or_the_board_says_so(db, people, bed):
 
 def questions(db) -> list[tuple[str, int]]:
     rows = db.scalars(select(Notification).order_by(Notification.id))
-    return [(n.kind, n.user_id) for n in rows if n.kind.startswith("booking.")]
+    return [(n.kind, n.user_id) for n in rows if n.kind in (arrivals.ARRIVED, arrivals.LEFT)]
 
 
 def test_it_asks_in_the_evening_of_the_day_of_arriving_once(db, people, bed):

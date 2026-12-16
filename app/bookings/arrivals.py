@@ -27,7 +27,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.base import community, features
 from app.base.models import utcnow
-from app.bookings import bookings
+from app.bookings import bookings, reminders
 from app.bookings.models import Booking
 from app.i18n import en
 from app.notifications import outbox
@@ -112,8 +112,13 @@ MESSAGES = {ARRIVED: arrived_message, LEFT: left_message}
 
 
 def _check(sm: sessionmaker[Session]) -> int:
+    """The questions, and the reminders (`app.bookings.reminders`)."""
     with sm() as db:
-        return queue_due(db)
+        asked = queue_due(db)
+    with sm() as db:
+        reminded = reminders.queue_due(db, utcnow())
+        db.commit()
+    return asked + reminded
 
 
 async def run_forever(sm: sessionmaker[Session], every_seconds: float) -> None:
@@ -123,7 +128,7 @@ async def run_forever(sm: sessionmaker[Session], every_seconds: float) -> None:
             try:
                 queued = await run_in_threadpool(_check, sm)
                 if queued:
-                    log.info("queued %d arrival or leaving question(s)", queued)
+                    log.info("queued %d booking question(s) or reminder(s)", queued)
             except Exception:
-                log.exception("arrival and leaving questions failed")
+                log.exception("booking questions and reminders failed")
         await asyncio.sleep(every_seconds)

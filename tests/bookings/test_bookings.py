@@ -492,7 +492,8 @@ def test_an_admin_sets_how_bookings_work_and_it_is_signed(admin, db):
     ).all()
     assert logged.payload_json["key"] == "bookings"
     assert logged.payload_json["new"] == {
-        "needs_confirmation": False, "names_kept_days": 400, "asks_at": "19:00"
+        "needs_confirmation": False, "names_kept_days": 400, "asks_at": "19:00",
+        "reminds_board_after_days": 2, "tells_before_arrival_days": 2, "weekly_post_on": 0,
     }  # fmt: skip
 
 
