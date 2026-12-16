@@ -51,6 +51,7 @@ def export(db: Session, member: User) -> dict[str, list[dict[str, Any]]]:
                 "cancelled_at": _iso(b.cancelled_at),
                 "arrived_at": _iso(b.arrived_at),
                 "left_at": _iso(b.left_at),
+                "someone_stays_on": b.someone_stays_on,
                 "created_at": _iso(b.created_at),
             }
             for b in rows

@@ -181,6 +181,8 @@ a.back::before { content: "←"; margin-right: 6px; text-decoration: none; displ
 .checklist { list-style: none; margin: 0 0 var(--s-3); padding: 0; display: grid; gap: var(--s-2); }
 .checklist li { display: flex; gap: var(--s-3); align-items: baseline; }
 .checklist li.done > span { color: var(--c-ink-muted); text-decoration: line-through; }
+.who-stays { margin: 0 0 var(--s-3); }
+.who-stays p { margin: 0 0 var(--s-2); }
 .row { display: flex; flex-wrap: wrap; gap: var(--s-4); align-items: stretch; }
 
 /* Tables scroll sideways inside their card on narrow screens. */

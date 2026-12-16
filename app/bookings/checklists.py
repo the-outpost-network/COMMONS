@@ -4,9 +4,11 @@ The community writes the points on the settings page (app/bookings/admin_checkli
 A member sees the points that apply to their stay, on the web and in chat, and ticks
 them off for that stay. Only they see what they ticked: nobody is checked up on.
 
-A point limited to the last person who leaves applies when nobody is booked for the
-night after this stay. People can be there without a booking, so the words for it say
-so, and the assistant asks before it calls someone the last.
+A point limited to the last person who leaves applies only to someone COMMONS asked
+first. When nobody is booked for the night after a stay, people can still be there
+without a booking, so the leaving checklist asks the member whether anyone else is
+still on the property; the points for the last person are theirs once they answer
+that nobody is (`say_who_stays`). Until then the question stands in their place.
 """
 
 from __future__ import annotations
@@ -218,9 +220,36 @@ def is_last_to_leave(db: Session, booking: Booking) -> bool:
     return not staying
 
 
+def _has_last_points(db: Session) -> bool:
+    return any(p.only_last_to_leave for p in points(db, "leaving"))
+
+
+def asks_who_stays(db: Session, booking: Booking) -> bool:
+    """Whether the leaving checklist asks if anyone else is still on the property:
+    the community has points for the last person, nobody is booked after this stay,
+    and the member hasn't said yet."""
+    return (
+        booking.someone_stays_on is None and _has_last_points(db) and is_last_to_leave(db, booking)
+    )
+
+
+def is_the_last(db: Session, booking: Booking) -> bool:
+    """Nobody is booked after this stay, and the member said nobody else is there."""
+    return booking.someone_stays_on is False and is_last_to_leave(db, booking)
+
+
+def say_who_stays(db: Session, member: User, booking: Booking, *, someone_stays: bool | None):
+    """The member's answer whether anyone else is still there when they leave; None
+    takes it back (caller commits)."""
+    if booking.user_id != member.id:
+        raise bookings.NotAllowed(en.BOOKING_ONLY_YOURS)
+    booking.someone_stays_on = someone_stays
+    db.flush()
+
+
 def for_stay(db: Session, booking: Booking, checklist: str) -> list[Point]:
     """The points of a checklist that apply to this stay, numbered, with what is ticked."""
-    last = checklist == "leaving" and is_last_to_leave(db, booking)
+    last = checklist == "leaving" and is_the_last(db, booking)
     ticked = set(
         db.scalars(select(ChecklistTick.point_id).where(ChecklistTick.booking_id == booking.id))
     )
@@ -254,14 +283,19 @@ def tick(
 def text_for_stay(db: Session, booking: Booking, checklist: str) -> str:
     """The checklist for this stay as the chat shows it: numbered, ticked or not."""
     found = for_stay(db, booking, checklist)
-    if not found:
+    asking = checklist == "leaving" and asks_who_stays(db, booking)
+    if not found and not asking:
         return en.CHECKLIST_EMPTY[checklist]
     lines = []
     for p in found:
         line = en.CHECKLIST_LINE_DONE if p.ticked else en.CHECKLIST_LINE
         lines.append(line.format(number=p.number, text=p.text))
         if p.point.only_last_to_leave:
-            lines.append(en.CHECKLIST_LAST_CAREFUL)
+            lines.append(en.CHECKLIST_LAST_SAID)
+    if asking:
+        lines.append(en.CHECKLIST_ASK_WHO_STAYS)
+    elif checklist == "leaving" and booking.someone_stays_on and _has_last_points(db):
+        lines.append(en.CHECKLIST_SOMEONE_STAYS)
     return en.CHECKLIST_HEAD[checklist] + "\n" + "\n".join(lines)
 
 

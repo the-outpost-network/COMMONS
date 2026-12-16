@@ -52,6 +52,22 @@
       </li>
       {% endfor %}
     </ul>
+    {% if checklist == "leaving" %}
+    {% if cs.asks_who_stays %}
+    <form class="who-stays" method="post" action="/bookings/{{ cs.b.id }}/who-stays">
+      <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+      <p><b>{{ en.CHECKLIST_WHO_STAYS }}</b><br><span class="small muted">{{ en.CHECKLIST_WHO_STAYS_HINT }}</span></p>
+      <button class="btn sm secondary" type="submit" name="someone_stays" value="yes">{{ en.CHECKLIST_SOMEONE_STAYS_BUTTON }}</button>
+      <button class="btn sm" type="submit" name="someone_stays" value="no">{{ en.CHECKLIST_I_AM_LAST_BUTTON }}</button>
+    </form>
+    {% elif cs.b.someone_stays_on is not none %}
+    <form class="who-stays" method="post" action="/bookings/{{ cs.b.id }}/who-stays">
+      <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+      {% if cs.b.someone_stays_on %}<p class="small muted">{{ en.CHECKLIST_SOMEONE_STAYS_SAID }}</p>{% endif %}
+      <button class="btn sm secondary" type="submit" name="someone_stays" value="">{{ en.CHECKLIST_CHANGE_ANSWER }}</button>
+    </form>
+    {% endif %}
+    {% endif %}
     {% endfor %}
   </section>
   {% endif %}

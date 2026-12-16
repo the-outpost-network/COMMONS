@@ -92,6 +92,7 @@ MATRIX: dict[tuple[str, str], tuple] = {
     ("POST", "/bookings/{booking_id}/arrived"):   (401, 403, 403, 403, 401),
     ("POST", "/bookings/{booking_id}/left"):      (401, 403, 403, 403, 401),
     ("POST", "/bookings/{booking_id}/checklist/{point_id}"): (401, 403, 403, 403, 401),
+    ("POST", "/bookings/{booking_id}/who-stays"):  (401, 403, 403, 403, 401),
     # The board's planning: only who may confirm bookings.
     ("GET", "/planning"):                         (401, 403, OK,  OK,  401),
     ("GET", "/planning/{booking_id}"):            (401, 403, OK,  OK,  401),
