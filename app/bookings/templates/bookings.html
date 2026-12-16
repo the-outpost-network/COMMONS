@@ -35,6 +35,26 @@
     <p class="muted">{{ en.BOOKINGS_NEW_INTRO }}</p>
     {% include "_booking_days.html" %}
   </section>
+  {% if checklist_stay %}{% set cs = checklist_stay %}
+  <section class="card" id="checklist" aria-labelledby="h-checklist">
+    {% for checklist, found in cs.lists %}
+    <div class="sect-h"><h2 {% if loop.first %}id="h-checklist"{% endif %}>{{ en.CHECKLIST_NAMES[checklist] }}</h2>
+      {% if loop.first %}<span class="small muted">{{ en.BOOKINGS_DAYS.format(arrives=cs.b.arrives_on, leaves=cs.b.leaves_on) }}</span>{% endif %}</div>
+    <ul class="checklist">
+      {% for p in found %}
+      <li class="{{ 'done' if p.ticked }}">
+        <form method="post" action="/bookings/{{ cs.b.id }}/checklist/{{ p.id }}">
+          <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+          {% if p.ticked %}<input type="hidden" name="undo" value="yes">{% endif %}
+          <button class="btn sm {{ 'secondary' if p.ticked }}" type="submit" aria-pressed="{{ 'true' if p.ticked else 'false' }}" aria-label="{{ en.CHECKLIST_UNTICK if p.ticked else en.CHECKLIST_TICK }}: {{ p.text }}">{{ "✓" if p.ticked else en.CHECKLIST_TICK }}</button>
+        </form>
+        <span>{{ p.text }}{% if p.point.only_last_to_leave %} <span class="small muted">{{ en.CHECKLIST_LAST_NOTE }}</span>{% endif %}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endfor %}
+  </section>
+  {% endif %}
   <section class="card" aria-labelledby="h-coming">
     <div class="sect-h"><h2 id="h-coming">{{ en.BOOKINGS_COMING }}</h2></div>
     {% if coming %}{{ stays(coming) }}{% else %}<span class="empty">{{ en.BOOKINGS_NONE }}</span>{% endif %}

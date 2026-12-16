@@ -178,6 +178,9 @@ a.back::before { content: "←"; margin-right: 6px; text-decoration: none; displ
 .empty { color: var(--c-ink-muted); padding: var(--s-2) 0; }
 .empty-state { gap: var(--s-2); }
 .empty-state .btn { margin-top: var(--s-2); }
+.checklist { list-style: none; margin: 0 0 var(--s-3); padding: 0; display: grid; gap: var(--s-2); }
+.checklist li { display: flex; gap: var(--s-3); align-items: baseline; }
+.checklist li.done > span { color: var(--c-ink-muted); text-decoration: line-through; }
 .row { display: flex; flex-wrap: wrap; gap: var(--s-4); align-items: stretch; }
 
 /* Tables scroll sideways inside their card on narrow screens. */

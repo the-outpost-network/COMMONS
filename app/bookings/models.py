@@ -1,4 +1,5 @@
-"""Bookings' tables: the places to sleep, and the bookings of them.
+"""Bookings' tables: the places to sleep, the bookings of them, and the checklists for
+arriving and leaving.
 
 A bed is fixed in a space. A tent without an owner is one of the community's; with
 an owner it was brought by that member. A van is always brought by a member. Tents
@@ -10,13 +11,26 @@ A booking is someone's time on the property, from the first night to the day of
 leaving, with a place for each of its people (`booking_place`). The rules are in
 `app.bookings.bookings`; the database refuses a member's second booking at the same
 time (`ex_booking_overlap`).
+
+The checklists are what someone should do when they arrive and before they leave,
+written by the community (`checklist_point`). A point can be limited to a space, to
+a kind of place, or to the last person who leaves. What a member ticked off belongs to
+their stay (`checklist_tick`) and is shown to nobody else.
 """
 
 from __future__ import annotations
 
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, CheckConstraint, Date, ForeignKey, Integer, String
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    ForeignKey,
+    Integer,
+    String,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.base.models import Base, Space, User, UTCDateTime, utcnow
@@ -26,6 +40,10 @@ MOST_PEOPLE = 20
 MOST_SPOTS = 10
 NOTE_MAX = 200
 REASON_MAX = 200
+CHECKLIST_POINT_MAX = 300
+# The two checklists, and the kinds of place a point can be limited to.
+CHECKLISTS = ("arriving", "leaving")
+PLACE_KINDS = ("bed", "our_tent", "own_tent", "own_van")
 OVERLAP_CONSTRAINT = "ex_booking_overlap"
 
 
@@ -180,3 +198,54 @@ class BookingPlace(Base):
     def space_of(self) -> Space | None:
         """The space these people sleep in or on."""
         return self.bed.space if self.bed is not None else self.space
+
+
+class ChecklistPoint(Base):
+    """One thing to do on arriving or before leaving, in the community's own words.
+
+    Shown to everyone with a stay, unless it is limited: to those who sleep in or on
+    `only_space_id`, to those who sleep in a kind of place (`only_place_kind`, one of
+    PLACE_KINDS), or to the last person who leaves (`only_last_to_leave`).
+    """
+
+    __tablename__ = "checklist_point"
+    __table_args__ = (
+        CheckConstraint(
+            "checklist IN (" + ", ".join(f"'{c}'" for c in CHECKLISTS) + ")",
+            name="ck_checklist_point_checklist",
+        ),
+        CheckConstraint(
+            "only_place_kind IS NULL OR only_place_kind IN ("
+            + ", ".join(f"'{k}'" for k in PLACE_KINDS)
+            + ")",
+            name="ck_checklist_point_place_kind",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    checklist: Mapped[str] = mapped_column(String(20))
+    text: Mapped[str] = mapped_column(String(CHECKLIST_POINT_MAX))
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    only_space_id: Mapped[int | None] = mapped_column(ForeignKey("space.id"), index=True)
+    only_place_kind: Mapped[str | None] = mapped_column(String(20))
+    only_last_to_leave: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    only_space: Mapped[Space | None] = relationship()
+
+
+class ChecklistTick(Base):
+    """A point a member ticked off for one of their stays."""
+
+    __tablename__ = "checklist_tick"
+    __table_args__ = (
+        UniqueConstraint("booking_id", "point_id", name="uq_checklist_tick_booking_point"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    booking_id: Mapped[int] = mapped_column(
+        ForeignKey("booking.id", ondelete="CASCADE"), index=True
+    )
+    point_id: Mapped[int] = mapped_column(
+        ForeignKey("checklist_point.id", ondelete="CASCADE"), index=True
+    )
+    ticked_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

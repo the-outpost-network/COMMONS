@@ -453,6 +453,67 @@ PLACES_BOOKINGS_SETTINGS = {
     ),
 }
 
+# --- Checklists for arriving and leaving (app/bookings/checklists.py) ----------------
+CHECKLISTS_TITLE = "Checklists"
+CHECKLISTS_INTRO = (
+    "What someone should do when they arrive and before they leave. Members see the "
+    "points that apply to their stay on their bookings page and in chat, and can tick "
+    "them off; nobody else sees what they ticked."
+)
+CHECKLIST_NAMES = {"arriving": "When you arrive", "leaving": "Before you leave"}
+CHECKLIST_NEW = "Add a point"
+CHECKLIST_NONE = "No points yet."
+CHECKLIST_TEXT = "What to do"
+CHECKLIST_TEXT_HINT = "In plain words, as you would tell a guest."
+CHECKLIST_WHICH = "Checklist"
+CHECKLIST_ONLY = "For whom"
+CHECKLIST_ONLY_EVERYONE = "Everyone"
+CHECKLIST_ONLY_LAST = "Only the last person who leaves"
+CHECKLIST_ONLY_SPACE = "Only who slept in or on {space}"
+CHECKLIST_ONLY_KIND = {
+    "bed": "Only who slept in a bed",
+    "our_tent": "Only who slept in one of our tents",
+    "own_tent": "Only who slept in their own tent",
+    "own_van": "Only who slept in their own van",
+}
+CHECKLIST_ONLY_LAST_HINT = (
+    "Commons counts someone as the last when nobody else is booked after them. People "
+    "can be here without a booking, so it says so."
+)
+CHECKLIST_BAD_ONLY = "choose who this point is for from the list"
+CHECKLIST_EDIT_TITLE = "Change a point"
+CHECKLIST_NEW_TITLE = "A new point"
+CHECKLIST_UP = "Up"
+CHECKLIST_DOWN = "Down"
+CHECKLIST_DELETE_ASK = "Delete this point? What members ticked of it goes too."
+CHECKLIST_DONE = {
+    "added": "Point added.",
+    "changed": "Point saved.",
+    "moved": "Moved.",
+    "deleted": "Deleted.",
+}
+# The bookings page and the chat.
+CHECKLIST_TICK = "Done"
+CHECKLIST_UNTICK = "Not done"
+CHECKLIST_LAST_NOTE = "Nobody else is booked after you, but someone may be here without a booking."
+CHECKLIST_HEAD = {
+    "arriving": "The checklist for arriving:",
+    "leaving": "The checklist for leaving:",
+}
+CHECKLIST_LINE = "{number}. {text}"
+CHECKLIST_LINE_DONE = "{number}. {text} (ticked off)"
+CHECKLIST_LAST_CAREFUL = (
+    "   (For the last person who leaves. Nobody else is booked after this stay; "
+    "people can be here without a booking.)"
+)
+CHECKLIST_EMPTY = {
+    "arriving": "The community has written no checklist for arriving.",
+    "leaving": "The community has written no checklist for leaving.",
+}
+CHECKLIST_NO_SUCH_POINT = "There is no point {number} on that checklist."
+CHECKLIST_TICKED = "Ticked off: {points}."
+CHECKLIST_UNTICKED = "No longer ticked off: {points}."
+
 # --- Bookings (app/bookings/bookings.py) ---------------------------------------------
 # Refusals; shown as they are.
 BOOKING_DEACTIVATED = "your membership is deactivated"

@@ -1,0 +1,38 @@
+{% extends "settings_base.html" %}
+{% macro err(name) %}{% if errors.get(name) %}<span class="err" id="e-{{ name }}" role="alert">{{ errors[name] }}</span>{% endif %}{% endmacro %}
+{% macro aria(name) %}{% if errors.get(name) %}aria-invalid="true" aria-describedby="e-{{ name }}"{% endif %}{% endmacro %}
+{% block settings %}
+  <section class="card" aria-label="{{ title }}">
+    <div class="sect-h"><h2>{{ title }}</h2>
+      <a class="back" href="/admin/checklists">{{ en.CHECKLISTS_TITLE }}</a></div>
+    <form class="form" method="post" action="{{ action }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+      <div class="form-grid">
+        <label for="f-checklist">{{ en.CHECKLIST_WHICH }}</label>
+        <div class="field">
+          {% if point %}<span>{{ en.CHECKLIST_NAMES[form.checklist] }}</span>
+          {% else %}<select class="inp" id="f-checklist" name="checklist">
+            {% for c, name in en.CHECKLIST_NAMES.items() %}<option value="{{ c }}" {{ 'selected' if form.checklist == c }}>{{ name }}</option>{% endfor %}
+          </select>{% endif %}
+          {{ err("checklist") }}
+        </div>
+        <label for="f-text">{{ en.CHECKLIST_TEXT }}</label>
+        <div class="field">
+          <textarea class="inp {{ 'bad' if errors.get('text') }}" id="f-text" name="text" rows="3" maxlength="300" {{ aria("text") }}>{{ form.text }}</textarea>
+          {{ err("text") }}{% if not errors.get("text") %}<span class="hint">{{ en.CHECKLIST_TEXT_HINT }}</span>{% endif %}
+        </div>
+        <label for="f-only">{{ en.CHECKLIST_ONLY }}</label>
+        <div class="field">
+          <select class="inp {{ 'bad' if errors.get('only') }}" id="f-only" name="only" {{ aria("only") }}>
+            {% for value, label in for_whom %}<option value="{{ value }}" {{ 'selected' if form.only == value }}>{{ label }}</option>{% endfor %}
+          </select>
+          {{ err("only") }}{% if not errors.get("only") %}<span class="hint">{{ en.CHECKLIST_ONLY_LAST_HINT }}</span>{% endif %}
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn" type="submit">Save</button>
+        <a class="btn secondary" href="/admin/checklists">Cancel</a>
+      </div>
+    </form>
+  </section>
+{% endblock %}

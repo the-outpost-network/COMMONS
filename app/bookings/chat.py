@@ -2,11 +2,12 @@
 
 Tools to see who is on the property when (app/bookings/presence.py decides what each
 person may see; in a shared room only what every member may), one's own bookings and
-what is free, and to book, change and cancel a stay, always as the member who is
-writing, through `app.bookings.bookings` with the same checks as the web. The model
-gives days as YYYY-MM-DD and the place as one of the names `place_names` lists, the
-only words the tool takes; code answers in its own words. A place that isn't free
-books nothing: the answer says what is free instead.
+what is free, to book, change and cancel a stay, and the checklists for arriving and
+leaving with what the member ticked off. Always as the member who is writing, through
+`app.bookings.bookings` with the same checks as the web. The model gives days as
+YYYY-MM-DD and the place as one of the names `place_names` lists, the only words the
+tool takes; code answers in its own words. A place that isn't free books nothing: the
+answer says what is free instead.
 """
 
 from __future__ import annotations
@@ -23,9 +24,9 @@ from app.base import members
 from app.base.assistant_tools import tool
 from app.base.chat_parts import ChatPart, Turn
 from app.base.models import User
-from app.bookings import bookings, finding, places, who_is_here
+from app.bookings import bookings, checklists, finding, places, who_is_here
 from app.bookings.finding import Option
-from app.bookings.models import MOST_PEOPLE, Booking, Space, Tent, Van
+from app.bookings.models import CHECKLISTS, MOST_PEOPLE, Booking, Space, Tent, Van
 from app.bookings.permissions import BOOK, CONFIRM_BOOKINGS
 from app.i18n import en
 
@@ -436,6 +437,43 @@ def cancel(db: Session, member: User, booking: Booking) -> str:
     return en.CHAT_BOOK_CANCELLED.format(days=days_text(booking.arrives_on, booking.leaves_on))
 
 
+def pick_for_checklist(db: Session, member: User, which: str, today: date) -> Booking | str:
+    """The stay a checklist is about: the one named, or the member's only stay that
+    isn't over, or the one under way."""
+    stays = [
+        b
+        for b in reversed(bookings.of_member(db, member))
+        if b.holds_places and b.left_at is None and b.leaves_on >= today
+    ]
+    if not stays:
+        return en.CHAT_BOOK_NONE
+    number = BOOKING_NUMBER.fullmatch(which.strip())
+    named = [b for b in stays if number and b.id == int(number.group(1))]
+    if len(named) == 1:
+        return named[0]
+    begun = [b for b in stays if b.arrives_on <= today]
+    if len(stays) == 1 or len(begun) == 1:
+        return (begun or stays)[0]
+    return en.CHAT_BOOK_WHICH_STAY.format(stays="\n".join(describe(b) for b in stays))
+
+
+def tick_points(
+    db: Session, member: User, booking: Booking, checklist: str, numbers: str, undo: bool
+) -> str:
+    found = {p.number: p for p in checklists.for_stay(db, booking, checklist)}
+    picked = []
+    for word in re.findall(r"\d+", numbers):
+        if int(word) not in found:
+            return en.CHECKLIST_NO_SUCH_POINT.format(number=word)
+        picked.append(found[int(word)])
+    if not picked:
+        return checklists.text_for_stay(db, booking, checklist)
+    checklists.tick(db, member, booking, [p.id for p in picked], undo=undo)
+    db.commit()
+    said = en.CHECKLIST_UNTICKED if undo else en.CHECKLIST_TICKED
+    return said.format(points="; ".join(p.text for p in picked))
+
+
 def here(db: Session, viewer: User | None, first: str, last: str, today: date) -> str:
     try:
         a = _day(first) if first.strip() else today
@@ -602,7 +640,36 @@ end of their stay, or earlier. Only once they have gone.
                 return picked
             return say_left(db, member, picked, on, turn.now)
 
+        def checklist(which: str, booking: str = "") -> str:
+            """The community's checklist for arriving or for leaving: what to do, only \
+the points that apply to where the member sleeps, numbered, and which they ticked off.
+
+            Args:
+                which: "arriving" or "leaving".
+                booking: The stay's number such as "#12", if the member has several.
+            """
+            picked = pick_for_checklist(db, member, booking, bookings.today(db, turn.now))
+            if isinstance(picked, str):
+                return picked
+            return checklists.text_for_stay(db, picked, which)
+
+        def tick_off(which: str, points: str, undo: bool = False, booking: str = "") -> str:
+            """Tick points of a checklist off once the member says they did them, or \
+untick them.
+
+            Args:
+                which: "arriving" or "leaving".
+                points: The points' numbers as the checklist shows them, e.g. "1, 3".
+                undo: True to untick them.
+                booking: The stay's number such as "#12", if the member has several.
+            """
+            picked = pick_for_checklist(db, member, booking, bookings.today(db, turn.now))
+            if isinstance(picked, str):
+                return picked
+            return tick_points(db, member, picked, which, points, undo)
+
         named = {"place": ("", *place_names(db, member))}
+        lists = {"which": CHECKLISTS}
         return [
             tool(who_is_here),
             tool(my_stays),
@@ -612,6 +679,8 @@ end of their stay, or earlier. Only once they have gone.
             tool(cancel_stay),
             tool(arrived),
             tool(left_the_property),
+            tool(checklist, choices=lists),
+            tool(tick_off, choices=lists),
         ]
 
 

@@ -1,0 +1,44 @@
+{% extends "settings_base.html" %}
+{% block settings %}
+  <p class="muted">{{ en.CHECKLISTS_INTRO }}</p>
+  {% for checklist, found in lists %}
+  <section class="card tight" aria-labelledby="h-{{ checklist }}">
+    <div class="sect-h"><h2 id="h-{{ checklist }}">{{ en.CHECKLIST_NAMES[checklist] }}</h2>
+      <a class="btn" href="/admin/checklists/new?checklist={{ checklist }}">+ {{ en.CHECKLIST_NEW }}</a></div>
+    {% if found %}
+    <div class="table-wrap"><table class="stack rows">
+      <tbody>
+      {% for p in found %}
+        <tr>
+          <td class="lead" data-label="">{{ p.text }}
+            {% if only_text(p) %}<span class="row-meta">{{ only_text(p) }}</span>{% endif %}</td>
+          <td class="fit acts" data-label="">
+            <div class="row-actions"><div class="actions">
+              <a class="btn sm secondary" href="/admin/checklists/{{ p.id }}/edit">Edit</a>
+              {% if not loop.first %}
+              <form method="post" action="/admin/checklists/{{ p.id }}/up">
+                <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+                <button class="btn sm secondary" type="submit" aria-label="{{ en.CHECKLIST_UP }}: {{ p.text }}">{{ en.CHECKLIST_UP }}</button>
+              </form>
+              {% endif %}
+              {% if not loop.last %}
+              <form method="post" action="/admin/checklists/{{ p.id }}/down">
+                <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+                <button class="btn sm secondary" type="submit" aria-label="{{ en.CHECKLIST_DOWN }}: {{ p.text }}">{{ en.CHECKLIST_DOWN }}</button>
+              </form>
+              {% endif %}
+            </div>
+            <form class="danger-zone" method="get" action="/admin/checklists/{{ p.id }}/delete">
+              <button class="btn sm danger" type="submit">Delete</button>
+            </form></div>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}
+      <span class="empty">{{ en.CHECKLIST_NONE }}</span>
+    {% endif %}
+  </section>
+  {% endfor %}
+{% endblock %}

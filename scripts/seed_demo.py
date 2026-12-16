@@ -56,7 +56,7 @@ from app.base.config import load_settings, read_secret
 from app.base.db import make_engine, make_sessionmaker, upgrade_database
 from app.base.events import PENDING
 from app.base.models import User
-from app.bookings import places
+from app.bookings import checklists, places
 from app.notifications.models import Notification
 from app.rentals import community_file as rental_file
 from app.rentals import rentables
@@ -318,6 +318,36 @@ def _seed_places(db: Session) -> None:
         )
 
 
+# The Outpost's welcome guide, as its admins would type it into the checklists page.
+DEMO_CHECKLISTS = (
+    ("arriving", "", "Bring your own towels: there are no spare ones."),
+    ("arriving", "", "Plan your food and bring or buy your own groceries."),
+    (
+        "arriving",
+        "",
+        "Check in with the people living here and ask what your contribution will be.",
+    ),
+    ("arriving", "", "Look at the whiteboard for tasks, the urgent ones too, and pick one."),
+    (
+        "arriving",
+        "",
+        "Join the cooking and cleaning rotations: kitchen, living room, laundry, bathroom.",
+    ),
+    ("leaving", "kind:bed", "Strip your bed and do your laundry, or ask someone to."),
+    ("leaving", "", "Empty the trash and drive it to the waste collection point."),
+    ("leaving", "", "Take your food out of the fridge, or hand it over to those staying on."),
+    ("leaving", "kind:our_tent", "Clean the tent (there is a vacuum cleaner) and close it well."),
+    ("leaving", "", "Kitchen and living room: tidy up, fold blankets, wipe surfaces, vacuum."),
+    ("leaving", "", "If you used the gym: clean the surfaces and mats."),
+    ("leaving", "last", "Switch off all lights and close every door and window."),
+)
+
+
+def _seed_checklists(db: Session) -> None:
+    for checklist, only, text in DEMO_CHECKLISTS:
+        checklists.create(db, checklists.PointSpec(checklist=checklist, text=text, only=only))
+
+
 def _choice(proposal, raw: str) -> governance.Choice:
     if raw == "a":
         return governance.ABSTAIN
@@ -452,6 +482,7 @@ def seed(
     _seed_rentals(demo, sorted(rentables.list_active(db), key=lambda t: (t.type, t.name)))
     votes = _seed_votes(demo, signer)
     _seed_places(db)
+    _seed_checklists(db)
     db.flush()
     db.expire_all()
     for person in people:

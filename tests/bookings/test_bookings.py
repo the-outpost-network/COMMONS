@@ -453,7 +453,7 @@ def test_the_members_export_has_their_bookings_without_who_decided(db, people, s
     assert row["places"] == [{"where": "Double, School", "people": 2}]
     assert row["decline_reason"] == "We are full"
     assert "declined_by" not in row
-    assert upkeep.export(db, people["tom"]) == {"bookings": []}
+    assert upkeep.export(db, people["tom"]) == {"bookings": [], "checklist_ticks": []}
 
 
 # --- the settings page ---------------------------------------------------------------

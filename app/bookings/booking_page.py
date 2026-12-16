@@ -20,7 +20,7 @@ from pydantic import ValidationError
 from app.base import community, members
 from app.base.auth import DB, CsrfChecked, CurrentSession, SignedIn
 from app.base.models import User
-from app.bookings import bookings, finding, places
+from app.bookings import bookings, checklists, finding, places
 from app.bookings.models import MOST_PEOPLE, Booking
 from app.bookings.permissions import BOOK_FOR_OTHERS, CONFIRM_BOOKINGS
 from app.i18n import en
@@ -147,6 +147,7 @@ def my_bookings(request: Request, db: DB, current: SignedIn, done: str | None = 
         request,
         current,
         "bookings.html",
+        checklist_stay=_checklist_stay(db, mine, today),
         coming=[r for r in rows if r["b"].leaves_on > today],
         past=[r for r in rows if r["b"].leaves_on <= today][:10],
         form={"arrives": "", "leaves": "", "people": "1"},
@@ -154,6 +155,36 @@ def my_bookings(request: Request, db: DB, current: SignedIn, done: str | None = 
         done=en.BOOKING_DONE.get(done or ""),
         waiting=len(bookings.requests(db)) if current.member.may(CONFIRM_BOOKINGS) else None,
     )
+
+
+def _checklist_stay(db: DB, mine: list[Booking], today: date) -> dict | None:
+    """The member's next or current stay with the checklists that apply to it: for
+    arriving until they said they are here, for leaving once the stay has begun."""
+    stays = [b for b in mine if b.holds_places and b.left_at is None and b.leaves_on >= today]
+    if not stays:
+        return None
+    b = min(stays, key=lambda s: s.arrives_on)
+    begun = b.arrived_at is not None or b.arrives_on <= today
+    lists = [
+        (c, checklists.for_stay(db, b, c))
+        for c in (("arriving",) if b.arrived_at is None else ()) + (("leaving",) if begun else ())
+    ]
+    lists = [(c, found) for c, found in lists if found]
+    if not lists:
+        return None
+    return {"b": b, "lists": lists}
+
+
+@router.post("/{booking_id}/checklist/{point_id}")
+async def tick(request: Request, db: DB, current: CsrfChecked, booking_id: int, point_id: int):
+    """Tick a point of one's own stay off, or untick it."""
+    booking = _booking(db, booking_id, current.member)
+    if checklists.get(db, point_id) is None:
+        raise HTTPException(status_code=404)
+    undo = (await request.form()).get("undo") == "yes"
+    checklists.tick(db, current.member, booking, [point_id], undo=undo)
+    db.commit()
+    return RedirectResponse(f"{HOME}#checklist", status_code=303)
 
 
 # --- choosing a place --------------------------------------------------------------

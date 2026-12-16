@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
 from app.base.models import User
-from app.bookings import bookings
+from app.bookings import bookings, checklists
 from app.bookings.models import Booking
 
 log = logging.getLogger("commons.bookings")
@@ -32,7 +32,8 @@ def _where(place) -> str:
 
 
 def export(db: Session, member: User) -> dict[str, list[dict[str, Any]]]:
-    """The member's own bookings. Who confirmed, declined or cancelled is left out."""
+    """The member's own bookings and what they ticked off on the checklists. Who
+    confirmed, declined or cancelled is left out."""
     rows = db.scalars(
         select(Booking).where(Booking.user_id == member.id).order_by(Booking.arrives_on)
     )
@@ -53,7 +54,8 @@ def export(db: Session, member: User) -> dict[str, list[dict[str, Any]]]:
                 "created_at": _iso(b.created_at),
             }
             for b in rows
-        ]
+        ],
+        "checklist_ticks": checklists.export(db, member),
     }
 
 
