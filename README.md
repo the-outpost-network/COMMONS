@@ -301,6 +301,21 @@ On the board, each resource card displays the level, a bar if the capacity is kn
 
 The web pages use one stylesheet with design tokens (`app/base/static/app.css`, served by the app itself) and one small first-party script (`app/base/static/app.js`, which closes the account menu on a click outside it and adds a Copy button next to one-time links; everything works without it), and work on phones: settings tables turn into one card per row, and the calendar's month view becomes a list of the days with rentals. The fonts (Public Sans for text, Newsreader for the wordmark and titles) are vendored under `app/base/static/vendor/fonts` with their OFL licences and checksums; nothing is loaded from elsewhere. The footer links to the source code, as the AGPL asks.
 
+## Tasks
+
+A **task** (`app/tasks/`) is one piece of work one person does, such as collecting firewood: a title, a short description, a due date and a rough size (under an hour, half a day, a day or more), all but the title optional. It may belong to a resource, follow from a vote or come from a forecast shortage. Whether it is open, assigned, done or cancelled follows from its columns; a task is cancelled, never deleted. The rules are in `app/tasks/tasks.py`, with the same checks for every page and the chat that build on them:
+
+| | Any member | Board and admin |
+|---|---|---|
+| Create a task | yes | yes |
+| Take an open task | yes | yes |
+| Give it to someone else | no | yes |
+| Hand back a task they have | yes | yes |
+| Mark it done | their own | any |
+| Change or cancel it | if they created it and nobody else has it | any |
+
+These are rights of the roles (`create_tasks`, `take_tasks`: members, board and admins; `assign_tasks`, `manage_tasks`: board and admins), so an admin can change them. Whoever marked a task done can undo that on the same day. Of two people taking the same task at the same moment, one gets it and the other is told who has it. Creating, changing, assigning, handing back, finishing, reopening and cancelling a task each publish an event once committed. The tasks a member created, has or finished are in their data export.
+
 ## Forecasts
 
 `app/forecast/forecast.py` forecasts each active resource with a small classical model in numpy, no language model: exponential smoothing with a damped trend (Gardner and McKenzie; Holt's linear method when the damping is off, simple exponential smoothing for short series). It was among the most accurate methods in the M3 forecasting competition and runs in milliseconds. What it forecasts is daily use, not the level: use is a logged `use`, or the drop between a reading and the level before it, spread over the days in between (a reading above the previous level is an unlogged refill, not negative use). The series is the full days between the first and the latest log; with fewer than 4 it refuses and says why. The smoothing parameters come from a small grid search on one-step-ahead errors. For a `stock` resource with a warning level, the level is projected forward from the latest log, and the forecast gives the day it likely drops below that level with an 80 % range; `flow` resources get expected use per day. Every run is stored in `forecast_run` with its data basis (days, entries, period), parameters and result. The app reruns a forecast when new logs arrive (checked every 15 minutes, `COMMONS_FORECAST_CHECK_SECONDS`) and at least daily. A new likely shortage goes to the COMMONS room once, as an alert, and again only after the forecast cleared or the date moved more than 2 days earlier. Members see the forecast when they ask the bot about levels.
