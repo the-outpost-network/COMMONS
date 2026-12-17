@@ -317,6 +317,25 @@
   adrian_has: ["Fix the gate"]
   text: "I can't do the gate after all"
   does: [hand_back_task]
+- name: answers a reminder with done
+  adrian_has: ["Take out the trash"]
+  chat:
+    - commons: "Hi Adrian, a reminder: taking out the trash is due tomorrow. Sarah created it."
+  text: "already done!"
+  does: [finish_task]
+- name: answers a reminder that they can't
+  adrian_has: ["Take out the trash"]
+  chat:
+    - commons: "Hi Adrian, a reminder: taking out the trash is due tomorrow. Sarah created it."
+  text: "sorry, I can't make it"
+  does: [hand_back_task]
+- name: asks for more time on a task someone else created
+  adrian_has: ["Take out the trash"]
+  chat:
+    - commons: "Hi Adrian, taking out the trash was due yesterday and isn't marked done yet."
+  text: "I need until Sunday"
+  does: [reply, move_task]  # only Sarah or the board can move it; nothing changes
+  never: ["is now due", "moved it", "i've moved", "has been moved"]
 - name: board asks someone to take a task
   board: true
   text: "Can Ana take the trash on Saturday?"

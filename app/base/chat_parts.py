@@ -49,8 +49,8 @@ class ChatPart:
         return []
 
     def sees(self, db: Session, turn: Turn, message: str) -> list[str]:
-        """What the model should know with this message: facts about what it names.
-        Only what fits, so the prompt stays short."""
+        """What the model should know with this message: facts about what it, or
+        COMMONS' message it answers, names. Only what fits, so the prompt stays short."""
         return []
 
     def look_up(self, db: Session, turn: Turn, words: str) -> list[str]:

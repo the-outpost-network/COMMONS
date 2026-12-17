@@ -318,7 +318,21 @@ These are rights of the roles (`create_tasks`, `take_tasks`: members, board and 
 
 **Tasks on the web** (`/tasks`, **Tasks** in the menu, `app/tasks/task_page.py`): the member's own tasks first, then the others that aren't done, with who has them, then those done in the last two weeks with who did them. Each line shows the title, who has it, the due day, the resource and the size; an overdue task is marked. "I'll do it" and "Done" are one tap from the list. **New task** needs only the title; the description, due day, size and resource are optional, and the board and admins also choose who does it. A task's own page changes, hands back, cancels or reopens it, as far as the member may. The board (`/`) shows how many tasks are open and the next one that is due. The resources come from Resources (its `resource_names` part), so tasks work with Resources switched off. Every action is a form that posts and redirects, so the pages work without JavaScript.
 
-**Tasks in the chat** (`app/tasks/chat.py`): in their private chat with COMMONS, a member can do what the Tasks page does. With every message the assistant sees the member's own tasks and the open ones nobody has yet, the five due first of each. It can take a task, finish or hand back one's own, create one, and, for the board, assign one, always as the member, through the same functions and rights checks as the web. Taking and finishing happen at once; creating and assigning tell others, so COMMONS first says what it understood and does it only after the member's yes in a later message. When more than one task could be meant, nothing happens and COMMONS asks which. `look_up` also knows who does a task, in any chat.
+**Tasks in the chat** (`app/tasks/chat.py`): in their private chat with COMMONS, a member can do what the Tasks page does. When a message names a task, the assistant sees that task and who has it; `tasks_to_do` lists the member's own tasks and the open ones nobody has yet, the five due first of each. It can take a task, finish or hand back one's own, move a due date (only whoever created the task, or the board), create one, and, for the board, assign one, always as the member, through the same functions and rights checks as the web. Taking, finishing and moving happen at once; creating and assigning tell others, so COMMONS first says what it understood and does it only after the member's yes in a later message. When more than one task could be meant, nothing happens and COMMONS asks which. `look_up` also knows who does a task, in any chat.
+
+**Task messages** (`app/tasks/messages.py`), through Notifications, so quiet hours and each member's choices apply:
+
+| When | Who is told |
+|---|---|
+| A task is given to someone | that person, with who gave it |
+| A task is created and nobody has it | the COMMONS room, once, as a message that notifies |
+| The day before it is due | the person who has it |
+| The day after it was due | the person who has it |
+| A day later | whoever gave it to them, or else created it |
+| It is handed back | whoever gave it to them, or else created it |
+| It is done | the same, and a quiet line in the COMMONS room |
+
+Nobody is told about what they did themselves, and after these reminders COMMONS says nothing more. A reminder is checked again when it goes out: a task finished, cancelled, handed on or moved in the meantime sends none, and a moved task is reminded for its new date. The person answers in the same chat: "done" finishes it, "I can't" hands it back. Whoever has a task can't move its due date; if they need longer, they hand it back or ask whoever created it.
 
 ## Forecasts
 

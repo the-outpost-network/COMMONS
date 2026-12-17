@@ -8,11 +8,12 @@ import anyio
 import httpx
 import pytest
 import tiktoken
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from sqlalchemy import select
 from tests.conftest import ADMIN_SECRET, INTERNAL_TOKEN, SERVER, calls, says, sign_in
 
 from app.base import community, members
-from app.base.assistant import MAX_STEPS, Assistant
+from app.base.assistant import MAX_STEPS, Assistant, last_said
 from app.base.llm import chat_model
 from app.base.matrix_admin import MatrixAdmin, MatrixAdminError
 from app.base.models import AuthEvent, ConfigKV
@@ -466,3 +467,12 @@ def test_the_agent_talks_to_llama_server(settings, db, nora, monkeypatch) -> Non
         "content": en.ASSISTANT_KNOWS_NOTHING.format(words="saw"),
         "tool_call_id": "c1",
     }
+
+
+def test_a_short_answer_is_read_with_the_message_it_answers():
+    reminder = AIMessage("Taking out the trash is due tomorrow.")
+    looked = AIMessage("", tool_calls=[{"name": "look_up", "args": {}, "id": "1"}])
+    assert last_said([HumanMessage("hi"), reminder]) == reminder.text
+    assert last_said([reminder, looked, ToolMessage("x", tool_call_id="1")]) == reminder.text
+    assert last_said([reminder, HumanMessage("thanks")]) == ""
+    assert last_said([]) == ""

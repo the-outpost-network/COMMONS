@@ -11,8 +11,9 @@ easy to test:
   their own line, because then the history matters.
 - The room topic follows the levels; it is only changed when the text changes.
   Without the rights to change it, the bot says so once.
-- A low-level alert (D7) is the exception: it goes out at once as a normal
-  message, so members do get a notification. Lines already waiting are
+- A low-level alert (D7), a coming shortage and a new task nobody has are the
+  exception: they go out at once as a normal message, so members do get a
+  notification. Lines already waiting are
   posted first, so the entry that caused it comes before it.
 - After a long outage, replayed lines older than `replay_max_age` are skipped
   rather than flooding the room.
@@ -38,7 +39,7 @@ log = logging.getLogger("commons.bot.feed")
 
 EDIT_SECONDS = 15 * 60
 LEDGER_FIXES = ("ledger.entry_edited", "ledger.entry_corrected")
-ALERTS = ("ledger.level_low", "forecast.shortage")
+ALERTS = ("ledger.level_low", "forecast.shortage", "task.created")
 VOTE_OPENED = "proposal.opened"
 VOTE_ENDED = ("proposal.closed", "proposal.cancelled")
 

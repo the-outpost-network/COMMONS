@@ -150,7 +150,8 @@ ACTIONS = {
     "log_entry", "correct_entry", "rent", "change_rental", "end_rental",
     "vote", "draft_vote", "open_vote", "cancel_vote", "change_my_name",
     "book_stay", "change_stay", "cancel_stay", "arrived", "left_the_property",
-    "take_task", "finish_task", "hand_back_task", "create_task", "assign_task", "confirm_task",
+    "take_task", "finish_task", "hand_back_task", "move_task", "create_task", "assign_task",
+    "confirm_task",
 }  # fmt: skip
 
 

@@ -562,6 +562,29 @@ TASK_REOPEN_SAME_DAY = (
 TASK_BAD_DAY = "Write the day as a date, e.g. 2027-01-15."
 TASK_BAD_RESOURCE = "Choose the resource from the list."
 TASK_FROM_COMMONS = "COMMONS, from the forecast"
+# What COMMONS tells people about tasks (app/tasks/messages.py): facts for its agent.
+TASK_MESSAGE_DESCRIPTION = " More about it: {text}"
+TASK_YOURS_FACTS = "{by} gave them a task: {task}.{more}"
+TASK_NOW_OPEN = "Nobody has it now; it is open for anyone to take."
+TASK_NOW_WITH = "{who} has it now."
+TASK_HANDED_BACK_FACTS = "{who} handed back the task {task}, which they had given or created. {now}"
+TASK_FINISHED_FACTS = "{who} marked the task {task} as done. They had given or created it."
+TASK_DUE_TOMORROW_FACTS = (
+    "A task they have is due tomorrow and isn't marked done: {task}. {by} gave or created it.{more}"
+)
+TASK_OVERDUE_FACTS = (
+    "A task they have was due yesterday and isn't marked done: {task}. {by} gave or created it. "
+    "Only whoever created it, or the board, can move its due date."
+)
+TASK_OVERDUE_TO_GIVER_FACTS = (
+    "A task they gave or created was due two days ago and isn't marked done: {task}. {who} "
+    "has it. COMMONS reminded {who} yesterday and won't again."
+)
+FEED_TASK_OPEN = (
+    "A new task nobody has yet: {task}.{more} {who} created it. Anyone can take it on the "
+    "Tasks page or by telling COMMONS in their private chat."
+)
+FEED_TASK_DONE = "{who} finished the task {task}."
 # The Tasks page (/tasks).
 TASKS_NAV = "Tasks"
 TASKS_TITLE = "Tasks"
@@ -640,6 +663,7 @@ TASK_CHAT_HAS_IT = "{task}: {who} has it."
 TASK_CHAT_NOBODY_HAS_IT = "{task}: nobody has it yet."
 TASK_CHAT_DONE_BY = "{task}: done by {who} on {day}."
 TASK_CHAT_HANDED_BACK = "Handed back: {task} is open for others again."
+TASK_CHAT_MOVED = "Moved: {task}."
 
 # --- Bookings (app/bookings/bookings.py) ---------------------------------------------
 # Refusals; shown as they are.
@@ -1092,7 +1116,9 @@ true about its resources, rentals, votes, guide and members you find out with yo
 which act for the member who is writing. Keep your replies short and plain, without \
 Markdown. Stay neutral about votes: the members decide."""
 ASSISTANT_NOW = "It is {now}. {where}"
-ASSISTANT_KNOWN = "What COMMONS knows about what the message names:\n{facts}"
+ASSISTANT_KNOWN = (
+    "What COMMONS knows about what the message, or the one it answers, names:\n{facts}"
+)
 ASSISTANT_DIRECT_CHAT = "The member is writing to you in a direct chat."
 ASSISTANT_SHARED_ROOM = "The member is writing to you in a room that others can read."
 ASSISTANT_REPLYING_TO = "[replying to this message: {quoted}]\n\n{text}"

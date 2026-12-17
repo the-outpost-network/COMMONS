@@ -69,6 +69,7 @@ def test_only_the_private_chat_has_the_tools_and_the_rights_decide_which(
         "take_task",
         "finish_task",
         "hand_back_task",
+        "move_task",
         "create_task",
         "confirm_task",
     } <= member
@@ -130,6 +131,22 @@ def test_a_member_cannot_finish_or_hand_back_someone_elses(client, fake_model, d
     use(client, fake_model, "hand_back_task", task=f"#{sauna.id}")
     db.expire_all()
     assert db.get(Task, sauna.id).assigned_to == people["tom"].id
+
+
+def test_only_the_creator_or_the_board_move_a_due_date(client, fake_model, db, people):
+    """Whoever has a task can't move it: an urgent task stays urgent."""
+    trash = new(db, people["nora"], "Take out the trash", due_on=tasks.today(db))
+    tasks.take(db, people["tom"], trash)
+    db.commit()
+    sunday = (tasks.today(db) + timedelta(days=4)).isoformat()
+    said = use(client, fake_model, "move_task", sender=TOM, task="trash", due=sunday)
+    assert said == en.TASK_NOT_YOURS_TO_CHANGE
+    db.expire_all()
+    assert db.get(Task, trash.id).due_on == tasks.today(db)
+    said = use(client, fake_model, "move_task", sender=BEA, task="trash", due=sunday)
+    assert said.startswith("Moved")
+    db.expire_all()
+    assert db.get(Task, trash.id).due_on.isoformat() == sunday
 
 
 def test_when_two_tasks_could_be_meant_nothing_happens(client, fake_model, db, people):
@@ -213,7 +230,7 @@ def test_a_message_that_names_a_task_shows_it_and_others_show_nothing(
     fake_model.take(says("Ok."))
     post(client, text="I'll collect the firewood")
     read = fake_model.seen[-1][-1].content
-    assert read.startswith("What COMMONS knows about what the message names:")
+    assert read.startswith(en.ASSISTANT_KNOWN.split("{")[0])
     assert f"#{wood.id} Collect firewood: nobody has it yet." in read
     fake_model.take(says("Ok."))
     post(client, text="sounds good, I'm in")
@@ -221,6 +238,17 @@ def test_a_message_that_names_a_task_shows_it_and_others_show_nothing(
     fake_model.take(says("Ok."))
     post(client, direct=False, text="I'll collect the firewood")
     assert "Collect firewood" not in fake_model.seen[-1][-1].content
+
+
+def test_a_short_answer_shows_the_task_commons_named_before(client, fake_model, db, people):
+    wood = new(db, people["bea"], "Collect firewood")
+    tasks.take(db, people["nora"], wood)
+    db.commit()
+    fake_model.take(says("Did you manage to collect the firewood?"))
+    post(client, text="hi")
+    fake_model.take(says("Ok."))
+    post(client, text="done")
+    assert f"#{wood.id} Collect firewood: Nora has it." in fake_model.seen[-1][-1].content
 
 
 def test_a_task_is_found_by_its_number_whatever_follows(client, fake_model, db, people):
