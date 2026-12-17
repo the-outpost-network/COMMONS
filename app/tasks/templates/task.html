@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "_task_line.html" import task_line with context %}
+{% block content %}
+  <section class="page-head"><div><h1 class="page-title">{{ line.task.title }}</h1></div>
+    <a class="back" href="/tasks">{{ en.TASK_BACK }}</a></section>
+  {% if problem %}<div class="alert-box" role="alert"><span aria-hidden="true">!</span><span>{{ problem }}</span></div>{% endif %}
+  <section class="card" aria-label="{{ line.task.title }}">
+    <ul class="task-list">{{ task_line(line) }}</ul>
+    {% if line.task.description %}<p>{{ line.task.description }}</p>{% endif %}
+    <p class="small muted">{{ en.TASK_CREATED_BY.format(who=creator) }}{% if line.task.is_cancelled %} · {{ en.TASKS_CANCELLED }}{% endif %}</p>
+    {% if may_hand_back or may_change or may_reopen %}
+    <div class="actions">
+      {% for may, path, label in ((may_hand_back, "hand-back", en.TASK_HAND_BACK), (may_reopen, "reopen", en.TASK_REOPEN), (may_change, "cancel", en.TASK_CANCEL)) if may %}
+      <form method="post" action="/tasks/{{ line.task.id }}/{{ path }}">
+        <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+        <button class="btn sm secondary" type="submit">{{ label }}</button>
+      </form>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </section>
+  {% if may_change %}
+  <section class="card" aria-labelledby="h-change">
+    <div class="sect-h"><h2 id="h-change">{{ en.TASK_CHANGE_TITLE }}</h2></div>
+    <form class="form" method="post" action="/tasks/{{ line.task.id }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+      {% include "_task_fields.html" %}
+      <div class="actions"><button class="btn" type="submit">{{ en.TASK_SAVE }}</button></div>
+    </form>
+  </section>
+  {% endif %}
+{% endblock %}

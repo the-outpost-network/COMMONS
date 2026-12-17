@@ -1,0 +1,14 @@
+{% set s = section.data %}
+<section class="stack-4" id="tasks" aria-labelledby="h-board-tasks">
+  <div class="sect-h"><h2 id="h-board-tasks">{{ en.TASKS_BOARD_TITLE }}{% if s.open %} <span class="muted small">{{ en.TASKS_BOARD_OPEN.format(n=s.open) }}</span>{% endif %}</h2>
+    <a class="small" href="/tasks">{{ en.TASKS_BOARD_ALL }}</a></div>
+  {% if s.next or not s.going %}
+  <section class="card tight">
+    {% if s.next %}
+      <p><b>{{ en.TASKS_BOARD_NEXT }}</b> <a href="/tasks/{{ s.next.task.id }}">{{ s.next.task.title }}</a>
+        <span class="small muted">{{ en.TASKS_DUE.format(day=s.next.task.due_on) }}{% if s.next.who %} · {{ en.TASKS_HAS_IT.format(who=s.next.who) }}{% endif %}</span>
+        {% if s.next.overdue %}<span class="tag overdue-tag">{{ en.TASKS_OVERDUE }}</span>{% endif %}</p>
+    {% else %}<span class="empty">{{ en.TASKS_BOARD_NONE }}</span>{% endif %}
+  </section>
+  {% endif %}
+</section>

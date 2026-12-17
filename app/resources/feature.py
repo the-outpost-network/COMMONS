@@ -8,6 +8,7 @@ from app.resources import (
     admin_history,
     admin_resources,
     board,
+    categories,
     chat,
     community_file,
     contributions,
@@ -37,5 +38,6 @@ FEATURE = Feature(
         "member_export": contributions.export,
         "community_yaml": community_file.SECTION,
         "chat": chat.CHAT,
+        "resource_names": categories.names,
     },
 )

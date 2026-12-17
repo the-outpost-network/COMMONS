@@ -281,7 +281,7 @@ def reopen(db: Session, actor: User, task: Task, *, now: datetime | None = None)
     """Undo "done", by whoever marked it done, on the same day."""
     _check_active(actor)
     if not task.is_done:
-        raise TaskError(en.TASK_NOT_DONE)
+        raise NotAllowed(en.TASK_NOT_DONE)
     if task.done_by != actor.id:
         raise NotAllowed(en.TASK_ONLY_WHO_MARKED_IT)
     if today(db, task.done_at) != today(db, now):

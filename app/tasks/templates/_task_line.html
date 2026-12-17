@@ -1,0 +1,33 @@
+{# One task as a line: title, due date, who has it or did it, the resource, and the taps. #}
+{% macro task_line(l) %}
+<li class="task-line {{ 'overdue' if l.overdue }} {{ 'done' if l.task.is_done }}" id="task-{{ l.task.id }}">
+  <div class="task-what">
+    <a href="/tasks/{{ l.task.id }}"><b>{{ l.task.title }}</b></a>
+    <span class="small muted">
+      {% if l.task.is_done %}{{ en.TASKS_DID_IT.format(who=l.who, day=l.task.done_at.date()) }}
+      {% elif l.who %}{{ en.TASKS_HAS_IT.format(who=l.who) }}
+      {% else %}{{ en.TASKS_NOBODY }}{% endif %}
+      {% if l.task.due_on and not l.task.is_done %} · {{ en.TASKS_DUE.format(day=l.task.due_on) }}{% endif %}
+      {% if l.resource %} · {{ l.resource }}{% endif %}
+      {% if l.task.size %} · {{ sizes[l.task.size] }}{% endif %}
+    </span>
+    {% if l.overdue %}<span class="tag overdue-tag">{{ en.TASKS_OVERDUE }}</span>{% endif %}
+  </div>
+  {% if l.can_take or l.can_finish %}
+  <div class="actions">
+    {% if l.can_take %}
+    <form method="post" action="/tasks/{{ l.task.id }}/take">
+      <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+      <button class="btn sm" type="submit" aria-label="{{ en.TASKS_TAKE }}: {{ l.task.title }}">{{ en.TASKS_TAKE }}</button>
+    </form>
+    {% endif %}
+    {% if l.can_finish %}
+    <form method="post" action="/tasks/{{ l.task.id }}/done">
+      <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+      <button class="btn sm" type="submit" aria-label="{{ en.TASKS_DONE }}: {{ l.task.title }}">{{ en.TASKS_DONE }}</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
+</li>
+{% endmacro %}
