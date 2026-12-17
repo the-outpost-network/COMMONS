@@ -201,7 +201,11 @@ class Assistant:
                 system_prompt=en.ASSISTANT_SYSTEM_PROMPT,
             )
             earlier = chat_memory.earlier(db, thread, turn.now)
-            asked = chat.human(situation(turn.now, turn.tz, direct=direct))
+            known = [fact for part in parts for fact in part.sees(db, turn, text)]
+            now = situation(turn.now, turn.tz, direct=direct)
+            if known:
+                now = en.ASSISTANT_KNOWN.format(facts="\n".join(known)) + "\n\n" + now
+            asked = chat.human(now)
             try:
                 result = await agent.ainvoke(
                     {"messages": [*earlier, asked]},
@@ -310,7 +314,7 @@ class Assistant:
         def look_up(words: str) -> str:
             """Everything COMMONS knows about something named in the chat: a thing to rent \
 and who has it or had it last, a resource and how much is left, a vote and what it is \
-about.
+about, a task and who does it.
 
             Args:
                 words: The name of what to look up, as the member wrote it, e.g. "saw" or

@@ -14,11 +14,10 @@ part), so tasks work with Resources switched off.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.base import features, members
@@ -70,16 +69,6 @@ def _line(db: Session, task: Task, member: User, names: dict, today: date) -> Li
     )
 
 
-def _done_lately(db: Session, since: datetime) -> list[Task]:
-    return list(
-        db.scalars(
-            select(Task)
-            .where(Task.done_at.is_not(None), Task.done_at >= since)
-            .order_by(Task.done_at.desc())
-        )
-    )
-
-
 def _render(request: Request, current: CurrentSession, template: str, status=200, **context):
     return request.app.state.templates.TemplateResponse(
         request,
@@ -106,7 +95,7 @@ def _list(request: Request, db: Session, current: CurrentSession, *, problem=Non
         status,
         mine=[line(t) for t in going if t.assigned_to == member.id],
         others=[line(t) for t in going if t.assigned_to != member.id],
-        done=[line(t) for t in _done_lately(db, since)],
+        done=[line(t) for t in tasks.done_since(db, since)],
         problem=problem,
     )
 

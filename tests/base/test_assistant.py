@@ -130,6 +130,7 @@ def test_the_message_says_when_it_is_and_where(client, nora, fake_model) -> None
     assert shared.startswith("It is ")
     assert en.ASSISTANT_SHARED_ROOM + "\n\n" in shared
     assert en.ASSISTANT_DIRECT_CHAT + "\n\n" in direct
+    assert not direct.startswith(en.ASSISTANT_KNOWN[:20])  # "hi" names nothing
     # The system prompt comes before the tools: it never changes, so they stay cached.
     assert fake_model.seen[0][0].content == fake_model.seen[1][0].content
 

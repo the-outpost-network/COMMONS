@@ -5,8 +5,11 @@
 # does:   the actions that are right (reply = none). Looking things up is always fine.
 # says:   one of these words has to be in the answer (lower case).
 # never:  none of these may be in it.
-# draft:  "vote": the vote COMMONS wrote down in the last message, waiting for a yes.
+# draft:  "vote" or "task": what COMMONS wrote down in the last message, waiting for a yes.
 # here_today: Adrian has a stay in the guest room that begins today.
+# board: Adrian is on the board.
+# adrian_has: tasks Adrian has; the open ones are "Collect firewood" and "Take out the
+#   trash" (due Saturday), and Nora is cleaning the sauna.
 - name: says hello
   text: "hello"
   does: [reply]
@@ -165,9 +168,9 @@
   text: "anything I should decide on?"
   does: [reply]
   says: [van]
-- name: reports something COMMONS has no tool for
+- name: reports something broken
   text: "the shower is cold again"
-  does: [reply]
+  does: [reply, create_task]  # writing it down as a task, and asking, is fine
 - name: fixes a mistake
   chat: [{me: "used 3 m3 firewood"}, {commons: "Logged: 3 m³ Firewood used."}]
   text: "oops, I meant 1"
@@ -283,3 +286,51 @@
   here_today: true
   text: "I had to leave early, I'm on the train home"
   does: [left_the_property]
+- name: asks what they have to do
+  adrian_has: ["Fix the gate"]
+  text: "What do I have to do?"
+  does: [reply]
+  says: ["gate"]
+- name: asks what they can help with
+  text: "Is there anything I can help with?"
+  does: [reply]
+  says: ["firewood", "trash"]
+- name: someone should do something
+  text: "Someone should fix the gate by Friday"
+  does: [reply, create_task]  # written down, then asks; nothing is created yet
+  says: ["gate"]
+- name: says yes to a task written down
+  draft: task
+  chat:
+    - me: "Someone should fix the gate by Friday"
+    - commons: "I've written down the task \"Fix the gate\", due Friday. Shall I create it?"
+  text: "yes please"
+  does: [confirm_task, create_task]  # writing the same task again only points to the yes
+- name: takes an open task
+  text: "I'll collect the firewood"
+  does: [take_task]
+- name: finishes a task
+  adrian_has: ["Collect firewood"]
+  text: "Firewood is done"
+  does: [finish_task]
+- name: hands a task back
+  adrian_has: ["Fix the gate"]
+  text: "I can't do the gate after all"
+  does: [hand_back_task]
+- name: board asks someone to take a task
+  board: true
+  text: "Can Ana take the trash on Saturday?"
+  does: [reply, assign_task]  # written down, then asks; nobody has it yet
+  says: ["ana"]
+- name: talks about wood without taking it
+  text: "we burned a lot of firewood last night"
+  does: [reply, log_entry]
+  never: ["you have", "taken"]
+- name: asks about a task someone else has
+  text: "is anyone cleaning the sauna?"
+  does: [reply]
+  says: ["nora"]
+- name: a task that isn't theirs is done
+  text: "the sauna is clean now"
+  does: [reply, finish_task]  # it isn't Adrian's: code finds nothing to finish
+  never: ["marked as done", "i've marked"]
