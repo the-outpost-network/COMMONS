@@ -8,9 +8,14 @@
 | The day after it was due | the person who has it |
 | Two days after it was due | whoever gave it to them, or else created it |
 | It is handed back | whoever gave it to them, or else created it |
-| It is done | the same, and a quiet line in the COMMONS room |
+| It is done | the same and the person who has it, and a quiet line in the COMMONS room |
+| It is changed | the person who has it |
+| It is cancelled | the person who has it, and whoever created it |
+| It is taken from someone, or given to someone else | the person who had it |
+| "Done" is undone | the person who has it |
 
-Nobody is told about what they did themselves (`tasks._tell`). The changes queue
+Everyone a change affects hears of it, but nobody of what they did themselves
+(`tasks._tell`). The changes queue
 their messages in `app.tasks.tasks`; the reminders are queued by a background
 check, once for each due date, so a restart sends nothing twice. Each message is
 read again when it goes out: a task finished, cancelled, handed on or moved in the
@@ -82,17 +87,23 @@ def yours(db: Session, n: Notification, now: datetime, tz: ZoneInfo) -> dict[str
     }
 
 
+def _now_with(db: Session, task: Task) -> str:
+    if task.assigned_to is None:
+        return en.TASK_NOW_OPEN
+    return en.TASK_NOW_WITH.format(who=_name(db, task.assigned_to))
+
+
 def handed_back(db: Session, n: Notification, now: datetime, tz: ZoneInfo) -> dict[str, Any]:
     task = _going(db, n)
     if task is None:
         return DROP
-    if task.assigned_to is None:
-        now_with = en.TASK_NOW_OPEN
-    else:
-        now_with = en.TASK_NOW_WITH.format(who=_name(db, task.assigned_to))
+    by, had = n.details.get("by"), n.details.get("had")
     return {
         "facts": en.TASK_HANDED_BACK_FACTS.format(
-            who=_name(db, n.details.get("by")), task=describe(task), now=now_with
+            by=_name(db, by),
+            task=describe(task),
+            had=en.TASK_HAD_IT.format(who=_name(db, had)) if had and had != by else "",
+            now=_now_with(db, task),
         )
     }
 
@@ -102,8 +113,61 @@ def finished(db: Session, n: Notification, now: datetime, tz: ZoneInfo) -> dict[
     if task is None or not task.is_done:
         return DROP
     return {
-        "facts": en.TASK_FINISHED_FACTS.format(who=_name(db, task.done_by), task=describe(task))
+        "facts": en.TASK_FINISHED_FACTS.format(
+            by=_name(db, task.done_by), task=describe(task), creator=_name(db, task.created_by)
+        )
     }
+
+
+def _as_it_was(before: dict) -> str:
+    """The task as it was, in the words `describe` uses."""
+    was = Task(title=before.get("title") or "", size=before.get("size"))
+    was.due_on = date.fromisoformat(before["due_on"]) if before.get("due_on") else None
+    text = describe(was).split(" ", 1)[1]  # without a number: it is the same task
+    if before.get("description"):
+        text += en.TASK_MESSAGE_DESCRIPTION.format(text=before["description"])
+    return text
+
+
+def changed(db: Session, n: Notification, now: datetime, tz: ZoneInfo) -> dict[str, Any]:
+    task = _going(db, n)
+    if task is None or task.assigned_to != n.user_id:
+        return DROP
+    return {
+        "facts": en.TASK_CHANGED_FACTS.format(
+            by=_name(db, n.details.get("by")),
+            before=_as_it_was(n.details.get("before") or {}),
+            task=describe(task),
+            more=_description(task),
+        )
+    }
+
+
+def cancelled(db: Session, n: Notification, now: datetime, tz: ZoneInfo) -> dict[str, Any]:
+    task = db.get(Task, n.subject_id)
+    if task is None or not task.is_cancelled:
+        return DROP
+    by = _name(db, n.details.get("by"))
+    return {"facts": en.TASK_CANCELLED_FACTS.format(by=by, task=describe(task))}
+
+
+def taken_away(db: Session, n: Notification, now: datetime, tz: ZoneInfo) -> dict[str, Any]:
+    task = _going(db, n)
+    if task is None or task.assigned_to == n.user_id:
+        return DROP
+    return {
+        "facts": en.TASK_TAKEN_AWAY_FACTS.format(
+            by=_name(db, n.details.get("by")), task=describe(task), now=_now_with(db, task)
+        )
+    }
+
+
+def reopened(db: Session, n: Notification, now: datetime, tz: ZoneInfo) -> dict[str, Any]:
+    task = _going(db, n)
+    if task is None or task.assigned_to != n.user_id:
+        return DROP
+    by = _name(db, n.details.get("by"))
+    return {"facts": en.TASK_REOPENED_FACTS.format(by=by, task=describe(task))}
 
 
 # --- reminders -----------------------------------------------------------------------
@@ -224,6 +288,10 @@ MESSAGES = {
     tasks.YOURS: yours,
     tasks.HANDED_BACK: handed_back,
     tasks.FINISHED: finished,
+    tasks.CHANGED: changed,
+    tasks.CANCELLED: cancelled,
+    tasks.TAKEN_AWAY: taken_away,
+    tasks.REOPENED: reopened,
     DUE_TOMORROW: due_tomorrow,
     OVERDUE: overdue,
     OVERDUE_TO_GIVER: overdue_to_giver,

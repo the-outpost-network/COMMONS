@@ -330,9 +330,13 @@ These are rights of the roles (`create_tasks`, `take_tasks`: members, board and 
 | The day after it was due | the person who has it |
 | A day later | whoever gave it to them, or else created it |
 | It is handed back | whoever gave it to them, or else created it |
-| It is done | the same, and a quiet line in the COMMONS room |
+| It is done | the same and the person who has it, and a quiet line in the COMMONS room |
+| It is changed | the person who has it |
+| It is cancelled | the person who has it, and whoever created it |
+| It is taken from someone, or given to someone else | the person who had it |
+| "Done" is undone | the person who has it |
 
-Nobody is told about what they did themselves, and after these reminders COMMONS says nothing more. A reminder is checked again when it goes out: a task finished, cancelled, handed on or moved in the meantime sends none, and a moved task is reminded for its new date. The person answers in the same chat: "done" finishes it, "I can't" hands it back. Whoever has a task can't move its due date; if they need longer, they hand it back or ask whoever created it.
+Everyone a change affects hears of it, but nobody of what they did themselves, and after these reminders COMMONS says nothing more. A reminder is checked again when it goes out: a task finished, cancelled, handed on or moved in the meantime sends none, and a moved task is reminded for its new date. The person answers in the same chat: "done" finishes it, "I can't" hands it back. Whoever has a task can't move its due date; if they need longer, they hand it back or ask whoever created it.
 
 ## Forecasts
 

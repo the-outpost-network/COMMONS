@@ -567,8 +567,15 @@ TASK_MESSAGE_DESCRIPTION = " More about it: {text}"
 TASK_YOURS_FACTS = "{by} gave them a task: {task}.{more}"
 TASK_NOW_OPEN = "Nobody has it now; it is open for anyone to take."
 TASK_NOW_WITH = "{who} has it now."
-TASK_HANDED_BACK_FACTS = "{who} handed back the task {task}, which they had given or created. {now}"
-TASK_FINISHED_FACTS = "{who} marked the task {task} as done. They had given or created it."
+TASK_HAD_IT = ", which {who} had"
+TASK_HANDED_BACK_FACTS = "{by} handed back the task {task}{had}. {now}"
+TASK_FINISHED_FACTS = "{by} marked the task {task} as done. {creator} created it."
+TASK_CHANGED_FACTS = (
+    "{by} changed a task they have. Before, it was: {before}. Now it is: {task}.{more}"
+)
+TASK_CANCELLED_FACTS = "{by} cancelled the task {task}. Nobody needs to do it any more."
+TASK_TAKEN_AWAY_FACTS = "{by} took the task {task} from them; it isn't theirs any more. {now}"
+TASK_REOPENED_FACTS = "{by} marked the task {task} as not done after all. They still have it."
 TASK_DUE_TOMORROW_FACTS = (
     "A task they have is due tomorrow and isn't marked done: {task}. {by} gave or created it.{more}"
 )

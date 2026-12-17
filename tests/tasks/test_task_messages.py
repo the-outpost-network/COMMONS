@@ -139,10 +139,82 @@ def test_a_task_given_to_someone_else_meanwhile_drops_the_message(db, people):
     tasks.assign(db, people["bea"], task, people["nora"])
     db.commit()
     tom_message = db.scalars(
-        select(Notification).where(Notification.user_id == people["tom"].id)
+        select(Notification).where(
+            Notification.user_id == people["tom"].id, Notification.kind == tasks.YOURS
+        )
     ).one()
     made = messages.yours(db, tom_message, at(db, TODAY), community.timezone(db))
     assert made is outbox.DROP
+
+
+def test_whoever_has_a_task_hears_when_someone_else_changes_it(db, people):
+    task = new(db, people["nora"], due_on=TODAY + timedelta(days=3))
+    tasks.assign(db, people["bea"], task, people["tom"])
+    db.commit()
+    db.query(Notification).delete()
+    later = TaskSpec(title="Collect dry firewood", due_on=TODAY + timedelta(days=5))
+    tasks.change(db, people["bea"], task, later)
+    tasks.change(db, people["bea"], task, later)  # nothing changed: nothing to say
+    db.commit()
+    assert private(db) == [(tasks.CHANGED, people["tom"].id)]
+    said = facts(db, tasks.CHANGED)
+    assert "Before, it was: Collect firewood due" in said
+    assert f"Now it is: #{task.id} Collect dry firewood" in said
+
+
+def test_a_cancelled_task_is_told_to_whoever_has_it_and_its_creator(db, people):
+    task = new(db, people["nora"])
+    tasks.take(db, people["tom"], task)
+    db.commit()
+    db.query(Notification).delete()
+    tasks.cancel(db, people["bea"], task)
+    db.commit()
+    told = {user for kind, user in private(db, tasks.CANCELLED)}
+    assert told == {people["tom"].id, people["nora"].id}
+    assert "Bea cancelled the task" in facts(db, tasks.CANCELLED)
+
+
+def test_someone_a_task_is_taken_from_is_told(db, people):
+    task = new(db, people["bea"])
+    tasks.take(db, people["tom"], task)
+    db.commit()
+    db.query(Notification).delete()
+    tasks.assign(db, people["bea"], task, people["nora"])
+    db.commit()
+    assert private(db) == [
+        (tasks.TAKEN_AWAY, people["tom"].id),
+        (tasks.YOURS, people["nora"].id),
+    ]
+    assert "Nora has it now" in facts(db, tasks.TAKEN_AWAY)
+
+
+def test_the_board_handing_back_someones_task_tells_them_and_the_creator(db, people):
+    task = new(db, people["nora"])
+    tasks.take(db, people["tom"], task)
+    db.commit()
+    db.query(Notification).delete()
+    tasks.hand_back(db, people["bea"], task)
+    db.commit()
+    assert private(db) == [
+        (tasks.HANDED_BACK, people["nora"].id),
+        (tasks.TAKEN_AWAY, people["tom"].id),
+    ]
+    assert "which Tom had" in facts(db, tasks.HANDED_BACK)
+
+
+def test_done_and_undone_by_the_board_is_told_to_whoever_has_it(db, people):
+    task = new(db, people["nora"])
+    tasks.take(db, people["tom"], task)
+    db.commit()
+    db.query(Notification).delete()
+    tasks.mark_done(db, people["bea"], task)
+    db.commit()
+    told = {user for kind, user in private(db, tasks.FINISHED)}
+    assert told == {people["tom"].id, people["nora"].id}
+    tasks.reopen(db, people["bea"], task)
+    db.commit()
+    assert private(db, tasks.REOPENED) == [(tasks.REOPENED, people["tom"].id)]
+    assert "not done after all" in facts(db, tasks.REOPENED)
 
 
 # --- reminders -----------------------------------------------------------------------
@@ -217,7 +289,7 @@ def test_a_moved_task_is_reminded_again_for_its_new_date(db, people):
     tasks.change(db, people["bea"], task, TaskSpec(title=task.title, due_on=TODAY + timedelta(3)))
     db.commit()
     messages.queue_due(db, at(db, TODAY + timedelta(days=2)))
-    assert private(db) == [(messages.DUE_TOMORROW, people["tom"].id)] * 2
+    assert private(db, messages.DUE_TOMORROW) == [(messages.DUE_TOMORROW, people["tom"].id)] * 2
     assert facts(db, messages.DUE_TOMORROW) is not None
 
 
