@@ -35,6 +35,7 @@ from sqlalchemy.orm import Session
 from app.base.chat_text import parse_number
 from app.base.events import Event, publish
 from app.base.models import User, utcnow
+from app.notifications import outbox
 from app.resources import categories
 from app.resources.models import (
     EDIT_WINDOW_MINUTES,
@@ -45,6 +46,8 @@ from app.resources.models import (
 from app.resources.permissions import FIX_OTHERS_ENTRIES, LOG
 
 EDIT_WINDOW = timedelta(minutes=EDIT_WINDOW_MINUTES)
+# To whoever logged an entry, when someone else corrected or undid it.
+YOURS_CORRECTED = "ledger.yours_corrected"
 MAX_PAST = timedelta(days=30)
 CLOCK_LEEWAY = timedelta(minutes=5)
 DEFAULT_MAX_AMOUNT = 1_000_000.0
@@ -264,6 +267,15 @@ def correct_entry(
     db.add(correction)
     db.flush()
     publish(db, _event("ledger.entry_corrected", correction))
+    if original.user_id is not None and original.user_id != member.id:
+        outbox.queue(
+            db,
+            YOURS_CORRECTED,
+            user=original.user_id,
+            subject=("entry", correction.id),
+            details={"by": member.id},
+            now=now,
+        )
     return correction
 
 

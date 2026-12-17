@@ -2,11 +2,12 @@
 
 A request reaches everyone who may confirm, and once more if nobody answers; the
 answer reaches the member, and the others on the board hear who gave it. A member's
-change or cancellation reaches the board. Before arriving the member hears where they
-sleep with the arrival checklist, the day before leaving the leaving checklist, and
-once a week the COMMONS room hears who is coming, with only what every member may
-see. Each message says how things are when it goes out, or is dropped. In their own
-chat the board confirms and declines requests by number; nobody else can.
+change or cancellation reaches the board, and the board's reaches the member. Before
+arriving the member hears where they sleep with the arrival checklist, the day
+before leaving the leaving checklist, and once a week the COMMONS room hears who is
+coming, with only what every member may see. Each message says how things are when
+it goes out, or is dropped. In their own chat the board confirms and declines
+requests by number; nobody else can.
 """
 
 from __future__ import annotations
@@ -318,3 +319,49 @@ def test_a_member_has_no_board_tools(client, db, people, bed, fake_model):
     assert "confirm_request" not in names
     db.expire_all()
     assert not db.get(Booking, booking.id).is_confirmed
+
+
+def test_the_member_hears_when_the_board_changes_their_stay(db, people, bed):
+    booking = nora_asks(db, people, bed, note="late arrival")
+    bookings.confirm(db, people["bea"], booking)
+    db.commit()
+    end = booking.leaves_on - timedelta(days=1)
+    bookings.change(
+        db, people["bea"], booking, Stay(booking.arrives_on, end, (Place(1, bed=bed),), "")
+    )
+    db.commit()
+    assert sent(db, bookings.YOURS_CHANGED) == [(bookings.YOURS_CHANGED, "Nora")]
+    said = facts(db, bookings.YOURS_CHANGED, "Nora")
+    assert said.startswith("Bea changed their stay.")
+    assert "(3 nights)" in said
+    assert "(2 nights)" in said
+    assert "late arrival" in said
+
+
+def test_the_member_hears_when_the_board_cancels_their_stay(db, people, bed):
+    booking = nora_asks(db, people, bed)
+    bookings.cancel(db, people["bea"], booking)
+    db.commit()
+    assert sent(db, bookings.YOURS_CANCELLED) == [(bookings.YOURS_CANCELLED, "Nora")]
+    assert "Bea cancelled their stay" in facts(db, bookings.YOURS_CANCELLED, "Nora")
+
+
+def test_nobody_hears_of_their_own_change_or_cancel(db, people, bed):
+    booking = nora_asks(db, people, bed)
+    end = booking.leaves_on - timedelta(days=1)
+    bookings.change(
+        db, people["nora"], booking, Stay(booking.arrives_on, end, (Place(1, bed=bed),))
+    )
+    bookings.cancel(db, people["nora"], booking)
+    db.commit()
+    assert sent(db, bookings.YOURS_CHANGED) == []
+    assert sent(db, bookings.YOURS_CANCELLED) == []
+
+
+def test_a_change_to_a_stay_cancelled_meanwhile_says_nothing(db, people, bed):
+    booking = nora_asks(db, people, bed)
+    end = booking.leaves_on - timedelta(days=1)
+    bookings.change(db, people["bea"], booking, Stay(booking.arrives_on, end, (Place(1, bed=bed),)))
+    bookings.cancel(db, people["bea"], booking)
+    db.commit()
+    assert facts(db, bookings.YOURS_CHANGED, "Nora") is DROP

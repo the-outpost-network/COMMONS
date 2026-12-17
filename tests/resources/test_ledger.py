@@ -7,14 +7,15 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import text, update
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from tests.conftest import SERVER, sign_in
 
 from app.base import events, members
 from app.base.models import utcnow
 from app.i18n import en
-from app.resources import categories, ledger
+from app.notifications.models import Notification
+from app.resources import categories, entry_messages, ledger
 from app.resources.models import ResourceEntry
 
 NOW = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
@@ -250,6 +251,18 @@ def test_admin_cannot_edit_but_can_correct(db, water, nora, bob, ada):
     assert (fix.entry_type, fix.corrects_id, fix.user_id) == ("correction", e.id, ada.id)
     assert e.amount == 800  # the original stays as it was
     assert ledger.level(db, water, NOW + timedelta(hours=1)).value == 700
+
+
+def test_whoever_logged_an_entry_hears_when_an_admin_corrects_it(db, water, nora, ada):
+    e = log(db, nora, water, "reading", 800)
+    ledger.correct_entry(db, ada, e, 700, channel="web", now=NOW + timedelta(hours=1))
+    ledger.correct_entry(db, nora, e, 750, channel="web", now=NOW + timedelta(hours=2))
+    db.commit()
+    told = list(db.scalars(select(Notification).where(Notification.kind == ledger.YOURS_CORRECTED)))
+    assert [n.user_id for n in told] == [nora.id]  # not of her own correction
+    made = entry_messages.corrected(db, told[0], NOW, UTC)
+    assert "Ada corrected #" in made["facts"]
+    assert "800" in made["facts"]
 
 
 def test_latest_correction_wins_and_a_correction_of_a_correction_hits_the_original(db, water, nora):

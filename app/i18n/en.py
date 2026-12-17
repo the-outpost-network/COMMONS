@@ -761,6 +761,19 @@ BOOKING_CHANGED_FACTS = (
 BOOKING_CANCELLED_FACTS = "{member} cancelled their stay {before}. Their places are free again."
 BOOKING_NO_NOTE = "none"
 # To the member.
+BOOKING_YOURS_CHANGED_FACTS = {
+    "confirmed": (
+        "{by} changed their stay. It was {before} (note: {note_before}). Now it is {stay} "
+        "(note: {note}). It is confirmed."
+    ),
+    "request": (
+        "{by} changed their stay. It was {before} (note: {note_before}). Now it is {stay} "
+        "(note: {note}). It still waits to be confirmed."
+    ),
+}
+BOOKING_YOURS_CANCELLED_FACTS = (
+    "{by} cancelled their stay {before}. Its places are free again. They may book again."
+)
 BOOKING_CONFIRMED_FACTS = "{by} from the board confirmed their stay {stay}."
 BOOKING_DECLINED_FACTS = (
     "{by} from the board declined their request to stay {stay}. The reason: {reason}. "
@@ -1195,6 +1208,8 @@ FEED_ANCHOR = (
     "Decision log checkpoint {seq}:{hash}\n"
     "Keep this message: if anyone ever rewrote the log, this code would stop matching."
 )
+# To whoever logged an entry (app/resources/entry_messages.py).
+LEDGER_YOURS_CORRECTED_FACTS = "Someone else changed an entry they logged:\n{what}"
 FEED_ENTRY = "{who}: {name} {what} {amount} (#{ref})"
 FEED_LINE_EDITED = "(edited)"
 FEED_LINE_CORRECTED = "(corrected to {amount})"
@@ -1262,6 +1277,13 @@ FEED_RETURNED = "{who} gave back {name}"
 FEED_RENTAL_CANCELLED = "{who} cancelled the rental of {name}: {when}"
 FEED_RENTAL_CANCELLED_ADMIN = "{admin} cancelled {who}'s rental of {name}: {when} ({reason})"
 # A private message to the member at the end of their rental (app/rentals/end_messages.py).
+RENTAL_CHANGED_BY_ADMIN_FACTS = (
+    "{by}, an admin, changed their rental of {name}. Before: {before}. Now: {now}."
+)
+RENTAL_CANCELLED_BY_ADMIN_FACTS = (
+    "{by}, an admin, cancelled their rental of {name}, {when}. The reason: {reason}. "
+    "It is no longer theirs; they may rent it again for another time."
+)
 RENTAL_ENDED_FACTS = "Their rental of {name} ended at {end}, its end time. It is no longer theirs."
 
 # Failed nightly backup: a private message to each admin.

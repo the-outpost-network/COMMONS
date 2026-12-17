@@ -107,6 +107,33 @@ def cancelled(db: Session, n: Notification, now: datetime, tz: ZoneInfo) -> dict
     }
 
 
+def yours_changed(db: Session, n: Notification, now: datetime, tz: ZoneInfo) -> dict[str, Any]:
+    booking = _booking(db, n)
+    if booking is None or not booking.holds_places:
+        return DROP
+    state = "confirmed" if booking.is_confirmed else "request"
+    return {
+        "facts": en.BOOKING_YOURS_CHANGED_FACTS[state].format(
+            by=_who(db, n.details.get("by")),
+            before=n.details.get("before") or "",
+            stay=bookings.stay_text(booking),
+            note_before=n.details.get("note") or en.BOOKING_NO_NOTE,
+            note=_note(booking),
+        )
+    }
+
+
+def yours_cancelled(db: Session, n: Notification, now: datetime, tz: ZoneInfo) -> dict[str, Any]:
+    booking = db.get(Booking, n.subject_id)
+    if booking is None or booking.cancelled_at is None:
+        return DROP
+    return {
+        "facts": en.BOOKING_YOURS_CANCELLED_FACTS.format(
+            by=_who(db, n.details.get("by")), before=n.details.get("before") or ""
+        )
+    }
+
+
 def confirmed(db: Session, n: Notification, now: datetime, tz: ZoneInfo) -> dict[str, Any]:
     booking = _booking(db, n)
     if booking is None or not booking.is_confirmed:
@@ -195,4 +222,6 @@ MESSAGES = {
     bookings.BOOKED_FOR: booked_for,
     bookings.SOON: soon,
     bookings.LEAVING: leaving,
+    bookings.YOURS_CHANGED: yours_changed,
+    bookings.YOURS_CANCELLED: yours_cancelled,
 }
