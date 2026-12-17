@@ -603,6 +603,43 @@ TASKS_BOARD_OPEN = "{n} open"
 TASKS_BOARD_NONE = "Nothing to do right now."
 TASKS_BOARD_NEXT = "Next due:"
 TASKS_BOARD_ALL = "All tasks"
+# Tasks in the private chat (app/tasks/chat.py): facts for the model.
+TASK_CHAT_YOURS = "Tasks the member has: {tasks}."
+TASK_CHAT_YOURS_NONE = "The member has no tasks."
+TASK_CHAT_OPEN = "Open tasks nobody has yet, due first: {tasks}."
+TASK_CHAT_OPEN_NONE = "There are no open tasks nobody has."
+TASK_CHAT_DUE = "due {day}"
+TASK_CHAT_FOR = "for {who}"
+TASK_CHAT_AND_MORE = "and {n} more on the Tasks page"
+TASK_CHAT_NONE_TO_PICK = "There is no such task to choose from. Nothing was changed."
+TASK_CHAT_NO_SUCH = "No task fits those words. Nothing was changed. The tasks are: {tasks}."
+TASK_CHAT_WHICH = "More than one task could be meant: {tasks}. Nothing was changed. Ask which."
+TASK_CHAT_NO_PERSON = "No member is called {name}. Nothing was changed."
+TASK_CHAT_WHICH_PERSON = (
+    "More than one member could be meant: {names}. Nothing was changed. Ask which."
+)
+TASK_CHAT_PAST_DAY = "That day has passed. Nothing was changed."
+TASK_CHAT_DRAFT = (
+    "Not created yet. The task as written down: {what}. Tell the member and ask if it is right."
+)
+TASK_CHAT_ASSIGN_DRAFT = (
+    "Not assigned yet: {task} would go to {who}. Ask the member if that is right."
+)
+TASK_CHAT_ALREADY_WAITING = (
+    "Not created: {what} is already written down and waits for the member's yes. "
+    "If they said yes, confirm_task creates it."
+)
+TASK_CHAT_NO_DRAFT = "There is no task waiting for a yes. Nothing was changed."
+TASK_CHAT_NOT_SEEN = "The member hasn't seen the task yet. Tell them what it is and ask first."
+TASK_CHAT_GONE = "That task or member is no longer there. Nothing was changed."
+TASK_CHAT_CREATED = "Created: {task}."
+TASK_CHAT_ASSIGNED = "Assigned: {task} is now {who}'s."
+TASK_CHAT_TAKEN = "Done: the member has {task} now."
+TASK_CHAT_FINISHED = "Marked as done: {task}."
+TASK_CHAT_HAS_IT = "{task}: {who} has it."
+TASK_CHAT_NOBODY_HAS_IT = "{task}: nobody has it yet."
+TASK_CHAT_DONE_BY = "{task}: done by {who} on {day}."
+TASK_CHAT_HANDED_BACK = "Handed back: {task} is open for others again."
 
 # --- Bookings (app/bookings/bookings.py) ---------------------------------------------
 # Refusals; shown as they are.
@@ -1055,6 +1092,7 @@ true about its resources, rentals, votes, guide and members you find out with yo
 which act for the member who is writing. Keep your replies short and plain, without \
 Markdown. Stay neutral about votes: the members decide."""
 ASSISTANT_NOW = "It is {now}. {where}"
+ASSISTANT_KNOWN = "What COMMONS knows about what the message names:\n{facts}"
 ASSISTANT_DIRECT_CHAT = "The member is writing to you in a direct chat."
 ASSISTANT_SHARED_ROOM = "The member is writing to you in a room that others can read."
 ASSISTANT_REPLYING_TO = "[replying to this message: {quoted}]\n\n{text}"

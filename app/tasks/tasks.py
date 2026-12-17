@@ -70,7 +70,7 @@ def _text(value: str | None, limit: int) -> str | None:
     return cleaned[:limit] or None
 
 
-def _check_spec(spec: TaskSpec) -> TaskSpec:
+def check_spec(spec: TaskSpec) -> TaskSpec:
     title = _text(spec.title, TITLE_MAX)
     if not title:
         raise TaskError(en.TASK_NEEDS_TITLE)
@@ -145,7 +145,7 @@ def create(
         _check_active(actor)
         if not actor.may(CREATE_TASKS):
             raise NotAllowed(en.TASK_NOT_CREATOR)
-    spec = _check_spec(spec)
+    spec = check_spec(spec)
     task = Task(
         title=spec.title,
         description=spec.description,
@@ -178,7 +178,7 @@ def change(db: Session, actor: User, task: Task, spec: TaskSpec) -> None:
     if not may_change(actor, task):
         raise NotAllowed(en.TASK_NOT_YOURS_TO_CHANGE)
     _still_going(task)
-    spec = _check_spec(spec)
+    spec = check_spec(spec)
     task.title = spec.title
     task.description = spec.description
     task.due_on = spec.due_on
@@ -302,6 +302,17 @@ def open_and_assigned(db: Session) -> list[Task]:
             select(Task)
             .where(Task.done_at.is_(None), Task.cancelled_at.is_(None))
             .order_by(Task.due_on.is_(None), Task.due_on, Task.id)
+        )
+    )
+
+
+def done_since(db: Session, since: datetime) -> list[Task]:
+    """The tasks done since `since`, latest first."""
+    return list(
+        db.scalars(
+            select(Task)
+            .where(Task.done_at.is_not(None), Task.done_at >= since)
+            .order_by(Task.done_at.desc())
         )
     )
 

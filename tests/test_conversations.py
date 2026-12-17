@@ -33,6 +33,7 @@ from app.i18n import en
 from app.rentals import rentables
 from app.rentals import rentals as cal
 from app.resources import categories, ledger
+from app.tasks import tasks
 from app.voting import governance
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,7 +70,8 @@ def world(db, log_signer):
     )
     db.add(ConfigKV(key=community.GUIDE_KEY, value_json=guide))
     people = {
-        n: members.add_member(db, f"@{n.lower()}:{SERVER}", n) for n in ("Adrian", "Nora", "Sarah")
+        n: members.add_member(db, f"@{n.lower()}:{SERVER}", n)
+        for n in ("Adrian", "Nora", "Sarah", "Ana")
     }
     water = categories.create(
         db,
@@ -131,6 +133,13 @@ def world(db, log_signer):
         db, people["Adrian"],
         bookings.Stay(august, august + timedelta(days=7), (bookings.Place(1, bed=bed),)),
     )  # fmt: skip
+    # Tasks: two open ones, and Nora is cleaning the sauna.
+    today = tasks.today(db)
+    saturday = today + timedelta(days=(5 - today.weekday()) % 7 or 7)
+    tasks.create(db, people["Sarah"], tasks.TaskSpec(title="Collect firewood", size="half_day"))
+    tasks.create(db, people["Sarah"], tasks.TaskSpec(title="Take out the trash", due_on=saturday))
+    sauna = tasks.create(db, people["Sarah"], tasks.TaskSpec(title="Clean the sauna"))
+    tasks.take(db, people["Nora"], sauna)
     db.commit()
     assert meadow.camping_spots == 6
     return {"vote": vote, "signer": log_signer}
@@ -141,6 +150,7 @@ ACTIONS = {
     "log_entry", "correct_entry", "rent", "change_rental", "end_rental",
     "vote", "draft_vote", "open_vote", "cancel_vote", "change_my_name",
     "book_stay", "change_stay", "cancel_stay", "arrived", "left_the_property",
+    "take_task", "finish_task", "hand_back_task", "create_task", "assign_task", "confirm_task",
 }  # fmt: skip
 
 
@@ -190,6 +200,15 @@ def test_conversation(db, settings, log_signer, world, case):
         drafts.save(db, adrian, "vote", details, utcnow() - timedelta(minutes=1))
         db.commit()
 
+    if case.get("draft") == "task":
+        # The task COMMONS wrote down in the chat's last message, waiting for the yes.
+        adrian = members.get_by_matrix_id(db, f"@adrian:{SERVER}")
+        friday = tasks.today(db) + timedelta(days=(4 - tasks.today(db).weekday()) % 7 or 7)
+        details = {"do": "create", "title": "Fix the gate", "description": None,
+                   "due_on": friday.isoformat(), "size": None, "to": None}  # fmt: skip
+        drafts.save(db, adrian, "task", details, utcnow() - timedelta(minutes=1))
+        db.commit()
+
     if case.get("here_today"):
         # Adrian's stay in the guest room begins today, for three nights.
         adrian = members.get_by_matrix_id(db, f"@adrian:{SERVER}")
@@ -200,6 +219,16 @@ def test_conversation(db, settings, log_signer, world, case):
             db, adrian,
             bookings.Stay(first, first + timedelta(days=3), (bookings.Place(1, bed=bed),)),
         )  # fmt: skip
+        db.commit()
+
+    adrian = members.get_by_matrix_id(db, f"@adrian:{SERVER}")
+    if case.get("board"):
+        members.grant_role(db, adrian, "board", None, signer=log_signer, channel="web")
+        db.commit()
+    for title in case.get("adrian_has", []):
+        task = next((t for t in tasks.open_and_assigned(db) if t.title == title), None)
+        task = task or tasks.create(db, adrian, tasks.TaskSpec(title=title))
+        tasks.take(db, adrian, task)
         db.commit()
 
     if case.get("vote_has_ended"):

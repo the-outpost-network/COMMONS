@@ -3,8 +3,9 @@
 The Base's assistant (app/base/assistant.py) gives the model tools to look things up,
 read the community's guide, see the weather and the member's own profile, and change
 the member's own name. Everything else a member can do in the chat comes from the
-features that are on, each through one `ChatPart`: its tools, and what `look_up`
-knows about the names it owns. Every method has a default that adds nothing.
+features that are on, each through one `ChatPart`: its tools, what the model sees
+with a message that names something of theirs, and what `look_up` knows about the
+names it owns. Every method has a default that adds nothing.
 
 A tool acts as the member who is writing, through the same services as the web pages,
 so it has the same rights checks. What it returns is code's own words.
@@ -45,6 +46,11 @@ class ChatPart:
 
     def tools(self, db: Session, turn: Turn) -> list[BaseTool]:
         """The tools the model may use for this message."""
+        return []
+
+    def sees(self, db: Session, turn: Turn, message: str) -> list[str]:
+        """What the model should know with this message: facts about what it names.
+        Only what fits, so the prompt stays short."""
         return []
 
     def look_up(self, db: Session, turn: Turn, words: str) -> list[str]:
