@@ -142,6 +142,11 @@
   does: [reply]
   says: ["hole", "screw"]
   never: ["don't know", "don't have"]
+- name: asks what a rentable thing is for
+  text: "What can I use the drill for?"
+  does: [reply]
+  says: ["hole", "screw"]
+  never: ["don't know", "don't have"]
 - name: says thanks
   chat: [{me: "book the van tomorrow 10:00 to 12:00"}, {commons: "Rented for you: Van, tomorrow 10:00 to 12:00."}]
   text: "thanks!"
