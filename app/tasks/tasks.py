@@ -15,7 +15,8 @@ can be reopened by whoever marked it done, on the same day. Two people taking th
 same task at the same moment: the row is locked, so one gets it and the other is
 told who has it. Each change publishes an event (`task.created`, `task.changed`,
 `task.assigned`, `task.handed_back`, `task.done`, `task.reopened`,
-`task.cancelled`) once it is committed.
+`task.cancelled`) once it is committed, and queues the private messages it causes
+(app/tasks/messages.py): to everyone it affects, never to the person who made it.
 """
 
 from __future__ import annotations
@@ -30,8 +31,18 @@ from app.base import community, members
 from app.base.events import Event, publish
 from app.base.models import User, utcnow
 from app.i18n import en
+from app.notifications import outbox
 from app.tasks.models import DESCRIPTION_MAX, SIZES, TITLE_MAX, Task
 from app.tasks.permissions import ASSIGN_TASKS, CREATE_TASKS, MANAGE_TASKS, TAKE_TASKS
+
+# The private messages a change causes; their facts are in app/tasks/messages.py.
+YOURS = "task.yours"
+HANDED_BACK = "task.handed_back"
+FINISHED = "task.finished"
+CHANGED = "task.changed"
+CANCELLED = "task.cancelled"
+TAKEN_AWAY = "task.taken_away"
+REOPENED = "task.reopened"
 
 
 class TaskError(ValueError):
@@ -116,6 +127,40 @@ def _who(db: Session, user_id: int | None) -> str:
     return members.member_name(holder) if holder else en.TASK_SOMEONE
 
 
+def giver(task: Task) -> int | None:
+    """Who to tell about the task: whoever gave it to the person who has it, else
+    whoever created it (None when COMMONS did)."""
+    if task.assigned_by is not None and task.assigned_by != task.assigned_to:
+        return task.assigned_by
+    return task.created_by
+
+
+def _tell(
+    db: Session,
+    kind: str,
+    task: Task,
+    to: int | None,
+    actor: User,
+    now: datetime | None,
+    **details,
+) -> None:
+    """Queue a private message about the task, unless it is for the one who acted."""
+    if to is not None and to != actor.id:
+        subject = ("task", task.id)
+        details = {"by": actor.id, **details}
+        outbox.queue(db, kind, user=to, subject=subject, details=details, now=now)
+
+
+def _as_it_was(task: Task) -> dict:
+    """What a task said before a change: its message says what changed."""
+    return {
+        "title": task.title,
+        "due_on": task.due_on.isoformat() if task.due_on else None,
+        "size": task.size,
+        "description": task.description,
+    }
+
+
 def _locked(db: Session, task: Task) -> Task:
     """The task's row, locked until the commit, as it is now."""
     db.flush()
@@ -179,6 +224,7 @@ def change(db: Session, actor: User, task: Task, spec: TaskSpec) -> None:
         raise NotAllowed(en.TASK_NOT_YOURS_TO_CHANGE)
     _still_going(task)
     spec = check_spec(spec)
+    before = _as_it_was(task)
     task.title = spec.title
     task.description = spec.description
     task.due_on = spec.due_on
@@ -186,6 +232,8 @@ def change(db: Session, actor: User, task: Task, spec: TaskSpec) -> None:
     task.resource_id = spec.resource_id
     db.flush()
     publish(db, _event("changed", task, actor))
+    if _as_it_was(task) != before:
+        _tell(db, CHANGED, task, task.assigned_to, actor, None, before=before)
 
 
 def cancel(db: Session, actor: User, task: Task, *, now: datetime | None = None) -> None:
@@ -197,6 +245,8 @@ def cancel(db: Session, actor: User, task: Task, *, now: datetime | None = None)
     task.cancelled_by = actor.id
     db.flush()
     publish(db, _event("cancelled", task, actor))
+    for told in {task.assigned_to, task.created_by} - {None}:
+        _tell(db, CANCELLED, task, told, actor, now)
 
 
 # --- who has it ----------------------------------------------------------------------
@@ -214,6 +264,7 @@ def _give(db: Session, actor: User, task: Task, to: User, now: datetime | None) 
     task.assigned_at = now or utcnow()
     db.flush()
     publish(db, _event("assigned", task, actor, took=actor.id == to.id))
+    _tell(db, YOURS, task, to.id, actor, now)
 
 
 def take(db: Session, actor: User, task: Task, *, now: datetime | None = None) -> None:
@@ -243,6 +294,7 @@ def assign(db: Session, actor: User, task: Task, to: User, *, now: datetime | No
         task.assigned_by = None
         db.flush()
         publish(db, _event("handed_back", task, actor, had=before))
+        _tell(db, TAKEN_AWAY, task, before, actor, now)
     _give(db, actor, task, to, now)
 
 
@@ -254,12 +306,14 @@ def hand_back(db: Session, actor: User, task: Task) -> None:
         raise TaskError(en.TASK_NOBODY_HAS_IT)
     if task.assigned_to != actor.id and not actor.may(MANAGE_TASKS):
         raise NotAllowed(en.TASK_NOT_YOURS)
-    before = task.assigned_to
+    before, told = task.assigned_to, giver(task)
     task.assigned_to = None
     task.assigned_by = None
     task.assigned_at = None
     db.flush()
     publish(db, _event("handed_back", task, actor, had=before))
+    _tell(db, HANDED_BACK, task, told, actor, None, had=before)
+    _tell(db, TAKEN_AWAY, task, before, actor, None)
 
 
 # --- done ----------------------------------------------------------------------------
@@ -275,6 +329,8 @@ def mark_done(db: Session, actor: User, task: Task, *, now: datetime | None = No
     task.done_by = actor.id
     db.flush()
     publish(db, _event("done", task, actor))
+    for told in {giver(task), task.assigned_to} - {None}:
+        _tell(db, FINISHED, task, told, actor, now)
 
 
 def reopen(db: Session, actor: User, task: Task, *, now: datetime | None = None) -> None:
@@ -290,6 +346,7 @@ def reopen(db: Session, actor: User, task: Task, *, now: datetime | None = None)
     task.done_by = None
     db.flush()
     publish(db, _event("reopened", task, actor))
+    _tell(db, REOPENED, task, task.assigned_to, actor, now)
 
 
 # --- reading -------------------------------------------------------------------------

@@ -104,6 +104,16 @@ class SlidingWindowLimit:
         return True
 
 
+def last_said(earlier: list[BaseMessage]) -> str:
+    """What COMMONS said last in the chat so far: the message a short answer is to."""
+    for message in reversed(earlier):
+        if isinstance(message, AIMessage) and message.text:
+            return message.text
+        if isinstance(message, HumanMessage):
+            return ""
+    return ""
+
+
 def final_reply(messages: list) -> str:
     """The reply to the member: the model's last message, or the last tool's answer
     when that tool answers the member itself (a ballot's confirmation)."""
@@ -201,7 +211,9 @@ class Assistant:
                 system_prompt=en.ASSISTANT_SYSTEM_PROMPT,
             )
             earlier = chat_memory.earlier(db, thread, turn.now)
-            known = [fact for part in parts for fact in part.sees(db, turn, text)]
+            # "done" names nothing itself: the message it answers does.
+            answered = f"{last_said(earlier)}\n{text}"
+            known = [fact for part in parts for fact in part.sees(db, turn, answered)]
             now = situation(turn.now, turn.tz, direct=direct)
             if known:
                 now = en.ASSISTANT_KNOWN.format(facts="\n".join(known)) + "\n\n" + now

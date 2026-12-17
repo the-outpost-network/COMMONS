@@ -342,6 +342,23 @@ class TasksChat(ChatPart):
             refused = _ran(db, lambda: tasks.hand_back(db, member, found))
             return refused or en.TASK_CHAT_HANDED_BACK.format(task=describe(found))
 
+        def move_task(task: str, due: str) -> str:
+            """Move a task's due date, at once. Only whoever created it, or the board.
+
+            Args:
+                task: The task's number (#12) or the member's words for it.
+                due: The new day it must be done by, YYYY-MM-DD.
+            """
+            found = pick(tasks.open_and_assigned(db), task)
+            if isinstance(found, str):
+                return found
+            day = _due(due, tasks.today(db, now))
+            if isinstance(day, str) or day is None:
+                return day or en.TASK_BAD_DAY
+            spec = TaskSpec(found.title, found.description, day, found.size, found.resource_id)
+            refused = _ran(db, lambda: tasks.change(db, member, found, spec))
+            return refused or en.TASK_CHAT_MOVED.format(task=describe(found))
+
         def create_task(
             title: str, due: str = "", size: str = "", for_whom: str = "", description: str = ""
         ) -> str:
@@ -375,7 +392,7 @@ class TasksChat(ChatPart):
         found: list[BaseTool] = [tool(tasks_to_do)]
         if member.may(TAKE_TASKS):
             found.append(tool(take_task))
-        found += [tool(finish_task), tool(hand_back_task)]
+        found += [tool(finish_task), tool(hand_back_task), tool(move_task)]
         if member.may(CREATE_TASKS):
             found.append(tool(create_task, choices={"size": ("", *SIZES)}))
         if member.may(ASSIGN_TASKS):
