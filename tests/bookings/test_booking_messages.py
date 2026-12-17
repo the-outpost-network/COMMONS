@@ -194,6 +194,9 @@ def test_a_request_nobody_answered_is_raised_once_more(db, people, bed):
 
 
 def test_two_days_ahead_the_member_hears_where_they_sleep_and_what_to_do(db, people, bed):
+    # Without the weekly post, which would count on a Monday.
+    off = bookings.BookingSettings(weekly_post_on=None)
+    db.add(ConfigKV(key=bookings.SETTINGS_KEY, value_json=off.model_dump()))
     key = checklists.PointSpec(checklist="arriving", text="Take the key from the box.", only="")
     checklists.create(db, key)
     booking = nora_asks(db, people, bed, first=5)
