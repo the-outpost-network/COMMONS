@@ -109,7 +109,26 @@ def _ledger_item(db: Session, e: Event) -> dict[str, Any] | None:
             before=_amount(e.data.get("old_amount", original.amount), c.unit),
             after=_amount(original.amount, c.unit),
         )
-    elif row.void:
+    else:
+        return {"facts": correction_text(db, row), "entry_id": original.id, "topic": topic(db)}
+    if e.kind != "ledger.entry_added":
+        summary = f"{summary}\n{en.FEED_ENTRY_NOW.format(line=entry_line(db, original))}"
+    return {"facts": summary, "entry_id": original.id, "topic": topic(db)}
+
+
+def correction_text(db: Session, row: ResourceEntry) -> str:
+    """A correction or undo: who changed which entry, from what to what, and how the
+    entry reads now."""
+    original = row.corrects or row
+    c = original.category
+    ref = {
+        "who": who(row.member),
+        "ref": original.id,
+        "name": c.name,
+        "what": en.LEDGER_TYPE_PAST[original.entry_type],
+        "author": who(original.member),
+    }
+    if row.void:
         summary = en.FEED_UNDONE.format(**ref, amount=_amount(original.amount, c.unit))
     else:
         before = _before(db, original, row)
@@ -118,9 +137,7 @@ def _ledger_item(db: Session, e: Event) -> dict[str, Any] | None:
             before=en.FEED_VALUE_UNDONE if before is None else _amount(before, c.unit),
             after=_amount(row.amount, c.unit),
         )
-    if e.kind != "ledger.entry_added":
-        summary = f"{summary}\n{en.FEED_ENTRY_NOW.format(line=entry_line(db, original))}"
-    return {"facts": summary, "entry_id": original.id, "topic": topic(db)}
+    return f"{summary}\n{en.FEED_ENTRY_NOW.format(line=entry_line(db, original))}"
 
 
 def alert_state(db: Session, category_id: int) -> str | None:

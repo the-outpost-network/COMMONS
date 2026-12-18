@@ -12,6 +12,7 @@ from app.resources import (
     chat,
     community_file,
     contributions,
+    entry_messages,
     feed_lines,
     ledger_digest,
     permissions,
@@ -30,6 +31,7 @@ FEATURE = Feature(
     parts={
         "permissions": permissions.PERMISSIONS,
         "room_lines": feed_lines.LINES,
+        "messages": entry_messages.MESSAGES,
         "feed_follow_ups": feed_lines.level_alerts,
         "room_topic": feed_lines.topic,
         "daily_seal": ledger_digest.SEAL,

@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from app.base.features import Feature, NavLink
 from app.i18n import en
 from app.rentals import (
+    admin_messages,
     admin_rentable,
     chat,
     community_file,
@@ -47,7 +48,7 @@ FEATURE = Feature(
     parts={
         "permissions": permissions.PERMISSIONS,
         "room_lines": feed_lines.LINES,
-        "messages": end_messages.MESSAGES,
+        "messages": end_messages.MESSAGES | admin_messages.MESSAGES,
         "quiet_hours": lambda db: (
             rentables.settings(db).quiet_hours_start,
             rentables.settings(db).quiet_hours_end,

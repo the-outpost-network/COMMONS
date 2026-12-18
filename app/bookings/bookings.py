@@ -70,6 +70,9 @@ ANSWERED = "booking.answered"
 BOOKED_FOR = "booking.booked_for"
 SOON = "booking.soon"
 LEAVING = "booking.leaving"
+# To the member, when someone else changed or cancelled their stay.
+YOURS_CHANGED = "booking.yours_changed"
+YOURS_CANCELLED = "booking.yours_cancelled"
 MAX_AHEAD = timedelta(days=2 * 366)
 
 
@@ -483,6 +486,16 @@ def _tell_decided(db: Session, booking: Booking, actor: User, kind: str, now: da
         )  # fmt: skip
 
 
+def _tell_member(
+    db: Session, kind: str, booking: Booking, actor: User, now: datetime, **details
+) -> None:
+    """The member hears what someone else did to their stay."""
+    if booking.user_id is not None and booking.user_id != actor.id:
+        subject = ("booking", booking.id)
+        details = {"by": actor.id, **details}
+        outbox.queue(db, kind, user=booking.user_id, subject=subject, details=details, now=now)
+
+
 def book(
     db: Session,
     actor: User,
@@ -574,7 +587,7 @@ def change(
     _check_stay(db, stay, booking.member)
     again = booking.confirmed_at is not None and _needs_new_confirmation(booking, stay)
     at_once = counts_at_once(db, actor)
-    before = stay_text(booking)
+    before, note_before = stay_text(booking), booking.note
 
     def apply() -> None:
         booking.places = _place_rows(stay)
@@ -588,6 +601,8 @@ def change(
             booking.confirmed_by = None
 
     _write(db, booking, stay, apply)
+    if stay_text(booking) != before or booking.note != note_before:
+        _tell_member(db, YOURS_CHANGED, booking, actor, now, before=before, note=note_before)
     if not at_once and stay_text(booking) != before:
         kind = REQUESTED if booking.confirmed_at is None else CHANGED
         _tell_board(db, kind, booking, actor, now, before=before)
@@ -670,6 +685,7 @@ def cancel(db: Session, actor: User, booking: Booking, *, now: datetime | None =
     booking.cancelled_at = now
     booking.cancelled_by = actor.id
     db.flush()
+    _tell_member(db, YOURS_CANCELLED, booking, actor, now, before=stay_text(booking))
     if not actor.may(CONFIRM_BOOKINGS):
         _tell_board(db, CANCELLED, booking, actor, now, before=stay_text(booking))
 

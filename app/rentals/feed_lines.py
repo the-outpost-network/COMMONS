@@ -20,7 +20,7 @@ from app.notifications.feed import RoomLine, who
 from app.rentals.models import Rental
 
 
-def _details(b: Rental) -> str:
+def details(b: Rental) -> str:
     """ ", going to town (bring bags)": where to (vehicles) and the note, if given."""
     out = en.FEED_GOING_TO.format(destination=b.destination) if b.destination else ""
     return out + (en.FEED_NOTE.format(note=b.note) if b.note else "")
@@ -34,15 +34,15 @@ def _rental_item(db: Session, e: Event) -> dict[str, Any] | None:
     args = {"who": who(b.member), "name": b.rentable.name}
     when = when_range(b.starts_at, b.ends_at, tz)
     if e.kind == "rental.created":
-        summary = en.FEED_RENTED.format(**args, when=when, details=_details(b))
+        summary = en.FEED_RENTED.format(**args, when=when, details=details(b))
     elif e.kind == "rental.changed":
         if e.data.get("by_admin"):
             admin = db.get(User, e.data.get("changed_by") or b.user_id)
             summary = en.FEED_RENTAL_CHANGED_ADMIN.format(
-                **args, admin=who(admin), when=when, details=_details(b)
+                **args, admin=who(admin), when=when, details=details(b)
             )
         else:
-            summary = en.FEED_RENTAL_CHANGED.format(**args, when=when, details=_details(b))
+            summary = en.FEED_RENTAL_CHANGED.format(**args, when=when, details=details(b))
     elif e.kind == "rental.returned":
         summary = en.FEED_RETURNED.format(**args)
     elif e.data.get("by_admin"):

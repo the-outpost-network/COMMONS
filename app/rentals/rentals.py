@@ -34,6 +34,7 @@ from app.base import decision_log
 from app.base.events import Event, publish
 from app.base.models import User, utcnow
 from app.i18n import en
+from app.notifications import outbox
 from app.rentals import rentables
 from app.rentals.models import OVERLAP_CONSTRAINT, RENTAL_CHANNELS, Rentable, Rental
 from app.rentals.permissions import CHANGE_OTHERS_RENTALS, RENT
@@ -318,6 +319,17 @@ def rent(
     return rental
 
 
+# To the member, when an admin changed or cancelled their rental.
+CHANGED_BY_ADMIN = "rental.changed_by_admin"
+CANCELLED_BY_ADMIN = "rental.cancelled_by_admin"
+
+
+def _tell_member(db: Session, kind: str, rental: Rental, admin: User, now, **details) -> None:
+    subject = ("rental", rental.id)
+    details = {"by": admin.id, **details}
+    outbox.queue(db, kind, user=rental.user_id, subject=subject, details=details, now=now)
+
+
 def _details(rental: Rental) -> dict[str, str | None]:
     return {
         "starts_at": _iso(rental.starts_at),
@@ -397,6 +409,7 @@ def change(
             },
             actor=actor.id,
         )
+        _tell_member(db, CHANGED_BY_ADMIN, rental, actor, now, old=old)
     publish(
         db,
         _event(
@@ -487,4 +500,6 @@ def admin_cancel(
         },
         actor=admin.id,
     )
+    if rental.user_id != admin.id:
+        _tell_member(db, CANCELLED_BY_ADMIN, rental, admin, now)
     publish(db, _event("rental.cancelled", rental, by_admin=True, reason=reason))
