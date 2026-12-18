@@ -6,12 +6,14 @@ import itertools
 import json
 import os
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qs, unquote
 
 import httpx
 import openai
 import pytest
+import time_machine
 from fastapi.testclient import TestClient
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
@@ -291,13 +293,58 @@ def fake_matrix() -> FakeMatrix:
     return FakeMatrix()
 
 
+# --- one fixed clock --------------------------------------------------------------
+#
+# The whole run, collection included, starts at the same moment, so no result
+# depends on the day, the weekday or the hour the suite runs. Every test starts
+# again at that moment. The clock still moves during a test, so rows written one
+# after another keep their order. A Wednesday around noon in Stockholm: away from
+# week ends, month ends, midnight, quiet hours and full minutes.
+TEST_NOW = datetime(2026, 6, 10, 10, 17, 23, tzinfo=UTC)
+
+# The database has a clock of its own (`now()` in the entry guard and the role
+# view). In the test database `now()` resolves to commons_clock.now() first,
+# which adds the same shift the test's Python clock has.
+_SHIFTED_DATABASE_CLOCK = """
+CREATE SCHEMA IF NOT EXISTS commons_clock;
+CREATE TABLE IF NOT EXISTS commons_clock.shift (by interval NOT NULL);
+INSERT INTO commons_clock.shift
+  SELECT interval '0' WHERE NOT EXISTS (SELECT 1 FROM commons_clock.shift);
+CREATE OR REPLACE FUNCTION commons_clock.now() RETURNS timestamptz LANGUAGE sql STABLE
+  AS $$ SELECT pg_catalog.now() + (SELECT by FROM commons_clock.shift) $$;
+"""
+
+_run_clock = time_machine.travel(TEST_NOW, tick=True)
+
+
+def pytest_configure(config):
+    _run_clock.start()
+
+
+def pytest_unconfigure(config):
+    _run_clock.stop()
+
+
+@pytest.fixture(autouse=True)
+def fixed_clock():
+    """Start the test at TEST_NOW; yields how far that is from the real time."""
+    shift = TEST_NOW - time_machine.escape_hatch.datetime.datetime.now(UTC)
+    with time_machine.travel(TEST_NOW, tick=True):
+        yield shift
+
+
 @pytest.fixture(scope="session")
 def pg_engine():
     engine = make_engine(TEST_DATABASE_URL)
     try:
-        engine.connect().close()
+        with engine.begin() as connection:
+            connection.exec_driver_sql(_SHIFTED_DATABASE_CLOCK)
+            name = connection.exec_driver_sql("SELECT current_database()").scalar()
+            path = '"$user", public, commons_clock, pg_catalog'
+            connection.exec_driver_sql(f'ALTER DATABASE "{name}" SET search_path = {path}')
     except Exception as e:
         pytest.fail(f"test PostgreSQL not reachable ({type(e).__name__}); run `make test-db`")
+    engine.dispose()  # new connections pick up the search_path
     yield engine
     engine.dispose()
 
@@ -426,9 +473,11 @@ def pytest_collection_modifyitems(config, items):
 
 
 @pytest.fixture
-def clean_db(pg_engine):
-    """An empty, fully migrated test schema (see `reset_database`)."""
+def clean_db(pg_engine, fixed_clock):
+    """An empty, fully migrated test schema (see `reset_database`), on the test's clock."""
     reset_database(pg_engine)
+    with pg_engine.begin() as connection:
+        connection.exec_driver_sql("UPDATE commons_clock.shift SET by = %s", (fixed_clock,))
     if ONLY_FEATURES is not None:
         on = set(ONLY_FEATURES.split(","))
         with make_sessionmaker(pg_engine)() as db, db.begin():

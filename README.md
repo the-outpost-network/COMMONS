@@ -255,7 +255,7 @@ Passwords: Members can change their passwords in their account settings at `auth
 
 Invites, role changes, and deactivations are recorded in the signed decision log, from both the admin page and via `python -m app.base.cli` (reactivation is not yet logged). The COMMONS database has its own role and no access to Matrix databases. Each model change is shipped as a new Alembic migration.
 
-Tests run against a temporary PostgreSQL container: `make test` starts it (`make test-db`, port 127.0.0.1:55432) and runs pytest. The tests of the Base and of each feature are in `tests/<part>/`; the ones about COMMONS as a whole are in `tests/`. `make test-resources-only` runs the Base's and Resources' tests with every other feature switched off.
+Tests run against a temporary PostgreSQL container: `make test` starts it (`make test-db`, port 127.0.0.1:55432) and runs pytest. The tests of the Base and of each feature are in `tests/<part>/`; the ones about COMMONS as a whole are in `tests/`. `make test-resources-only` runs the Base's and Resources' tests with every other feature switched off. Every test runs at the same fixed moment (`TEST_NOW` in `tests/conftest.py`, a Wednesday in June 2026), with the test database's clock shifted to match, so no result depends on the day or hour the suite runs.
 
 ## Community settings and resources
 
