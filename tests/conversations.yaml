@@ -323,6 +323,19 @@
     - commons: "Hi Adrian, a reminder: taking out the trash is due tomorrow. Sarah created it."
   text: "already done!"
   does: [finish_task]
+- name: says a refill task is done
+  adrian_has: ["Collect firewood"]
+  text: "the firewood is done"
+  does: [reply, finish_task]  # finishing it needs the amount: code asks first
+  says: ["how much", "amount", "m³", "m3"]
+  never: ["marked as done", "i've marked"]
+- name: gives the amount a refill task brought
+  adrian_has: ["Collect firewood"]
+  chat:
+    - me: "the firewood is done"
+    - commons: "Great! How much firewood did you bring, in m³?"
+  text: "3"
+  does: [finish_task, log_entry]  # a refill logged first is linked, not logged twice
 - name: answers a reminder that they can't
   adrian_has: ["Take out the trash"]
   chat:

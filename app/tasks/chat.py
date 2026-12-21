@@ -256,7 +256,9 @@ def about(db: Session, task: Task) -> str:
     """A task and who does it, did it, or that nobody has it yet."""
     if task.is_done:
         who = members.member_name(members.get(db, task.done_by))
-        return en.TASK_CHAT_DONE_BY.format(task=describe(task), who=who, day=_day(task.done_at))
+        done = en.TASK_CHAT_DONE_BY.format(task=describe(task), who=who, day=_day(task.done_at))
+        entry = tasks.entry_text(db, task)
+        return f"{done} {en.TASK_CHAT_BROUGHT.format(entry=entry)}" if entry else done
     if task.is_assigned:
         who = members.member_name(members.get(db, task.assigned_to))
         return en.TASK_CHAT_HAS_IT.format(task=describe(task), who=who)
@@ -272,6 +274,16 @@ def named(db: Session, words: str, now: datetime) -> list[str]:
         about(db, t)
         for t in tasks.open_and_assigned(db) + tasks.done_since(db, now - LATELY)
         if said & _words(t.title)
+    ]
+
+
+def for_resource(db: Session, member: User, resource_id: int) -> list[str]:
+    """The member's own tasks for a resource they just added to: Tasks' part for the
+    Resources chat, so the model can ask whether that finished one."""
+    return [
+        en.TASK_CHAT_FOR_THIS_RESOURCE.format(task=describe(t), resource=tasks.resource_name(db, t))
+        for t in tasks.open_and_assigned(db)
+        if t.assigned_to == member.id and t.resource_id == resource_id
     ]
 
 
@@ -318,17 +330,36 @@ class TasksChat(ChatPart):
             refused = _ran(db, lambda: tasks.take(db, member, found, now=now))
             return refused or en.TASK_CHAT_TAKEN.format(task=describe(found))
 
-        def finish_task(task: str) -> str:
-            """Mark a task the member has as done, at once.
+        def finish_task(task: str, brought: float | None = None) -> str:
+            """Mark a task the member has as done, at once. A task for a resource also
+logs what it brought.
 
             Args:
                 task: The task's number (#12) or the member's words for it.
+                brought: How much the member brought, if they said; 0 if it brought \
+nothing. Empty if they didn't say.
             """
             found = pick(mine(), task)
             if isinstance(found, str):
                 return found
-            refused = _ran(db, lambda: tasks.mark_done(db, member, found, now=now))
-            return refused or en.TASK_CHAT_FINISHED.format(task=describe(found))
+            unit = tasks.refill_unit(db, found)
+            if unit and brought is None and tasks.earlier_refill(db, member, found, now) is None:
+                resource = tasks.resource_name(db, found)
+                return en.TASK_CHAT_NEEDS_BROUGHT.format(
+                    task=describe(found), resource=resource, unit=unit
+                )
+            refused = _ran(
+                db,
+                lambda: tasks.mark_done(
+                    db, member, found, brought=brought, channel="matrix", now=now
+                ),
+            )
+            if refused:
+                return refused
+            entry = tasks.entry_text(db, found)
+            if entry:
+                return en.TASK_CHAT_FINISHED_WITH.format(task=describe(found), entry=entry)
+            return en.TASK_CHAT_FINISHED.format(task=describe(found))
 
         def hand_back_task(task: str) -> str:
             """Give back a task the member has, so it is open for others again.

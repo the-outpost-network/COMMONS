@@ -11,6 +11,7 @@
       {% if l.resource %} · {{ l.resource }}{% endif %}
       {% if l.task.size %} · {{ sizes[l.task.size] }}{% endif %}
     </span>
+    {% if l.entry %}<span class="small muted">{{ en.TASK_ENTRY.format(entry=l.entry) }}</span>{% endif %}
     {% if l.overdue %}<span class="tag overdue-tag">{{ en.TASKS_OVERDUE }}</span>{% endif %}
   </div>
   {% if l.can_take or l.can_finish %}
@@ -24,6 +25,10 @@
     {% if l.can_finish %}
     <form method="post" action="/tasks/{{ l.task.id }}/done">
       <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+      {% if l.brings %}
+      <label class="small" for="brought-{{ l.task.id }}">{{ en.TASKS_BROUGHT.format(unit=l.brings) }}</label>
+      <input id="brought-{{ l.task.id }}" class="amount" name="brought" inputmode="decimal" size="5" placeholder="{{ en.TASKS_BROUGHT_HINT }}">
+      {% endif %}
       <button class="btn sm" type="submit" aria-label="{{ en.TASKS_DONE }}: {{ l.task.title }}">{{ en.TASKS_DONE }}</button>
     </form>
     {% endif %}

@@ -133,10 +133,11 @@ def world(db, log_signer):
         db, people["Adrian"],
         bookings.Stay(august, august + timedelta(days=7), (bookings.Place(1, bed=bed),)),
     )  # fmt: skip
-    # Tasks: two open ones, and Nora is cleaning the sauna.
+    # Tasks: two open ones (the firewood is for the woodshed), and Nora is cleaning the sauna.
     today = tasks.today(db)
     saturday = today + timedelta(days=(5 - today.weekday()) % 7 or 7)
-    tasks.create(db, people["Sarah"], tasks.TaskSpec(title="Collect firewood", size="half_day"))
+    firewood = tasks.TaskSpec(title="Collect firewood", size="half_day", resource_id=wood.id)
+    tasks.create(db, people["Sarah"], firewood)
     tasks.create(db, people["Sarah"], tasks.TaskSpec(title="Take out the trash", due_on=saturday))
     sauna = tasks.create(db, people["Sarah"], tasks.TaskSpec(title="Clean the sauna"))
     tasks.take(db, people["Nora"], sauna)

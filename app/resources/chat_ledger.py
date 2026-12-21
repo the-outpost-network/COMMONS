@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
+from app.base import features
 from app.base.models import User
 from app.base.textfmt import number
 from app.i18n import en
@@ -121,7 +122,11 @@ def log(db: Session, member: User, req: LogRequest, *, now: datetime, tz: ZoneIn
     level = level_text(db, category, now)
     if level:
         reply += " " + level
-    return reply + " " + en.LOG_UNDO_HINT
+    reply += " " + en.LOG_UNDO_HINT
+    if entry.entry_type == "add":
+        for part in features.parts(db, "tasks_for_resource"):
+            reply += "".join(" " + line for line in part(db, member, category.id))
+    return reply
 
 
 def when_text(dt: datetime, now: datetime, tz: ZoneInfo) -> str:

@@ -11,7 +11,15 @@ for the web pages and the chat. Callers commit.
 | Change or cancel it | if they created it and nobody else has it | any |
 
 The rights are the roles' (app/tasks/permissions.py), never role names. A done task
-can be reopened by whoever marked it done, on the same day. Two people taking the
+can be reopened by whoever marked it done, on the same day.
+
+A task that belongs to a resource can bring something to it ("Collect firewood").
+Marking it done then logs the amount brought, as an added entry by whoever marks it
+done, through Resources' `refills` part. Without an amount, what they added to that
+resource earlier the same day is linked instead, so nothing is logged twice; with 0
+nothing is linked. A task keeps its entry if it is reopened or the entry is undone.
+
+Two people taking the
 same task at the same moment: the row is locked, so one gets it and the other is
 told who has it. Each change publishes an event (`task.created`, `task.changed`,
 `task.assigned`, `task.handed_back`, `task.done`, `task.reopened`,
@@ -22,12 +30,12 @@ told who has it. Each change publishes an event (`task.created`, `task.changed`,
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.base import community, members
+from app.base import community, features, members
 from app.base.events import Event, publish
 from app.base.models import User, utcnow
 from app.i18n import en
@@ -319,16 +327,83 @@ def hand_back(db: Session, actor: User, task: Task) -> None:
 # --- done ----------------------------------------------------------------------------
 
 
-def mark_done(db: Session, actor: User, task: Task, *, now: datetime | None = None) -> None:
-    """Whoever has the task marks it done; board and admins any task."""
+def _refills(db: Session):
+    found = features.parts(db, "refills")
+    return found[0] if found else None
+
+
+def refill_unit(db: Session, task: Task) -> str | None:
+    """The unit of what the task can bring, if marking it done can log an amount."""
+    refills = _refills(db)
+    if refills is None or task.resource_id is None or task.entry_id is not None:
+        return None
+    return refills.unit(db, task.resource_id)
+
+
+def earlier_refill(db: Session, member: User, task: Task, now: datetime) -> int | None:
+    """What `member` added to the task's resource earlier today and no task has yet."""
+    if refill_unit(db, task) is None:
+        return None
+    tz = community.timezone(db)
+    since = datetime.combine(today(db, now), time(), tz)
+    linked = set(db.scalars(select(Task.entry_id).where(Task.entry_id.is_not(None))))
+    found = _refills(db).logged_since(db, member, task.resource_id, since)
+    return next((e for e in found if e not in linked), None)
+
+
+def resource_name(db: Session, task: Task) -> str | None:
+    """The name of the resource the task belongs to, while Resources is on."""
+    if task.resource_id is None:
+        return None
+    for part in features.parts(db, "resource_names"):
+        for rid, name, _active in part(db):
+            if rid == task.resource_id:
+                return name
+    return None
+
+
+def entry_text(db: Session, task: Task) -> str | None:
+    """The entry the task logged, as it counts now; None without one or Resources."""
+    refills = _refills(db)
+    if refills is None or task.entry_id is None:
+        return None
+    return refills.describe(db, task.entry_id)
+
+
+def mark_done(
+    db: Session,
+    actor: User,
+    task: Task,
+    *,
+    brought: float | None = None,
+    channel: str = "web",
+    now: datetime | None = None,
+) -> None:
+    """Whoever has the task marks it done; board and admins any task.
+
+    `brought`: the amount a task that belongs to a resource brought, logged as an
+    added entry. None links what the member added earlier today, if anything; 0 says
+    it brought nothing.
+    """
     _check_active(actor)
     _still_going(task)
     if task.assigned_to != actor.id and not actor.may(MANAGE_TASKS):
         raise NotAllowed(en.TASK_NOT_YOURS)
-    task.done_at = now or utcnow()
+    now = now or utcnow()
+    if refill_unit(db, task) is not None:
+        if brought:
+            try:
+                task.entry_id = _refills(db).log(
+                    db, actor, task.resource_id, brought, channel=channel, now=now
+                )
+            except ValueError as e:
+                raise TaskError(str(e)) from e
+        elif brought is None:
+            task.entry_id = earlier_refill(db, actor, task, now)
+    task.done_at = now
     task.done_by = actor.id
     db.flush()
-    publish(db, _event("done", task, actor))
+    publish(db, _event("done", task, actor, entry_id=task.entry_id))
     for told in {giver(task), task.assigned_to} - {None}:
         _tell(db, FINISHED, task, told, actor, now)
 
@@ -397,6 +472,7 @@ def export(db: Session, member: User) -> dict[str, list[dict]]:
                 "mine": t.assigned_to == member.id,
                 "done_at": t.done_at.isoformat() if t.done_at else None,
                 "done_by_me": t.done_by == member.id,
+                "entry_id": t.entry_id,
                 "cancelled_at": t.cancelled_at.isoformat() if t.cancelled_at else None,
                 "created_at": t.created_at.isoformat(),
             }
