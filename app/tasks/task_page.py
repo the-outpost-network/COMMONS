@@ -45,6 +45,8 @@ class Line:
     overdue: bool
     can_take: bool
     can_finish: bool
+    brings: str | None  # the unit of what finishing it can log
+    entry: str | None  # what it logged when it was done
 
 
 def resource_names(db: Session) -> dict[int, tuple[str, bool]]:
@@ -59,13 +61,16 @@ def resource_names(db: Session) -> dict[int, tuple[str, bool]]:
 def _line(db: Session, task: Task, member: User, names: dict, today: date) -> Line:
     holder = task.done_by if task.is_done else task.assigned_to
     who = members.member_name(db.get(User, holder)) if holder else None
+    can_finish = task.is_assigned and (task.assigned_to == member.id or member.may(MANAGE_TASKS))
     return Line(
         task=task,
         who=who,
         resource=names.get(task.resource_id, (None,))[0] if task.resource_id else None,
         overdue=bool(task.due_on and task.due_on < today and not task.is_done),
         can_take=task.is_open and member.may(TAKE_TASKS),
-        can_finish=task.is_assigned and (task.assigned_to == member.id or member.may(MANAGE_TASKS)),
+        can_finish=can_finish,
+        brings=tasks.refill_unit(db, task) if can_finish else None,
+        entry=tasks.entry_text(db, task),
     )
 
 
@@ -132,9 +137,25 @@ def take(request: Request, db: DB, current: CsrfChecked, task_id: int) -> Respon
     return _tapped(request, db, current, task_id, tasks.take)
 
 
+def _amount(raw: str) -> float | None:
+    """What was brought, from the Done form; None when it is empty."""
+    text = raw.strip().replace(",", ".")
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        raise TaskError(en.TASK_BAD_AMOUNT) from None
+
+
 @router.post("/{task_id}/done")
-def done(request: Request, db: DB, current: CsrfChecked, task_id: int) -> Response:
-    return _tapped(request, db, current, task_id, tasks.mark_done)
+async def done(request: Request, db: DB, current: CsrfChecked, task_id: int) -> Response:
+    raw = str((await request.form()).get("brought", ""))
+
+    def finish(db: Session, member: User, task: Task) -> None:
+        tasks.mark_done(db, member, task, brought=_amount(raw))
+
+    return _tapped(request, db, current, task_id, finish)
 
 
 # --- creating and changing -------------------------------------------------------------

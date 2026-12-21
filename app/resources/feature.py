@@ -16,6 +16,7 @@ from app.resources import (
     feed_lines,
     ledger_digest,
     permissions,
+    refills,
 )
 
 FEATURE = Feature(
@@ -41,5 +42,6 @@ FEATURE = Feature(
         "community_yaml": community_file.SECTION,
         "chat": chat.CHAT,
         "resource_names": categories.names,
+        "refills": refills.REFILLS,
     },
 )

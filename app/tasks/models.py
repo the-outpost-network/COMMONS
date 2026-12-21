@@ -55,6 +55,8 @@ class Task(Base):
     cancelled_by: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
     proposal_id: Mapped[int | None] = mapped_column(ForeignKey("proposal.id"), index=True)
     forecast_run_id: Mapped[int | None] = mapped_column(ForeignKey("forecast_run.id"), index=True)
+    # What was brought, logged when the task was marked done (a refill task).
+    entry_id: Mapped[int | None] = mapped_column(ForeignKey("resource_entry.id"), index=True)
     # Empty when COMMONS created it from a forecast.
     created_by: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

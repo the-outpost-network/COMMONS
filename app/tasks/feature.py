@@ -39,6 +39,7 @@ FEATURE = Feature(
     parts={
         "board_sections": task_page.board_section,
         "chat": chat.CHAT,
+        "tasks_for_resource": chat.for_resource,
         "permissions": permissions.PERMISSIONS,
         "member_export": tasks.export,
         "messages": messages.MESSAGES,
