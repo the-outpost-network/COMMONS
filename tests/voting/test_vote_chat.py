@@ -143,15 +143,20 @@ def test_result_message_comes_from_the_signed_log(client, db, log_signer, people
     cast(db, log_signer, people["ben"], p, 1)
     cast(db, log_signer, people["cara"], p, None)
     items = outbox(client)
-    assert len(items) == 1  # the invitation to a finished vote is dropped
-    text = items[0]["facts"]
-    assert f"Vote #{p.id} closed" in text
-    assert "Buy a new pump?" in text
-    assert "Decided: Yes · 100 %" in text
-    assert "Yes: 2" in text
-    assert "No: 0" in text
-    assert "Abstained: 1. Turnout: 3 of 3." in text
-    assert items[0]["recipients"] == [ANNA, BEN, CARA]
+    # The invitation to a finished vote is dropped. Anna proposed it, so her result
+    # also asks whether something needs doing now.
+    assert [i["recipients"] for i in items] == [[ANNA], [BEN, CARA]]
+    for item in items:
+        text = item["facts"]
+        assert f"Vote #{p.id} closed" in text
+        assert "Buy a new pump?" in text
+        assert "Decided: Yes · 100 %" in text
+        assert "Yes: 2" in text
+        assert "No: 0" in text
+        assert "Abstained: 1. Turnout: 3 of 3." in text
+    asks = en.VOTE_MSG_WHAT_FOLLOWS.format(id=p.id)
+    assert asks in items[0]["facts"]
+    assert asks not in items[1]["facts"]
 
 
 def test_cancelled_vote_is_announced(client, db, log_signer, people):

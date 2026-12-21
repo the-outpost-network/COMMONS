@@ -14,6 +14,7 @@ from app.i18n import en
 from app.voting import (
     chat,
     feed_lines,
+    followups,
     governance,
     internal,
     permissions,
@@ -49,5 +50,6 @@ FEATURE = Feature(
         "messages": vote_chat.MESSAGES,
         "board_sections": proposals.board_section,
         "chat": chat.CHAT,
+        "votes": followups.FOLLOWUPS,
     },
 )

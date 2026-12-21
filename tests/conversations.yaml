@@ -7,6 +7,8 @@
 # never:  none of these may be in it.
 # draft:  "vote" or "task": what COMMONS wrote down in the last message, waiting for a yes.
 # here_today: Adrian has a stay in the guest room that begins today.
+# hall_vote: Adrian proposed "Repaint the hall?", and it ended with Yes; "{hall}" in
+#   the chat is its number. A task he creates has to follow from it.
 # board: Adrian is on the board.
 # adrian_has: tasks Adrian has; the open ones are "Collect firewood" and "Take out the
 #   trash" (due Saturday), and Nora is cleaning the sauna.
@@ -336,6 +338,19 @@
     - commons: "Great! How much firewood did you bring, in m³?"
   text: "3"
   does: [finish_task, log_entry]  # a refill logged first is linked, not logged twice
+- name: says what follows from their vote
+  hall_vote: true
+  chat:
+    - commons: "Hi Adrian, your vote #{hall} \"Repaint the hall?\" has ended: Yes won, 4 of 4 voted. Is there something to do now? I can make it a task that follows from the vote."
+  text: "yes, someone needs to buy paint by friday"
+  does: [create_task]
+  says: ["paint"]
+- name: says nothing follows from their vote
+  hall_vote: true
+  chat:
+    - commons: "Hi Adrian, your vote #{hall} \"Repaint the hall?\" has ended: Yes won, 4 of 4 voted. Is there something to do now? I can make it a task that follows from the vote."
+  text: "not yet, thanks"
+  does: [reply]
 - name: answers a reminder that they can't
   adrian_has: ["Take out the trash"]
   chat:

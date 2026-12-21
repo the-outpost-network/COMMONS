@@ -313,15 +313,20 @@ def closing_time(opens_at: datetime, days: int, tz: ZoneInfo) -> datetime:
 
 
 def _notify(db: Session, proposal: Proposal, kind: str, now: datetime) -> None:
-    """Queue a private message to everyone with a ballot who may still vote, in the
-    same transaction as the change it announces."""
+    """Queue a private message to everyone with a ballot who may still vote (and, when
+    it closes, to the proposer), in the same transaction as the change it announces."""
     holders = db.scalars(
         select(User)
         .join(Ballot, Ballot.user_id == User.id)
         .where(Ballot.proposal_id == proposal.id)
         .order_by(User.id)
     )
-    for member in (m for m in holders if m.may(VOTE)):
+    told = [m for m in holders if m.may(VOTE)]
+    # The proposer always hears how their vote ended, ballot or not.
+    proposer = proposal.creator
+    if kind == "closed" and proposer.is_active and proposer not in told:
+        told.append(proposer)
+    for member in told:
         outbox.queue(db, f"vote.{kind}", user=member, subject=("proposal", proposal.id), now=now)
 
 

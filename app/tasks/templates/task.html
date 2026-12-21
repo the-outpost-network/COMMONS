@@ -7,6 +7,7 @@
   <section class="card" aria-label="{{ line.task.title }}">
     <ul class="task-list">{{ task_line(line) }}</ul>
     {% if line.task.description %}<p>{{ line.task.description }}</p>{% endif %}
+    {% if line.vote %}<p><a href="/proposals/{{ line.task.proposal_id }}">{{ en.TASK_FOLLOWS_VOTE.format(question=line.vote) }}</a></p>{% endif %}
     <p class="small muted">{{ en.TASK_CREATED_BY.format(who=creator) }}{% if line.task.is_cancelled %} · {{ en.TASKS_CANCELLED }}{% endif %}</p>
     {% if may_hand_back or may_change or may_reopen %}
     <div class="actions">

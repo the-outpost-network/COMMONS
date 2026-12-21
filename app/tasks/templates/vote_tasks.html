@@ -1,0 +1,9 @@
+{% from "_task_line.html" import task_line with context %}
+{% set s = section.data %}
+<section class="card tight" aria-labelledby="h-vote-tasks">
+  <div class="sect-h"><h2 id="h-vote-tasks">{{ en.TASKS_FROM_VOTE }}</h2>
+    {% if s.add %}<a class="btn sm" href="{{ s.add }}">{{ en.TASKS_ADD_FOR_VOTE }}</a>{% endif %}</div>
+  {% if s.lines %}
+    <ul class="task-list">{% for l in s.lines %}{{ task_line(l) }}{% endfor %}</ul>
+  {% else %}<span class="empty">{{ en.TASKS_FROM_VOTE_NONE }}</span>{% endif %}
+</section>

@@ -19,6 +19,11 @@ done, through Resources' `refills` part. Without an amount, what they added to t
 resource earlier the same day is linked instead, so nothing is logged twice; with 0
 nothing is linked. A task keeps its entry if it is reopened or the entry is undone.
 
+A task can follow from a vote that ended with a winning answer ("Repaint the
+hall?"), never from one without a decision. One vote can lead to several tasks. The
+task points at the vote, through Voting's `votes` part; with Voting switched off no
+task can be created for a vote, and none shows one.
+
 Two people taking the
 same task at the same moment: the row is locked, so one gets it and the other is
 told who has it. Each change publishes an event (`task.created`, `task.changed`,
@@ -199,6 +204,8 @@ def create(
         if not actor.may(CREATE_TASKS):
             raise NotAllowed(en.TASK_NOT_CREATOR)
     spec = check_spec(spec)
+    if proposal_id is not None and not may_follow(db, proposal_id):
+        raise TaskError(en.TASK_VOTE_UNDECIDED)
     task = Task(
         title=spec.title,
         description=spec.description,
@@ -351,6 +358,36 @@ def earlier_refill(db: Session, member: User, task: Task, now: datetime) -> int 
     return next((e for e in found if e not in linked), None)
 
 
+def _votes(db: Session):
+    found = features.parts(db, "votes")
+    return found[0] if found else None
+
+
+def vote_question(db: Session, proposal_id: int | None) -> str | None:
+    """The question of the vote a task follows from, while Voting is on."""
+    votes = _votes(db)
+    if votes is None or proposal_id is None:
+        return None
+    return votes.question(db, proposal_id)
+
+
+def may_follow(db: Session, proposal_id: int) -> bool:
+    """A task can be created for this vote: it ended with a winning answer."""
+    votes = _votes(db)
+    return votes is not None and votes.has_decision(db, proposal_id)
+
+
+def for_vote(db: Session, proposal_id: int) -> list[Task]:
+    """The tasks that follow from a vote, cancelled ones left out, oldest first."""
+    return list(
+        db.scalars(
+            select(Task)
+            .where(Task.proposal_id == proposal_id, Task.cancelled_at.is_(None))
+            .order_by(Task.id)
+        )
+    )
+
+
 def resource_name(db: Session, task: Task) -> str | None:
     """The name of the resource the task belongs to, while Resources is on."""
     if task.resource_id is None:
@@ -473,6 +510,7 @@ def export(db: Session, member: User) -> dict[str, list[dict]]:
                 "done_at": t.done_at.isoformat() if t.done_at else None,
                 "done_by_me": t.done_by == member.id,
                 "entry_id": t.entry_id,
+                "vote_id": t.proposal_id,
                 "cancelled_at": t.cancelled_at.isoformat() if t.cancelled_at else None,
                 "created_at": t.created_at.isoformat(),
             }

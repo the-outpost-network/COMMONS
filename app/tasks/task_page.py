@@ -8,15 +8,19 @@ cancels or reopens it, as far as the member may. Everything goes through
 POST needs the CSRF token and redirects afterwards.
 
 The resources a task can belong to come from Resources (its `resource_names`
-part), so tasks work with Resources switched off.
+part), and the vote a task follows from from Voting (its `votes` part), so tasks
+work with either switched off. A vote that ended with a winning answer lists its
+tasks and offers "Add a task" (Tasks' `vote_sections` part), which opens the form
+for a task that follows from it.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, timedelta
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy.orm import Session
 
@@ -27,7 +31,7 @@ from app.base.models import User, utcnow
 from app.i18n import en
 from app.tasks import tasks
 from app.tasks.models import SIZES, Task
-from app.tasks.permissions import ASSIGN_TASKS, MANAGE_TASKS, TAKE_TASKS
+from app.tasks.permissions import ASSIGN_TASKS, CREATE_TASKS, MANAGE_TASKS, TAKE_TASKS
 from app.tasks.tasks import TaskError, TaskSpec
 
 router = APIRouter(prefix="/tasks")
@@ -47,6 +51,7 @@ class Line:
     can_finish: bool
     brings: str | None  # the unit of what finishing it can log
     entry: str | None  # what it logged when it was done
+    vote: str | None  # the question of the vote it follows from
 
 
 def resource_names(db: Session) -> dict[int, tuple[str, bool]]:
@@ -71,6 +76,7 @@ def _line(db: Session, task: Task, member: User, names: dict, today: date) -> Li
         can_finish=can_finish,
         brings=tasks.refill_unit(db, task) if can_finish else None,
         entry=tasks.entry_text(db, task),
+        vote=tasks.vote_question(db, task.proposal_id),
     )
 
 
@@ -166,6 +172,7 @@ def _people(db: Session) -> list[User]:
 
 
 def _form_context(db: Session, current: CurrentSession, task: Task | None, form, errors):
+    vote_id = int(form["vote"]) if form.get("vote", "").isdigit() else None
     names = resource_names(db)
     shown = {rid: name for rid, (name, active) in names.items() if active}
     if task is not None and task.resource_id in names:
@@ -177,12 +184,16 @@ def _form_context(db: Session, current: CurrentSession, task: Task | None, form,
         "resources": shown,
         "people": _people(db) if current.member.may(ASSIGN_TASKS) else None,
         "who": members.member_name,
+        "vote": tasks.vote_question(db, vote_id) if task is None else None,
     }
 
 
 def _form_of(task: Task | None) -> dict[str, str]:
     if task is None:
-        return {"title": "", "description": "", "due_on": "", "size": "", "resource": "", "to": ""}
+        return {
+            "title": "", "description": "", "due_on": "", "size": "", "resource": "", "to": "",
+            "vote": "",
+        }  # fmt: skip
     return {
         "title": task.title,
         "description": task.description or "",
@@ -195,7 +206,7 @@ def _form_of(task: Task | None) -> dict[str, str]:
 
 async def _read(request: Request) -> dict[str, str]:
     raw = await request.form()
-    keys = ("title", "description", "due_on", "size", "resource", "to")
+    keys = ("title", "description", "due_on", "size", "resource", "to", "vote")
     return {k: str(raw.get(k, "")).strip() for k in keys}
 
 
@@ -243,10 +254,15 @@ def _person(db: Session, current: CurrentSession, raw: str) -> User | None:
 
 
 @router.get("/new")
-def new_form(request: Request, db: DB, current: SignedIn) -> Response:
-    return _render(
-        request, current, "task_form.html", **_form_context(db, current, None, _form_of(None), {})
-    )
+def new_form(
+    request: Request, db: DB, current: SignedIn, vote: Annotated[int | None, Query()] = None
+) -> Response:
+    form = _form_of(None)
+    if vote is not None:
+        if not tasks.may_follow(db, vote):
+            raise HTTPException(status_code=404)
+        form["vote"] = str(vote)
+    return _render(request, current, "task_form.html", **_form_context(db, current, None, form, {}))
 
 
 @router.post("")
@@ -254,9 +270,12 @@ async def create(request: Request, db: DB, current: CsrfChecked) -> Response:
     form = await _read(request)
     spec, errors = _spec(db, form)
     person = _person(db, current, form["to"])
+    vote_id = int(form["vote"]) if form["vote"].isdigit() else None
+    if vote_id is not None and not tasks.may_follow(db, vote_id):
+        spec, errors = None, {**errors, "vote": en.TASK_VOTE_UNDECIDED}
     if spec is not None:
         try:
-            task = tasks.create(db, current.member, spec)
+            task = tasks.create(db, current.member, spec, proposal_id=vote_id)
             if person is not None:
                 tasks.assign(db, current.member, task, person)
         except tasks.NotAllowed as e:
@@ -367,5 +386,25 @@ def board_section(db: Session, member: User) -> PageSection:
             "open": sum(1 for t in going if t.is_open),
             "going": len(going),
             "next": _line(db, due[0], member, names, today) if due else None,
+        },
+    )
+
+
+# --- on the page of a vote -------------------------------------------------------------
+
+
+def vote_section(db: Session, member: User, proposal_id: int) -> PageSection | None:
+    """The tasks that follow from a vote, and "Add a task" once it has a winning answer."""
+    may_add = member.may(CREATE_TASKS) and tasks.may_follow(db, proposal_id)
+    found = tasks.for_vote(db, proposal_id)
+    if not found and not may_add:
+        return None
+    names = resource_names(db)
+    today = tasks.today(db)
+    return PageSection(
+        "vote_tasks.html",
+        {
+            "lines": [_line(db, t, member, names, today) for t in found],
+            "add": f"/tasks/new?vote={proposal_id}" if may_add else None,
         },
     )

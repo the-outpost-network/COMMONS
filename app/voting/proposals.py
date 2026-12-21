@@ -23,7 +23,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import case, func, select
 
-from app.base import auth, members
+from app.base import auth, features, members
 from app.base.audit import decision_of, share_text
 from app.base.auth import DB, CsrfChecked, CurrentSession, SignedIn
 from app.base.chain_verify import reaches
@@ -533,6 +533,11 @@ def _detail(
         rules=rules,
         done=message,
         error=error,
+        sections=[
+            section
+            for part in features.parts(db, "vote_sections")
+            if (section := part(db, current.member, proposal.id)) is not None
+        ],
     )
 
 
