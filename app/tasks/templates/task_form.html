@@ -5,6 +5,11 @@
   <section class="card" aria-label="{{ en.TASKS_NEW }}">
     <form class="form" method="post" action="/tasks" novalidate>
       <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+      {% if vote %}
+      <input type="hidden" name="vote" value="{{ form.vote }}">
+      <p>{{ en.TASK_FOLLOWS_VOTE.format(question=vote) }}</p>
+      {% endif %}
+      {% if errors.get("vote") %}<div class="alert-box" role="alert"><span aria-hidden="true">!</span><span>{{ errors["vote"] }}</span></div>{% endif %}
       {% include "_task_fields.html" %}
       <div class="actions"><button class="btn" type="submit">{{ en.TASK_CREATE }}</button></div>
     </form>

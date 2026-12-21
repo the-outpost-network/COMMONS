@@ -170,15 +170,17 @@ class Watched(BaseCallbackHandler):
                 self.called += message.tool_calls or written_calls(message.text, ACTIONS)
 
 
-def turns(case: dict, vote_id: int) -> list[BaseMessage]:
+def turns(case: dict, vote_id: int, hall_id: int | None = None) -> list[BaseMessage]:
     """The case's chat as the model's earlier turns. What COMMONS said first, with
-    nobody asking, was a message it sent by itself about what the app told it."""
+    nobody asking, was a message it sent by itself about what the app told it.
+    "{hall}" is the number of Adrian's ended vote about the hall."""
     out: list[BaseMessage] = []
     for line in case.get("chat", []):
         if line == "vote":
             (who, text) = ("commons", VOTE.format(id=vote_id))
         else:
             ((who, text),) = line.items()
+            text = text.replace("{hall}", str(hall_id))
         if who == "me":
             out.append(HumanMessage(text))
             continue
@@ -233,6 +235,22 @@ def test_conversation(db, settings, log_signer, world, case):
         tasks.take(db, adrian, task)
         db.commit()
 
+    hall_id = None
+    if case.get("hall_vote"):
+        # Adrian proposed repainting the hall; everyone voted Yes, so it has ended.
+        hall = governance.open_proposal(
+            db, adrian, "Repaint the hall?", ("Yes", "No"), days=3,
+            signer=log_signer, channel="web",
+        )  # fmt: skip
+        for name in ("adrian", "nora", "sarah", "ana"):
+            who = members.get_by_matrix_id(db, f"@{name}:{SERVER}")
+            governance.cast_vote(
+                db, who, hall.id, hall.options[0].id, signer=log_signer, channel="web"
+            )
+        db.commit()
+        assert hall.status == "closed"
+        hall_id = hall.id
+
     if case.get("vote_has_ended"):
         ended = world["vote"].closes_at
         governance.close_if_due(db, world["vote"].id, signer=log_signer, now=ended)
@@ -245,7 +263,7 @@ def test_conversation(db, settings, log_signer, world, case):
             model.callbacks = [watched]
             assistant = Assistant(settings, model, None, signer=log_signer)
             adrian = members.get_by_matrix_id(db, f"@adrian:{SERVER}")
-            earlier = turns(case, world["vote"].id)
+            earlier = turns(case, world["vote"].id, hall_id)
             thread = chat_memory.private_thread(adrian)
             chat_memory.remember(db, thread, adrian, earlier, utcnow() - timedelta(minutes=2))
             db.commit()
@@ -261,6 +279,9 @@ def test_conversation(db, settings, log_signer, world, case):
     print(f"  COMMONS: {answer}")
     done = {call["name"] for call in called} & ACTIONS
     assert done <= set(case["does"]), answer
+    if hall_id is not None:
+        created = [c for c in called if c["name"] == "create_task"]
+        assert all(c["args"].get("vote") == hall_id for c in created), created
     assert done or "reply" in case["does"], answer
     said = answer.lower().replace("\u2019", "'")
     if "says" in case:

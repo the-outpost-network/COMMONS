@@ -36,6 +36,10 @@
     <span class="small muted">{{ en.PROPOSALS_TZ_NOTE.format(tz=tz) }}</span>
   </section>
 
+  {% for section in sections %}
+    {% include section.template %}
+  {% endfor %}
+
   {% if p.status == "open" and can_govern %}
     <section class="card tight" aria-labelledby="h-cancel">
       <details>

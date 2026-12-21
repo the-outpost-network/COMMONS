@@ -143,10 +143,12 @@ def _ran(db: Session, step) -> str | None:
 
 def draft_create(
     db: Session, member: User, turn: Turn, *, title: str, due: str, size: str, for_whom: str,
-    description: str,
+    description: str, vote: int = 0,
 ) -> str:  # fmt: skip
     if not member.may(CREATE_TASKS):
         return en.TASK_NOT_CREATOR
+    if vote and not tasks.may_follow(db, vote):
+        return en.TASK_VOTE_UNDECIDED
     title = " ".join(title.split())
     if not title:
         return en.TASK_NEEDS_TITLE
@@ -175,17 +177,18 @@ def draft_create(
         "due_on": day.isoformat() if day else None,
         "size": spec.size,
         "to": to.id if to else None,
+        "vote": vote or None,
     }
     waiting = drafts.waiting(db, member, DRAFT, turn.now)
     if waiting is not None and waiting.details == details:
-        return en.TASK_CHAT_ALREADY_WAITING.format(what=describe_draft(details, to))
+        return en.TASK_CHAT_ALREADY_WAITING.format(what=describe_draft(db, details, to))
     drafts.save(db, member, DRAFT, details, turn.now)
     db.commit()
-    said = describe_draft(details, to)
+    said = describe_draft(db, details, to)
     return en.TASK_CHAT_DRAFT.format(what=said)
 
 
-def describe_draft(details: dict, to: User | None) -> str:
+def describe_draft(db: Session, details: dict, to: User | None) -> str:
     text = f"“{details['title']}”"
     if details.get("due_on"):
         text += " " + en.TASK_CHAT_DUE.format(day=_day(date.fromisoformat(details["due_on"])))
@@ -193,6 +196,9 @@ def describe_draft(details: dict, to: User | None) -> str:
         text += f" ({en.TASK_SIZES[details['size']]})"
     if to is not None:
         text += ", " + en.TASK_CHAT_FOR.format(who=members.member_name(to))
+    if details.get("vote"):
+        question = tasks.vote_question(db, details["vote"])
+        text += ", " + en.TASK_CHAT_FOLLOWS_VOTE.format(id=details["vote"], question=question)
     return text
 
 
@@ -229,7 +235,7 @@ def confirm(db: Session, member: User, turn: Turn) -> str:
                 due_on=date.fromisoformat(d["due_on"]) if d.get("due_on") else None,
                 size=d.get("size"),
             )
-            task = tasks.create(db, member, spec, now=turn.now)
+            task = tasks.create(db, member, spec, proposal_id=d.get("vote"), now=turn.now)
             if to is not None and to.id == member.id:
                 tasks.take(db, member, task, now=turn.now)
             elif to is not None:
@@ -253,7 +259,16 @@ def confirm(db: Session, member: User, turn: Turn) -> str:
 
 
 def about(db: Session, task: Task) -> str:
-    """A task and who does it, did it, or that nobody has it yet."""
+    """A task and who does it, did it, or that nobody has it yet, and the vote it
+    follows from."""
+    said = _who(db, task)
+    question = tasks.vote_question(db, task.proposal_id)
+    if question:
+        said += " " + en.TASK_CHAT_FROM_VOTE.format(id=task.proposal_id, question=question)
+    return said
+
+
+def _who(db: Session, task: Task) -> str:
     if task.is_done:
         who = members.member_name(members.get(db, task.done_by))
         done = en.TASK_CHAT_DONE_BY.format(task=describe(task), who=who, day=_day(task.done_at))
@@ -391,8 +406,9 @@ nothing. Empty if they didn't say.
             return refused or en.TASK_CHAT_MOVED.format(task=describe(found))
 
         def create_task(
-            title: str, due: str = "", size: str = "", for_whom: str = "", description: str = ""
-        ) -> str:
+            title: str, due: str = "", size: str = "", for_whom: str = "", description: str = "",
+            vote: int = 0,
+        ) -> str:  # fmt: skip
             """Write down a new task; confirm_task creates it once the member says yes.
 
             Args:
@@ -401,10 +417,11 @@ nothing. Empty if they didn't say.
                 size: How long it takes, if the member said.
                 for_whom: Who does it, if the member named someone. Empty for anyone.
                 description: More about it, in the member's words. Usually empty.
+                vote: The number of the ended vote this task follows from. 0 if none.
             """
             return draft_create(
                 db, member, turn, title=title, due=due, size=size, for_whom=for_whom,
-                description=description,
+                description=description, vote=vote,
             )  # fmt: skip
 
         def assign_task(task: str, to: str) -> str:

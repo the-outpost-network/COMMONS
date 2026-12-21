@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.base import community_room, decision_log
+from app.base import community_room, decision_log, features
 from app.base.audit import decision_of
 from app.base.models import DecisionLog, User
 from app.i18n import en
@@ -286,13 +286,21 @@ def _invitation(db: Session, n: Notification, p: Proposal, tz: ZoneInfo) -> list
     return [top, details, options, closes, [how]]
 
 
-def _closed_entry(db: Session, p: Proposal) -> DecisionLog | None:
+def closed_entry(db: Session, p: Proposal) -> DecisionLog | None:
     return db.scalar(
         select(DecisionLog).where(
             DecisionLog.kind == "proposal.closed",
             DecisionLog.payload_json["proposal_id"].as_integer() == p.id,
         )
     )
+
+
+def outcome(db: Session, p: Proposal) -> str:
+    """A closed vote's outcome as signed in the decision log ("decided" or why not)."""
+    entry = closed_entry(db, p)
+    if entry is not None:
+        return entry.payload_json["outcome"]
+    return governance.result(db, p).outcome
 
 
 def _decision_unlogged(db: Session, p: Proposal) -> str:
@@ -303,16 +311,15 @@ def _decision_unlogged(db: Session, p: Proposal) -> str:
 
 def decision(db: Session, p: Proposal) -> str:
     """A closed vote's result as signed in the decision log, in the words every place uses."""
-    entry = _closed_entry(db, p)
+    entry = closed_entry(db, p)
     return decision_of(entry.payload_json) if entry is not None else _decision_unlogged(db, p)
 
 
 def _result(db: Session, p: Proposal) -> list[Block]:
     """The result as signed in the decision log."""
-    entry = _closed_entry(db, p)
+    entry = closed_entry(db, p)
     data: dict[str, Any] = entry.payload_json if entry is not None else {}
-    outcome = data.get("outcome") if entry is not None else governance.result(db, p).outcome
-    head = en.VOTE_MSG_DECIDED if outcome == "decided" else en.VOTE_MSG_UNDECIDED
+    head = en.VOTE_MSG_DECIDED if outcome(db, p) == "decided" else en.VOTE_MSG_UNDECIDED
     counts: Block = [f"{row['label']}: {row['votes']}" for row in data.get("tally", [])]
     if entry is not None:
         counts.append(
@@ -326,9 +333,18 @@ def _result(db: Session, p: Proposal) -> list[Block]:
     return [[head.format(id=p.id), p.question], [decision(db, p)], counts]
 
 
+def _what_follows(db: Session, n: Notification, p: Proposal) -> list[Block]:
+    """For the proposer of a vote with a winning answer, while tasks can be created."""
+    if n.user_id != p.created_by or outcome(db, p) != "decided":
+        return []
+    if not features.parts(db, "vote_sections"):
+        return []
+    return [[en.VOTE_MSG_WHAT_FOLLOWS.format(id=p.id)]]
+
+
 def _facts(db: Session, n: Notification, p: Proposal, tz: ZoneInfo) -> str:
     if n.kind == "vote.closed":
-        return facts_text(_result(db, p))
+        return facts_text(_result(db, p) + _what_follows(db, n, p))
     if n.kind == "vote.cancelled":
         return facts_text(
             [
