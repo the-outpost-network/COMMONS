@@ -1002,7 +1002,6 @@ BOOKING_CANCEL_YES = "Yes, cancel it"
 BOOKING_CANCEL_NO = "Keep it"
 BOOKING_CANCEL_EFFECT = "The place is free for others at once."
 # Bookings in chat: what the tools tell the model, in code's words.
-CHAT_BOOK_BAD_DAY = "\u201c{value}\u201d is not a day: give it as YYYY-MM-DD"
 CHAT_BOOK_DAYS = "arriving {arrives:%A %-d %B %Y}, leaving {leaves:%A %-d %B %Y} ({nights})"
 CHAT_BOOK_LINE = "#{id}: {days}, {people}, {where}. {state}.{note}"
 CHAT_BOOK_NOTE = " Note: {note}"
@@ -1157,6 +1156,12 @@ everyday life, and you love to share it. You also keep the community's records: 
 true about its resources, rentals, votes, guide and members you find out with your tools, \
 which act for the member who is writing. Keep your replies short and plain, without \
 Markdown. Stay neutral about votes: the members decide."""
+# Days in the member's own words (app/base/days.py), for the model.
+DAY_NOT_ONE = (
+    "\u201c{value}\u201d is not a day: give it as the member said it, e.g. friday, tomorrow or "
+    "monday next week, or as YYYY-MM-DD."
+)
+DAY_WHICH_ONE = "\u201c{value}\u201d could be {first} or {second}. Ask the member which one."
 ASSISTANT_NOW = "It is {now}. {where}"
 ASSISTANT_KNOWN = (
     "What COMMONS knows about what the message, or the one it answers, names:\n{facts}"
@@ -1333,7 +1338,8 @@ CHAT_RENT_LIST = "Things to rent:\n{lines}"
 CHAT_RENT_WHICH = "That could be {names}. Which one?"
 CHAT_RENT_UNKNOWN = 'Nothing to rent is called "{words}". The things to rent: {names}.'
 CHAT_RENT_TIME_FORMAT = (
-    'Can\'t read the time "{value}": write it as YYYY-MM-DD HH:MM, e.g. 2026-12-24 18:00.'
+    'Can\'t read the time "{value}": write the day and the time, e.g. friday 18:00, '
+    "tomorrow 09:30 or 2026-12-24 18:00."
 )
 CHAT_RENT_DONE = "Rented for you: {name}, {when}{details}."
 CHAT_RENT_UNDO_HINT = "If you don't need it after all, just tell me."
