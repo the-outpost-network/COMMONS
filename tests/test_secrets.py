@@ -39,7 +39,7 @@ def init_dir(tmp_path: Path) -> Path:
     (tmp_path / ".env.example").write_text("COMMONS_HOST=localhost\n")
     scripts = tmp_path / "scripts"
     scripts.mkdir()
-    for name in ("synapse_trial_init.py", "commons_admin_client.py"):
+    for name in ("synapse_trial_init.py", "commons_admin_client.py", "call_secrets.py"):
         shutil.copy(ROOT / "scripts" / name, scripts / name)
     deploy = tmp_path / "deploy" / "synapse"
     deploy.mkdir(parents=True)
@@ -116,6 +116,8 @@ def test_make_init_creates_matrix_bootstrap_files(init_dir: Path) -> None:
         "mas.yaml",
         "mas-commons-client.yaml",
         "matrix_admin_client_secret",
+        "livekit_key",
+        "call_access.yaml",
     ):
         assert (matrix_secrets / name).is_file()
         assert _mode(matrix_secrets / name) == 0o600

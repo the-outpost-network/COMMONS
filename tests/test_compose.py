@@ -12,11 +12,18 @@ def test_compose_services_are_hardened_and_private() -> None:
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
     services = compose["services"]
 
-    assert set(services) == {"caddy", "matrix", "mas", "postgres", "app", "llm", "bot", "egress"}
+    assert set(services) == {
+        "caddy", "matrix", "mas", "postgres", "app", "llm", "bot", "egress",
+        "livekit", "call-access",
+    }  # fmt: skip
     # Caddy publishes the only port; everything else is unreachable from the LAN.
     assert services["caddy"]["ports"] == ["${COMMONS_BIND:-0.0.0.0}:443:8443"]
+    assert services["livekit"]["ports"] == [
+        "${COMMONS_BIND:-0.0.0.0}:7881:7881/tcp",
+        "${COMMONS_BIND:-0.0.0.0}:7882:7882/udp",
+    ]
     for name, service in services.items():
-        if name != "caddy":
+        if name not in ("caddy", "livekit"):
             assert "ports" not in service, f"{name} must not publish ports"
 
     for name, service in services.items():
@@ -41,7 +48,10 @@ def test_compose_services_are_hardened_and_private() -> None:
     networks = compose["networks"]
     assert networks["internal"]["internal"] is True
     assert not (networks["web"] or {}).get("internal", False)
-    assert set(services["caddy"]["networks"]) == {"web", "internal"}
+    assert networks["calls"]["internal"] is True
+    assert set(services["caddy"]["networks"]) == {"web", "internal", "calls"}
+    assert set(services["livekit"]["networks"]) == {"calls", "media"}
+    assert set(services["call-access"]["networks"]) == {"internal", "calls"}
     # Only the allowlist proxy reaches the outside; backend services stay internal.
     assert set(services["egress"]["networks"]) == {"internal", "outbound"}
     for name in ("matrix", "mas", "postgres", "app", "llm", "bot"):
@@ -94,6 +104,8 @@ def test_every_public_site_blocks_internal_first() -> None:
         "{$COMMONS_HOSTS:localhost}",
         "{$COMMONS_MATRIX_HOST:matrix.localhost}",
         "{$COMMONS_AUTH_HOST:auth.localhost}",
+        "{$COMMONS_HOSTS:localhost}:443",
+        "{$COMMONS_MATRIX_HOST:matrix.localhost}:443",
     }
     for name, block in sites.items():
         assert "import site_common" in block, name
@@ -109,6 +121,31 @@ def test_login_endpoints_are_rate_limited_at_caddy() -> None:
     auth = sites["{$COMMONS_AUTH_HOST:auth.localhost}"]
     assert "rate_limit" in auth
     assert "path /login /register /register/*" in auth
+
+
+def test_calls_keep_to_the_box() -> None:
+    """Phones ask no outside server for calls, and only joining one is public."""
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+    livekit = yaml.safe_load(compose["services"]["livekit"]["environment"]["LIVEKIT_CONFIG"])
+    # Without a server of our own here, LiveKit tells every phone to ask Google's.
+    assert livekit["rtc"]["stun_servers"] == ["${COMMONS_CALLS_IP:-127.0.0.1}:7882"]
+    assert livekit["rtc"]["use_external_ip"] is False
+    assert livekit["room"]["auto_create"] is False
+
+    public = _caddy_sites()["{$COMMONS_MATRIX_HOST:matrix.localhost}"]
+    assert "path /livekit/sfu/rtc /livekit/sfu/rtc/*" in public
+    assert "path /livekit/jwt/sfu/get /livekit/jwt/get_token /livekit/jwt/healthz" in public
+    assert "respond /livekit/* 404" in public
+
+
+def test_synapse_and_call_access_name_the_same_livekit() -> None:
+    """The two addresses must match to the letter, or nobody can join a call."""
+    synapse = yaml.safe_load((ROOT / "deploy/synapse/homeserver.yaml").read_text())
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+    url = compose["services"]["call-access"]["environment"]["LIVEKIT_URL"]
+    host = synapse["public_baseurl"].removeprefix("https://").rstrip("/")
+    ours = url.replace("${COMMONS_MATRIX_HOST:-matrix.localhost}", host)
+    assert {t["url"] for t in synapse["matrix_rtc"]["transports"]} == {ours}
 
 
 def test_make_up_verifies_the_model_checksum() -> None:

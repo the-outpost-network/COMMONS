@@ -75,6 +75,7 @@ init: ## Generate app and Matrix bootstrap secrets (0600); copy community.yaml a
 	else \
 	  $(PYTHON) scripts/commons_admin_client.py; \
 	fi
+	@$(PYTHON) scripts/call_secrets.py
 	@if [ "$$(uname -s)" = Linux ] && [ "$$(id -u)" != $(APP_UID) ]; then \
 	  echo "note: on Linux the app container (uid $(APP_UID)) cannot read 0600 files owned by uid $$(id -u)."; \
 	  echo "      Run once: sudo chown $(APP_UID):$(APP_UID) $(SECRETS)/*"; \
@@ -111,7 +112,10 @@ up: verify-model ## Start the stack (docker compose; checks the model checksum f
 	  test -s "$(MATRIX_SECRET_DIR)/$$name" || { echo "error: $(MATRIX_SECRET_DIR)/$$name missing; see \"Run the stack\" in README.md" >&2; exit 1; }; \
 	done
 	$(call require,community.yaml,run make init first and review community.yaml)
-	$(COMPOSE) up -d --build
+	@$(PYTHON) scripts/call_secrets.py
+	@# Phones send a call's video to the address the Matrix hostname has.
+	@ip="$${COMMONS_CALLS_IP:-$$($(PYTHON) scripts/calls_ip.py)}"; echo "calls    $$ip"; \
+	  COMMONS_CALLS_IP="$$ip" $(COMPOSE) up -d --build
 
 down: ## Stop the stack
 	$(COMPOSE) down
