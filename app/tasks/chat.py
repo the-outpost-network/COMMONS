@@ -22,7 +22,7 @@ from datetime import date, datetime, timedelta
 from langchain_core.tools import BaseTool
 from sqlalchemy.orm import Session
 
-from app.base import drafts, members
+from app.base import days, drafts, members
 from app.base.assistant_tools import tool
 from app.base.chat_parts import ChatPart, Turn
 from app.base.models import User
@@ -122,9 +122,9 @@ def _due(raw: str, today: date) -> date | str | None:
     if not raw:
         return None
     try:
-        day = date.fromisoformat(raw)
-    except ValueError:
-        return en.TASK_BAD_DAY
+        day = days.read_day(raw, today)
+    except ValueError as e:
+        return str(e)
     if day < today:
         return en.TASK_CHAT_PAST_DAY
     return day
@@ -393,7 +393,8 @@ nothing. Empty if they didn't say.
 
             Args:
                 task: The task's number (#12) or the member's words for it.
-                due: The new day it must be done by, YYYY-MM-DD.
+                due: The new day it must be done by, as the member said it, e.g. "friday", \
+"monday next week". A date as YYYY-MM-DD.
             """
             found = pick(tasks.open_and_assigned(db), task)
             if isinstance(found, str):
@@ -413,7 +414,8 @@ nothing. Empty if they didn't say.
 
             Args:
                 title: What to do, in a few words.
-                due: The day it must be done by, YYYY-MM-DD. Empty if the member gave none.
+                due: The day it must be done by, as the member said it, e.g. "friday", \
+"monday next week". A date as YYYY-MM-DD. Empty if the member gave none.
                 size: How long it takes, if the member said.
                 for_whom: Who does it, if the member named someone. Empty for anyone.
                 description: More about it, in the member's words. Usually empty.

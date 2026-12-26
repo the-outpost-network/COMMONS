@@ -194,7 +194,7 @@ def test_free_places_and_bad_days(client, db, nora, site, fake_model):
     said = use(client, fake_model, "free_places", arrive=str(day(3)), leave=str(day(5)), people=1)
     assert said.startswith("Free for 1 person on every night, arriving")
     assert "(2 nights)" in said
-    assert "not a day" in use(client, fake_model, "free_places", arrive="next friday",
+    assert "not a day" in use(client, fake_model, "free_places", arrive="soon",
                               leave=str(day(5)))  # fmt: skip
     # A stay begun already can't be booked; one over already is next year's.
     assert "already over" in use(client, fake_model, "free_places", arrive=str(day(-1)),
@@ -204,6 +204,18 @@ def test_free_places_and_bad_days(client, db, nora, site, fake_model):
     assert "after the day of arriving" in use(
         client, fake_model, "free_places", arrive=str(day(5)), leave=str(day(5))
     )
+
+
+def test_books_the_days_as_the_member_named_them(client, db, nora, site, fake_model):
+    """It is Wednesday: the stay from Friday to Sunday is this week's."""
+    said = use(client, fake_model, "book_stay", arrive="friday", leave="sunday",
+               place="Single bed 1 in Guest room")  # fmt: skip
+    assert "arriving Friday 12 June 2026, leaving Sunday 14 June 2026" in said
+    said = use(client, fake_model, "free_places", arrive="monday next week",
+               leave="wednesday next week")  # fmt: skip
+    assert "arriving Monday 15 June 2026, leaving Wednesday 17 June 2026" in said
+    said = use(client, fake_model, "free_places", arrive="next friday", leave="sunday")
+    assert "Ask the member which one" in said
 
 
 def test_my_bookings_change_and_cancel(client, db, nora, site, fake_model):

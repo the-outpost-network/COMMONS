@@ -189,6 +189,7 @@ def weather_client(settings, fake_matrix, fake_model, nora):
     )
     with TestClient(app, base_url="https://commons.example.test") as c:
         yield c
+    app.state.engine.dispose()
 
 
 def ask(client, text: str) -> str:

@@ -53,8 +53,9 @@ then, nothing is rented and the answer says when it is free.
 
             Args:
                 thing: The thing's name, e.g. "saw".
-                start: From when: "now", or a local time as YYYY-MM-DD HH:MM.
-                until: Until when, as YYYY-MM-DD HH:MM. Empty if the member gave no end.
+                start: From when: "now", or the day as the member said it and the time, e.g. \
+"friday 18:00", "monday next week 09:00". A date as YYYY-MM-DD HH:MM.
+                until: Until when, written the same way. Empty if the member gave no end.
                 note: What it is for, in the member's own words, if they said it.
                 destination: Where the member drives to, for a vehicle, if they said it.
             """
@@ -73,15 +74,16 @@ then, nothing is rented and the answer says when it is free.
             Args:
                 thing: The rented thing's name, or the rental's number such as "#12" if the
                     member has several of it.
-                until: The new end, as YYYY-MM-DD HH:MM.
+                until: The new end: the day as the member said it and the time, e.g. \
+"friday 18:00". A date as YYYY-MM-DD HH:MM.
             """
-            try:
-                ends_at = read_time(until, tz)
-            except ValueError as e:
-                return str(e)
             picked = self._pick(db, turn, thing)
             if isinstance(picked, str):
                 return picked
+            try:
+                ends_at = read_time(until, tz, now, after=max(now, picked.starts_at))
+            except ValueError as e:
+                return str(e)
             return chat_rental.change_end(db, member, picked, ends_at, now)
 
         def end_rental(thing: str) -> str:

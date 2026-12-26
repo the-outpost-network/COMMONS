@@ -253,8 +253,10 @@ def test_the_assistant_looks_up_other_days(client, db, stays, fake_model, log_si
     empty = (day(100).isoformat(), day(101).isoformat())
     said = ask(client, fake_model, ida.matrix_user_id, DM, True, first=empty[0], last=empty[1])
     assert said.startswith("Nobody has a stay booked")
-    said = ask(client, fake_model, ida.matrix_user_id, DM, True, first="Friday")
-    assert "YYYY-MM-DD" in said
+    said = ask(client, fake_model, ida.matrix_user_id, DM, True, first="Friday", last="Friday")
+    assert said.startswith("Stays from Friday 12 June to Friday 12 June")
+    said = ask(client, fake_model, ida.matrix_user_id, DM, True, first="soon")
+    assert "is not a day" in said
 
 
 # --- the rules -----------------------------------------------------------------------

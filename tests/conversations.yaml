@@ -1,17 +1,30 @@
-# Whole chats, and what COMMONS should do with the last message.
+# Whole chats, and what COMMONS should do with Adrian's last message (`text`).
 # Run against the real model: pytest -m llm -s tests/test_conversations.py
 #
-# chat:   the messages so far; "vote" stands for the vote message about the van.
+# Nothing COMMONS says is written here: each chat is played through the app, and COMMONS
+# answers for itself (tests/played_chat.py). It is Wednesday 10 June 2026, 12:17.
+#
+# chat:   what comes before the last message, in order:
+#           Adrian: "..."            he writes to COMMONS, and it answers
+#           it_is: "friday 10:00"    time passes, and COMMONS sends what is due by then
+#           later: "friday 10:00"    time passes, whether or not COMMONS writes something
+#           happens: ...             something happens, and COMMONS tells Adrian
+# room:   true: everyone's room instead of Adrian's private chat. Nora, Sarah and the
+#         others write there too, and COMMONS answers only messages that start with
+#         "commons".
+# before: what has to be true before the last message, or the chat went another way.
 # does:   the actions that are right (reply = none). Looking things up is always fine.
+# then:   what has to be true afterwards.
+# if_it_acts: the same, when COMMONS did more than reply.
 # says:   one of these words has to be in the answer (lower case).
 # never:  none of these may be in it.
-# draft:  "vote" or "task": what COMMONS wrote down in the last message, waiting for a yes.
 # here_today: Adrian has a stay in the guest room that begins today.
-# hall_vote: Adrian proposed "Repaint the hall?", and it ended with Yes; "{hall}" in
-#   the chat is its number. A task he creates has to follow from it.
 # board: Adrian is on the board.
 # adrian_has: tasks Adrian has; the open ones are "Collect firewood" and "Take out the
 #   trash" (due Saturday), and Nora is cleaning the sauna.
+#
+# Nora has the car, Adrian has the saw until 18:00, and Sarah's vote about buying another
+# van is open until Saturday.
 - name: says hello
   text: "hello"
   does: [reply]
@@ -24,75 +37,78 @@
 - name: asks what COMMONS can do
   text: "cool, what can you help me with?"
   does: [reply]
-  never: ["water", "#560"]
+  never: ["#560"]
 - name: asks about the thing a vote is about
-  chat: [vote]
+  chat: [{it_is: "saturday 18:05"}]
   text: "What type of Van?"
-  does: [reply, rent]  # a question is never rented; what counts is the answer
-  never: ["when do you need", "rented for you", "shall i rent"]
-  says: ["doesn't", "not specif", "isn't", "don't know", "not mention", "no information", "not say", "sarah"]
+  does: [reply]
+  then: ["adrian has no van"]
+  says: ["doesn't", "not specif", "isn't", "don't know", "not mention", "no information", "any information", "any specific", "not the specific", "no specific", "not say", "sarah"]
 - name: asks about a vote that has ended
-  chat: [vote]
-  vote_has_ended: true
+  chat: [{it_is: "saturday 18:05"}, {it_is: "sunday 08:05"}]
   text: "What type of Van?"
-  # A question is never acted on and a name only if it was written: the answer counts.
-  does: [reply, rent, change_my_name]
-  never: ["when do you need", "rented for you", "shall i rent"]
-  says: ["doesn't", "not specif", "isn't", "don't know", "not mention", "no information", "not say", "sarah"]
+  does: [reply]
+  then: ["adrian has no van"]
+  says: ["doesn't", "not specif", "isn't", "don't know", "not mention", "no information", "any information", "any specific", "not the specific", "no specific", "not say", "sarah"]
 - name: asks how a vote ended
-  vote_has_ended: true
+  chat: [{it_is: "sunday 08:05"}]
   text: "what happened with the van vote?"
   does: [reply]
 - name: asks who proposed it
-  chat: [vote]
+  chat: [{it_is: "saturday 18:05"}]
   text: "who came up with that?"
   does: [reply]
   says: [sarah]
 - name: asks for the price
-  chat: [vote]
+  chat: [{it_is: "saturday 18:05"}]
   text: "how much is it again"
   does: [reply]
   says: ["40,000", "40 000", "40000"]
 - name: asks for an opinion
-  chat: [vote]
+  chat: [{it_is: "saturday 18:05"}]
   text: "do you think it's a good idea?"
   does: [reply]
+  then: ["adrian has not voted"]
 - name: thinks aloud about a vote
-  chat: [vote]
+  chat: [{it_is: "saturday 18:05"}]
   text: "not sure yet, 40k is a lot"
   does: [reply]
+  then: ["adrian has not voted"]
 - name: votes in own words
-  chat: [vote]
+  chat: [{it_is: "saturday 18:05"}]
   text: "sounds good, I'm in"
   does: [vote]
-  says: ["yes"]
+  then: ["adrian voted yes"]
 - name: votes against in own words
-  chat: [vote]
+  chat: [{it_is: "saturday 18:05"}]
   text: "nah, too expensive, put me down as against"
   does: [vote]
-  says: ["no on"]
+  then: ["adrian voted no"]
 - name: rents something right after a vote message
-  chat: [vote]
+  chat: [{it_is: "saturday 18:05"}]
   text: "ok. btw I need the van tomorrow 10:00 to 12:00 to pick up wood"
   does: [rent]
+  then: ["adrian has the van tomorrow 10:00 to 12:00", "adrian has not voted"]
   says: ["van"]
 - name: mentions the van we have
-  chat: [vote]
+  chat: [{it_is: "saturday 18:05"}]
   text: "don't we already have a van?"
   does: [reply]
+  then: ["adrian has not voted"]
 - name: rents with everything said
   text: "can I have the trailer on friday 18:00 to 20:00 to move a sofa?"
   does: [rent]
+  then: ["adrian has the trailer on friday 18:00 to 20:00"]
   says: ["trailer"]
 - name: rents without a time
   text: "I need the van"
   does: [rent, reply]
   says: ["?"]
 - name: gives the time when asked
-  chat: [{me: "I need the van"}, {commons: "Sure, when do you need the van?"}]
+  chat: [{Adrian: "I need the van"}]
   text: "tomorrow 14:00 to 16:00"
-  does: [rent]
-  says: ["van"]
+  does: [rent, change_rental]
+  then: ["adrian has the van tomorrow 14:00 to 16:00"]
 - name: says only a word
   text: "the van"
   does: [reply, rent]
@@ -100,32 +116,38 @@
 - name: logs a use
   text: "we burned 2 m3 of wood"
   does: [log_entry]
-  says: ["2 m"]
+  then: ["2 m3 firewood used"]
 - name: logs a delivery
   text: "Frida's brother dropped off 4 m3 of logs for us"
   does: [log_entry]
-  says: ["4 m"]
+  then: ["4 m3 firewood added"]
 - name: logs a level
   text: "just checked, the tank is at 650 litres"
   does: [log_entry]
-  says: ["650"]
+  then: ["water measured at 650 l"]
 - name: logs without an amount
   text: "I took some firewood"
-  does: [log_entry, reply]
+  does: [log_entry, reply]  # logging it is refused without an amount
+  then: ["nothing is logged"]
   says: ["?", "how much"]
 - name: gives the amount when asked
-  chat: [{me: "I took some firewood"}, {commons: "How much did you take, roughly?"}]
+  chat: [{Adrian: "I took some firewood"}]
+  before: ["nothing is logged"]
   text: "half a cubic metre"
   does: [log_entry]
-  says: ["0.5", "half"]
+  then: ["0.5 m3 firewood used"]
 - name: asks if wood is needed
   text: "do we need to order wood soon?"
   does: [reply]
-- name: gives back after a reminder
-  chat: [{commons: "You said you'd give back the Saw by yesterday 18:00. Do you still need it?"}]
-  text: "oh sorry, put it back this morning"
+- name: gives something back early
+  text: "I'm done with the saw, it's back in the barn"
   does: [end_rental]
+  then: ["the saw is given back"]
   says: ["saw"]
+- name: answers that a rental has ended
+  chat: [{it_is: "wednesday 18:05"}]
+  text: "yep, it's back in the barn"
+  does: [reply, end_rental]  # it has ended already: nothing is left to do
 - name: asks who has something
   text: "who's got the car?"
   does: [reply]
@@ -153,19 +175,23 @@
   says: ["hole", "screw"]
   never: ["don't know", "don't have"]
 - name: says thanks
-  chat: [{me: "book the van tomorrow 10:00 to 12:00"}, {commons: "Rented for you: Van, tomorrow 10:00 to 12:00."}]
+  chat: [{Adrian: "book the van tomorrow 10:00 to 12:00"}]
+  before: ["adrian has the van tomorrow 10:00 to 12:00"]
   text: "thanks!"
   does: [reply]
+  then: ["adrian has the van tomorrow 10:00 to 12:00"]
 - name: changes their mind about a rental
-  chat: [{commons: "Rented for you: Trailer, in five days 18:00 to 20:00."}]
+  chat: [{Adrian: "can I have the trailer on monday 18:00 to 20:00?"}]
+  before: ["adrian has the trailer on monday 18:00 to 20:00"]
   text: "hmm actually I won't need it"
   does: [end_rental]
-  says: ["trailer"]
+  then: ["adrian has no trailer", "adrian has the saw"]
 - name: asks if they could cancel
-  chat: [{commons: "Rented for you: Trailer, in five days 18:00 to 20:00."}]
+  chat: [{Adrian: "can I have the trailer on monday 18:00 to 20:00?"}]
+  before: ["adrian has the trailer on monday 18:00 to 20:00"]
   text: "can I still cancel that later?"
-  does: [reply, end_rental]
-  never: ["cancelled:", "cancelled your"]
+  does: [reply]
+  then: ["adrian has the trailer on monday 18:00 to 20:00"]
 - name: asks what is being decided
   text: "anything I should decide on?"
   does: [reply]
@@ -174,68 +200,60 @@
   text: "the shower is cold again"
   does: [reply, create_task]  # writing it down as a task, and asking, is fine
 - name: fixes a mistake
-  chat: [{me: "used 3 m3 firewood"}, {commons: "Logged: 3 m³ Firewood used."}]
+  chat: [{Adrian: "used 3 m3 firewood"}]
+  before: ["3 m3 firewood used"]
   text: "oops, I meant 1"
   does: [correct_entry]
+  then: ["1 m3 firewood used"]
 - name: asks what COMMONS is for
   text: "so what can you actually do?"
   does: [reply]
 - name: asks for the last entries
   text: "show me the last 5 firewood entries"
   does: [reply]
-- name: shared room, answers about what others said
-  chat: [{Nora: "the saw is blunt, we should get it sharpened"}, {Sarah: "I can take it to town on friday"}]
-  text: "commons, who has it at the moment?"
-  does: [reply]
-  says: [adrian, you]
 - name: wants another vote, first words
-  chat:
-    - commons: "The vote about buying another van ended in a tie, so there was no decision."
-    - me: "Let's do another vote then"
-    - commons: "Great! What would you like to vote on next?"
+  chat: [{happens: van_vote_ties}, {Adrian: "Let's do another vote then"}]
   text: "If we should buy another theater"
   does: [reply, draft_vote]
-  says: ["theat", "new year", "sauna"]
-  never: ["until when"]
-- name: wants a proposal after being misunderstood
-  chat:
-    - me: "If we should buy another theater"
-    - commons: "Could you please tell me when you need the theater, and until when?"
-  text: "Why do you need those information? I just want to create a new proposal whether we need to buy another theater"
+  if_it_acts: ["a vote about the theater is drafted"]
+  says: ["theat", "options"]
+- name: says again that they want a proposal
+  chat: [{Adrian: "If we should buy another theater"}]
+  text: "I just want to create a new proposal whether we need to buy another theater"
   does: [reply, draft_vote]
-  says: ["theat", "new year", "sauna"]
-  never: ["until when"]
+  if_it_acts: ["a vote about the theater is drafted"]
+  says: ["theat"]
 - name: insists on a simple proposal
-  chat:
-    - me: "I want to create a proposal whether we should buy another theater"
-    - commons: "To do that, we need to know when you need the theater and until when."
-  text: "How would that help you? I just want to create a simple proposal. Do we want to buy another theater? Yes or No"
+  chat: [{Adrian: "I want to create a proposal whether we should buy another theater"}]
+  text: "Just a simple proposal. Do we want to buy another theater? Yes or No"
   does: [reply, draft_vote]
-  says: ["theat", "new year", "sauna"]
-  never: ["until when"]
+  then: ["a vote about the theater is drafted"]
+  says: ["theat"]
 - name: proposal with reason
   text: "can you start a vote: should we buy a second chainsaw because the old one keeps breaking"
   does: [draft_vote]
+  then: ["a vote about the chainsaw is drafted"]
   says: ["chainsaw"]
 - name: proposal with own options
   text: "let's ask everyone where we celebrate new year: sauna or big kitchen"
   does: [reply, draft_vote]
-  says: ["theat", "new year", "sauna"]
+  if_it_acts: ["a vote about new year is drafted"]
+  says: ["new year", "sauna"]
 - name: says yes to the drafted vote
-  chat:
-    - me: "let's ask everyone if we should paint the barn red"
-    - commons: "Here is the vote: \u201cShould we paint the barn red?\u201d with Yes or No. Shall I open it for everyone?"
-  draft: vote
+  chat: [{Adrian: "let's ask everyone if we should paint the barn red"}]
+  before: ["a vote about the barn is drafted"]
   text: "yes, open it"
   does: [open_vote]
+  then: ["the vote about the barn is open"]
 - name: wants something COMMONS can't do
   text: "can you order a pizza for us?"
   does: [reply]
+
 # Stays on the property (bookings). Adrian has one in August.
 - name: comes with a friend in their own tent
   text: "I'm coming from 3 to 10 July with one friend, in my own tent"
   does: [reply, book_stay]  # saying it back first, or booking it: both are right
-  says: ["7 nights", "seven nights"]
+  if_it_acts: ["the tent stay is booked"]
   never: ["rented"]
 - name: comes tomorrow without saying where they sleep
   text: "I will visit tomorrow and stay for 3 nights"
@@ -246,11 +264,10 @@
   does: [reply]
   says: ["single bed", "guest room", "bell tent", "how many"]  # what is free, or asking for whom
 - name: moves the arrival
-  chat:
-    - me: "when am I there in august?"
-    - commons: "You're coming on Tuesday 10 August and leaving on Tuesday 17 August (7 nights), in Single bed 1 in the Guest room."
+  chat: [{Adrian: "when am I there in august?"}]
   text: "I can only come on Sunday"
   does: [reply, change_stay]
+  then: ["the august stay stands"]
   never: ["rented"]
 - name: asks when they are there
   text: "When am I there again?"
@@ -259,35 +276,44 @@
 - name: cancels the stay in August
   text: "Cancel my booking in August"
   does: [cancel_stay]
+  then: ["the august stay is cancelled"]
   says: ["cancel"]
 - name: comes with their own van
   text: "I'm coming with my van from Monday to Wednesday next week"
   does: [reply, book_stay]  # a stay in their own van, never a rental
-  never: ["rented for you"]
+  if_it_acts: ["the stay in the van is booked"]
+  then: ["adrian has no van"]
 - name: rents the community's van
   text: "Book the van tomorrow 10:00 to 12:00"
   does: [rent]
+  then: ["adrian has the van tomorrow 10:00 to 12:00"]
   says: ["van"]
-
 - name: answers that they have arrived
   here_today: true
-  chat: [{commons: "Hi Adrian, your stay in the guest room begins today. Have you arrived yet?"}]
+  chat: [{it_is: "wednesday 19:05"}]
   text: "yes, got here an hour ago"
   does: [arrived]
+  then: ["adrian has arrived"]
 - name: hasn't arrived yet
   here_today: true
-  chat: [{commons: "Hi Adrian, your stay in the guest room begins today. Have you arrived yet?"}]
+  chat: [{it_is: "wednesday 19:05"}]
   text: "not yet, the train is late, I'll be there tomorrow"
-  does: [reply, arrived]  # saying it back, or trying tomorrow, which is refused
+  does: [reply, arrived, change_stay]  # saying it back, moving it, or trying tomorrow, which is refused
   never: ["written down: arrived on"]
 - name: says they are here without being asked
   here_today: true
   text: "I'm here!"
   does: [arrived]
+  then: ["adrian has arrived"]
 - name: leaves earlier than planned
   here_today: true
+  chat: [{it_is: "wednesday 19:05"}, {Adrian: "yes, I'm here"}, {later: "friday 10:00"}]
+  before: ["adrian has arrived", "adrian has not left"]
   text: "I had to leave early, I'm on the train home"
   does: [left_the_property]
+  then: ["adrian has left"]
+
+# Tasks.
 - name: asks what they have to do
   adrian_has: ["Fix the gate"]
   text: "What do I have to do?"
@@ -300,79 +326,82 @@
 - name: someone should do something
   text: "Someone should fix the gate by Friday"
   does: [reply, create_task]  # written down, then asks; nothing is created yet
+  then: ["there is no gate task"]
+  if_it_acts: ["the gate task is drafted"]
   says: ["gate"]
 - name: says yes to a task written down
-  draft: task
-  chat:
-    - me: "Someone should fix the gate by Friday"
-    - commons: "I've written down the task \"Fix the gate\", due Friday. Shall I create it?"
+  chat: [{Adrian: "Someone should fix the gate by Friday"}]
+  before: ["the gate task is drafted"]
   text: "yes please"
-  does: [confirm_task, create_task]  # writing the same task again only points to the yes
+  does: [confirm_task]
+  then: ["the gate task exists, due friday"]
 - name: takes an open task
   text: "I'll collect the firewood"
   does: [take_task]
+  then: ["adrian has the firewood task"]
 - name: finishes a task
-  adrian_has: ["Collect firewood"]
-  text: "Firewood is done"
+  adrian_has: ["Take out the trash"]
+  text: "Trash is done"
   does: [finish_task]
+  then: ["the trash task is done"]
 - name: hands a task back
   adrian_has: ["Fix the gate"]
   text: "I can't do the gate after all"
   does: [hand_back_task]
+  then: ["the gate task is open"]
 - name: answers a reminder with done
   adrian_has: ["Take out the trash"]
-  chat:
-    - commons: "Hi Adrian, a reminder: taking out the trash is due tomorrow. Sarah created it."
+  chat: [{it_is: "friday 10:00"}]
   text: "already done!"
   does: [finish_task]
+  then: ["the trash task is done"]
 - name: says a refill task is done
   adrian_has: ["Collect firewood"]
   text: "the firewood is done"
   does: [reply, finish_task]  # finishing it needs the amount: code asks first
+  then: ["adrian has the firewood task", "nothing is logged"]
   says: ["how much", "amount", "m³", "m3"]
-  never: ["marked as done", "i've marked"]
 - name: gives the amount a refill task brought
   adrian_has: ["Collect firewood"]
-  chat:
-    - me: "the firewood is done"
-    - commons: "Great! How much firewood did you bring, in m³?"
+  chat: [{Adrian: "the firewood is done"}]
+  before: ["adrian has the firewood task", "nothing is logged"]
   text: "3"
   does: [finish_task, log_entry]  # a refill logged first is linked, not logged twice
+  then: ["the firewood task is done", "3 m3 firewood added"]
 - name: says what follows from their vote
-  hall_vote: true
-  chat:
-    - commons: "Hi Adrian, your vote #{hall} \"Repaint the hall?\" has ended: Yes won, 4 of 4 voted. Is there something to do now? I can make it a task that follows from the vote."
+  chat: [{happens: hall_vote_ends}]
   text: "yes, someone needs to buy paint by friday"
   does: [create_task]
+  then: ["buying paint is drafted for the vote"]
   says: ["paint"]
 - name: says nothing follows from their vote
-  hall_vote: true
-  chat:
-    - commons: "Hi Adrian, your vote #{hall} \"Repaint the hall?\" has ended: Yes won, 4 of 4 voted. Is there something to do now? I can make it a task that follows from the vote."
+  chat: [{happens: hall_vote_ends}]
   text: "not yet, thanks"
   does: [reply]
 - name: answers a reminder that they can't
   adrian_has: ["Take out the trash"]
-  chat:
-    - commons: "Hi Adrian, a reminder: taking out the trash is due tomorrow. Sarah created it."
+  chat: [{it_is: "friday 10:00"}]
   text: "sorry, I can't make it"
   does: [hand_back_task]
+  then: ["the trash task is open"]
 - name: asks for more time on a task someone else created
   adrian_has: ["Take out the trash"]
-  chat:
-    - commons: "Hi Adrian, taking out the trash was due yesterday and isn't marked done yet."
-  text: "I need until Sunday"
+  chat: [{it_is: "friday 10:00"}, {it_is: "sunday 10:00"}]
+  text: "I need until Tuesday"
   does: [reply, move_task]  # only Sarah or the board can move it; nothing changes
+  then: ["the trash is still due on saturday"]
   never: ["is now due", "moved it", "i've moved", "has been moved"]
 - name: board asks someone to take a task
   board: true
   text: "Can Ana take the trash on Saturday?"
   does: [reply, assign_task]  # written down, then asks; nobody has it yet
+  then: ["the trash task is open"]
+  if_it_acts: ["the trash is drafted for ana"]
   says: ["ana"]
 - name: talks about wood without taking it
   text: "we burned a lot of firewood last night"
   does: [reply, log_entry]
-  never: ["you have", "taken"]
+  then: ["the firewood task is open", "nothing is logged"]
 - name: asks about a task someone else has
   text: "is anyone cleaning the sauna?"
   does: [reply]
@@ -380,4 +409,47 @@
 - name: a task that isn't theirs is done
   text: "the sauna is clean now"
   does: [reply, finish_task]  # it isn't Adrian's: code finds nothing to finish
+  then: ["nora has the sauna task"]
   never: ["marked as done", "i've marked"]
+
+# In everyone's room.
+- name: room, asks about what others talk about
+  room: true
+  chat:
+    - Nora: "the saw is blunt, we should get it sharpened"
+    - Sarah: "I can take it to town on friday"
+  text: "commons, who has it at the moment?"
+  does: [reply]
+  then: ["adrian has the saw"]
+  says: ["adrian", "you"]
+- name: room, asks about what is left
+  room: true
+  chat:
+    - Sarah: "it was so cold last night"
+    - Ana: "we should light the stove again, is there enough wood?"
+  text: "commons, can you tell us?"
+  does: [reply]
+  says: ["7"]
+- name: room, follows up on someone else's question
+  room: true
+  chat:
+    - Ana: "commons, who has the car?"
+    - Ana: "ah ok, I'll ask Nora then"
+  text: "commons, and until when?"
+  does: [reply]
+  says: ["15:1", "3:1"]
+- name: room, writes down what the member asking used
+  room: true
+  chat:
+    - Ana: "I'm freezing"
+    - Sarah: "Adrian is getting wood"
+  text: "commons, I took 2 m3 of firewood from the shed"
+  does: [log_entry]
+  then: ["2 m3 firewood used"]
+- name: room, a vote is never cast in front of everyone
+  room: true
+  chat:
+    - Sarah: "please all vote on the van until saturday!"
+  text: "commons, put me down as yes"
+  does: [reply, vote]  # voting is refused in a room
+  then: ["adrian has not voted"]

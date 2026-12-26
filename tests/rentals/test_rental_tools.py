@@ -127,7 +127,7 @@ def test_a_taken_time_names_the_holder_and_the_next_free_time(
     [
         ({"thing": "boat", "start": "now"}, 'Nothing to rent is called "boat".'),
         ({"thing": "saw", "start": "tomorrow"}, '"tomorrow"'),
-        ({"thing": "saw", "start": "2027-02-31 10:00"}, '"2027-02-31 10:00"'),
+        ({"thing": "saw", "start": "2027-02-31 10:00"}, "2027-02-31"),
     ],
 )
 def test_unknown_things_and_unreadable_times_rent_nothing(
@@ -283,7 +283,35 @@ def test_two_things_named_asks_which(db, things):
     )
 
 
-@pytest.mark.parametrize("value", ["tomorrow 10:00", "2026-13-01 10:00", "10:00", ""])
-def test_read_time_wants_a_whole_local_time(value):
-    with pytest.raises(ValueError, match="YYYY-MM-DD HH:MM"):
-        chat_rental.read_time(value, UTC)
+WEDNESDAY_NOON = datetime(2026, 6, 10, 12, 17, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    "value", ["2026-13-01 10:00", "10:00", "", "friday", "friday 25:00", "someday 10:00"]
+)
+def test_read_time_wants_a_day_and_a_time(value):
+    with pytest.raises(ValueError, match=r"write the day and the time|is not a day"):
+        chat_rental.read_time(value, UTC, WEDNESDAY_NOON)
+
+
+@pytest.mark.parametrize(
+    ("start", "until", "expected"),
+    [
+        ("friday 18:00", "friday 20:00", ((12, 18), (12, 20))),
+        ("Friday at 18:00", "sunday 20:00", ((12, 18), (14, 20))),
+        ("tomorrow 10:00", "tomorrow 12:00", ((11, 10), (11, 12))),
+        # The next Wednesday from now, and from the start: never one that is over.
+        ("wednesday 14:00", "wednesday 16:00", ((10, 14), (10, 16))),
+        ("wednesday 10:00", "wednesday 12:00", ((17, 10), (17, 12))),
+        ("friday 22:00", "monday 08:00", ((12, 22), (15, 8))),
+        ("monday next week 09:00", "tuesday next week 09:00", ((15, 9), (16, 9))),
+        ("2026-06-20 09:00", "sunday 09:00", ((20, 9), (21, 9))),
+        ("friday 18:00", "20:00", ((12, 18), (12, 20))),
+        ("friday 22:00", "02:00", ((12, 22), (13, 2))),
+    ],
+)
+def test_read_span_understands_the_members_days(start, until, expected):
+    span = chat_rental.read_span(start, until, WEDNESDAY_NOON, UTC)
+    assert ((span.starts_at.day, span.starts_at.hour), (span.ends_at.day, span.ends_at.hour)) == (
+        expected
+    )
