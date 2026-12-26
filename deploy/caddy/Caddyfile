@@ -131,6 +131,20 @@
 
 		import matrix_login_limits
 
+		# Joining a call. LiveKit's own API and the webhook stay inside the box.
+		@call_join path /livekit/sfu/rtc /livekit/sfu/rtc/*
+		handle @call_join {
+			uri strip_prefix /livekit/sfu
+			reverse_proxy livekit:7880
+		}
+		# Older Element versions ask for access here, newer ones through Synapse.
+		@call_access path /livekit/jwt/sfu/get /livekit/jwt/get_token /livekit/jwt/healthz
+		handle @call_access {
+			uri strip_prefix /livekit/jwt
+			reverse_proxy call-access:8080
+		}
+		respond /livekit/* 404
+
 		# MAS compatibility layer: legacy login/logout/refresh go to MAS.
 		@mas_compat path_regexp ^/_matrix/client/[^/]+/(login|logout|refresh)(/.*)?$
 		reverse_proxy @mas_compat mas:8080
@@ -157,6 +171,32 @@
 			}
 		}
 		reverse_proxy mas:8080
+	}
+}
+
+# Port 443 inside the container is not published: only call-access gets here, over the
+# `calls` network, where the public names lead to Caddy. It looks up who is asking and
+# opens calls in LiveKit.
+{$COMMONS_HOSTS:localhost}:443 {
+	import site_common
+
+	route {
+		import block_internal
+		respond /.well-known/matrix/server `{"m.server":"{$COMMONS_MATRIX_HOST:matrix.localhost}:443"}`
+		respond 404
+	}
+}
+
+{$COMMONS_MATRIX_HOST:matrix.localhost}:443 {
+	import site_common
+
+	route {
+		import block_internal
+		reverse_proxy /_matrix/federation/v1/openid/userinfo matrix:8008
+		handle_path /livekit/sfu/* {
+			reverse_proxy livekit:7880
+		}
+		respond 404
 	}
 }
 

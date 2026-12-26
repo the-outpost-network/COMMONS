@@ -296,6 +296,8 @@ def check_compose(root):
                 )
         if name in ("llm", "ollama", "llama", "model") and ports:
             add("ERROR", where, "model server publishes ports; it must be internal-only")
+    # LiveKit's ports carry a call's encrypted video and sound, which no proxy can pass on.
+    exposed = [name for name in exposed if name != "livekit"]
     if len(exposed) > 1:
         add(
             "WARN",

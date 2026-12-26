@@ -11,7 +11,8 @@ listeners:
     x_forwarded: true
     bind_addresses: ["0.0.0.0"]
     resources:
-      - names: [client]
+      # openid: call-access looks up who is asking to join a call. Not public (Caddyfile).
+      - names: [client, openid]
         compress: false
 
 media_store_path: /data/media_store
@@ -39,3 +40,30 @@ push:
 user_directory:
   enabled: true
   search_all_users: true
+
+# Video and voice calls: call-access (lk-jwt-service) lets members of a room into its
+# calls, LiveKit passes the video on.
+app_service_config_files: [/run/secrets/call_access]
+experimental_features:
+  msc4143_enabled: true  # where older Element versions look for LiveKit
+  msc4502_enabled: true  # call-access asks who is in a room
+  msc4512_enabled: true  # /rtc/livekit/* goes to call-access
+matrix_rtc:
+  transports:
+    - type: m.livekit
+      url: "wss://matrix.commons.theoutpost.network/livekit/sfu"
+      livekit_service_url: "https://matrix.commons.theoutpost.network/livekit/jwt"
+    # The same for older Element versions.
+    - type: livekit
+      url: "wss://matrix.commons.theoutpost.network/livekit/sfu"
+      livekit_service_url: "https://matrix.commons.theoutpost.network/livekit/jwt"
+  advertise_msc4195_stable: true
+# Someone whose connection drops leaves the call without saying so.
+max_event_delay_duration: 24h
+# Calls exchange keys and heartbeats in bursts (values from Element Call's guide).
+rc_message:
+  per_second: 0.5
+  burst_count: 30
+rc_delayed_event_mgmt:
+  per_second: 1
+  burst_count: 20

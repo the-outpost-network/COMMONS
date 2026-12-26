@@ -11,7 +11,8 @@ flowchart LR
 
     subgraph Host[One box / Docker Compose]
         subgraph Web[Public edge]
-            Caddy[Caddy\nTLS terminator\nonly published port: 443]
+            Caddy[Caddy\nTLS terminator\nport 443]
+            LiveKit[LiveKit\nvideo and sound of calls\nports 7881 TCP, 7882 UDP]
         end
 
         subgraph Internal[Internal Docker network]
@@ -20,6 +21,7 @@ flowchart LR
             MAS[Matrix Authentication Service\nMAS / auth / token issuer]
             Postgres[PostgreSQL 17\nCOMMONS + Synapse + MAS DBs]
             LLM[llama.cpp\nSmolLM3-3B model server]
+            CallAccess[call-access\nlets room members into calls]
             Bot[Matrix bot\nmautrix-python relay]
             Egress[Allowlist egress proxy\nSMHI + Matrix push only]
         end
@@ -32,9 +34,16 @@ flowchart LR
 
     Browser --> Caddy
     Element --> Caddy
+    Element -- "encrypted media" --> LiveKit
     Caddy --> App
     Caddy --> Matrix
     Caddy --> MAS
+    Caddy --> LiveKit
+    Caddy --> CallAccess
+    Matrix --> CallAccess
+    CallAccess --> Matrix
+    LiveKit --> CallAccess
+    CallAccess --> Caddy
 
     App --> Postgres
     Matrix --> Postgres
