@@ -7,9 +7,9 @@ leaving with what the member ticked off, and their answer whether anyone else is
 there when they leave. In their own chat, the board sees the requests
 waiting and confirms or declines them by number. Always as the member who is writing, through
 `app.bookings.bookings` with the same checks as the web. The model gives days as
-YYYY-MM-DD and the place as one of the names `place_names` lists, the only words the
-tool takes; code answers in its own words. A place that isn't free books nothing: the
-answer says what is free instead.
+the member named them (app/base/days.py) and the place as one of the names `place_names`
+lists, the only words the tool takes; code answers in its own words. A place that isn't
+free books nothing: the answer says what is free instead.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from datetime import date, datetime, timedelta
 from langchain_core.tools import BaseTool
 from sqlalchemy.orm import Session
 
-from app.base import members
+from app.base import days, members
 from app.base.assistant_tools import tool
 from app.base.chat_parts import ChatPart, Turn
 from app.base.models import User
@@ -37,11 +37,11 @@ BOOKING_NUMBER = re.compile(r"#?(\d+)")
 MOST_DAYS_ASKED = 62
 
 
-def _day(value: str) -> date:
-    try:
-        return date.fromisoformat(value.strip())
-    except ValueError:
-        raise ValueError(en.CHAT_BOOK_BAD_DAY.format(value=value)) from None
+def _last_day(value: str, first: date, today: date) -> date:
+    """The day a stay ends: after "friday", "sunday" is the one that follows it."""
+    if days.is_weekday(value):
+        return days.read_day(value, first + timedelta(days=1))
+    return days.read_day(value, today)
 
 
 def coming(arrives_on: date, leaves_on: date, today: date) -> tuple[date, date]:
@@ -522,8 +522,12 @@ def answer_request(
 
 def here(db: Session, viewer: User | None, first: str, last: str, today: date) -> str:
     try:
-        a = _day(first) if first.strip() else today
-        b = _day(last) if last.strip() else a + timedelta(days=who_is_here.COMING_DAYS)
+        a = days.read_day(first, today) if first.strip() else today
+        b = (
+            _last_day(last, a - timedelta(days=1), today)
+            if last.strip()
+            else a + timedelta(days=who_is_here.COMING_DAYS)
+        )
     except ValueError as e:
         return str(e)
     if b < a:
@@ -551,8 +555,9 @@ class BookingsChat(ChatPart):
 Without days: today and the next two weeks.
 
             Args:
-                first: The first day to look at, YYYY-MM-DD. Empty for today.
-                last: The last day to look at, YYYY-MM-DD. Empty for two weeks after the \
+                first: The first day to look at, as the member said it, e.g. "friday", \
+"monday next week". A date as YYYY-MM-DD. Empty for today.
+                last: The last day to look at, written the same way. Empty for two weeks after the \
 first day. The same as first for one day.
             """
             return here(db, viewer, first, last, bookings.today(db, turn.now))
@@ -570,18 +575,20 @@ people, where they sleep, whether confirmed, and each one's number."""
 room for one's own tent or van. If nothing is free, the nearest free days.
 
             Args:
-                arrive: The day of arriving, YYYY-MM-DD.
-                leave: The day of leaving, YYYY-MM-DD. "Until the 10th" means leaving on \
+                arrive: The day of arriving, as the member said it, e.g. "friday", \
+"monday next week". A date as YYYY-MM-DD.
+                leave: The day of leaving, written the same way. "Until the 10th" means leaving on \
 the 10th.
                 people: How many sleep there, the member included.
             """
+            today = bookings.today(db, turn.now)
             try:
-                a, l_ = _day(arrive), _day(leave)
+                a = days.read_day(arrive, today)
+                l_ = _last_day(leave, a, today)
             except ValueError as e:
                 return str(e)
             if l_ <= a:
                 return en.BOOKING_LEAVE_BEFORE_ARRIVAL
-            today = bookings.today(db, turn.now)
             a, l_ = coming(a, l_, today)
             if a < today:
                 return en.CHAT_BOOK_OVER.format(days=days_text(a, l_))
@@ -597,8 +604,9 @@ renting a vehicle or tool. Without a place, or if it isn't free, nothing is book
 the answer says what is free.
 
             Args:
-                arrive: The day of arriving, YYYY-MM-DD.
-                leave: The day of leaving, YYYY-MM-DD. "Until the 10th" means leaving on \
+                arrive: The day of arriving, as the member said it, e.g. "friday", \
+"monday next week". A date as YYYY-MM-DD.
+                leave: The day of leaving, written the same way. "Until the 10th" means leaving on \
 the 10th. Three nights from the 11th means leaving on the 14th.
                 people: How many come, the member included.
                 place: Where they sleep. "Any bed in" a room when any of its beds \
@@ -606,11 +614,13 @@ will do. Empty unless the member said where.
                 note: Words the member wrote for the board. Empty unless they wrote some.
                 share: True if the member offers to share their place with others.
             """
+            today = bookings.today(db, turn.now)
             try:
-                a, l_ = _day(arrive), _day(leave)
+                a = days.read_day(arrive, today)
+                l_ = _last_day(leave, a, today)
             except ValueError as e:
                 return str(e)
-            a, l_ = coming(a, l_, bookings.today(db, turn.now))
+            a, l_ = coming(a, l_, today)
             return book(db, member, a, l_, people, place, note, share)
 
         def change_stay(
@@ -622,20 +632,22 @@ people, or another place. Leave out what stays the same.
 
             Args:
                 booking: The stay's number such as "#12", if the member has several.
-                arrive: The new day of arriving, YYYY-MM-DD.
-                leave: The new day of leaving, YYYY-MM-DD.
+                arrive: The new day of arriving, as the member said it, e.g. "friday", \
+"monday next week". A date as YYYY-MM-DD.
+                leave: The new day of leaving, written the same way.
                 people: The new number of people.
                 place: The new place. Empty to keep it.
             """
             picked = pick_booking(db, member, booking)
             if isinstance(picked, str):
                 return picked
+            today = bookings.today(db, turn.now)
             try:
-                a = _day(arrive) if arrive.strip() else picked.arrives_on
-                l_ = _day(leave) if leave.strip() else picked.leaves_on
+                a = days.read_day(arrive, today) if arrive.strip() else picked.arrives_on
+                l_ = _last_day(leave, a, today) if leave.strip() else picked.leaves_on
             except ValueError as e:
                 return str(e)
-            a, l_ = coming(a, l_, bookings.today(db, turn.now))
+            a, l_ = coming(a, l_, today)
             return change(db, member, picked, a, l_, people or picked.people, place, None)
 
         def cancel_stay(booking: str = "") -> str:
@@ -655,12 +667,13 @@ at once.
 stay, today or on an earlier day. Only once they are there.
 
             Args:
-                day: The day they arrived, YYYY-MM-DD. Empty for today.
+                day: The day they arrived, as the member said it, e.g. "friday", \
+"monday next week". A date as YYYY-MM-DD. Empty for today.
                 booking: The stay's number such as "#12", if the member has several.
             """
             today = bookings.today(db, turn.now)
             try:
-                on = _day(day) if day.strip() else today
+                on = days.read_day(day, today, over=True) if day.strip() else today
             except ValueError as e:
                 return str(e)
             picked = pick_under_way(db, member, booking, today)
@@ -673,12 +686,13 @@ stay, today or on an earlier day. Only once they are there.
 end of their stay, or earlier. Only once they have gone.
 
             Args:
-                day: The day they left, YYYY-MM-DD. Empty for today.
+                day: The day they left, as the member said it, e.g. "friday", \
+"monday next week". A date as YYYY-MM-DD. Empty for today.
                 booking: The stay's number such as "#12", if the member has several.
             """
             today = bookings.today(db, turn.now)
             try:
-                on = _day(day) if day.strip() else today
+                on = days.read_day(day, today, over=True) if day.strip() else today
             except ValueError as e:
                 return str(e)
             picked = pick_under_way(db, member, booking, today)

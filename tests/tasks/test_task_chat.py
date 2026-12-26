@@ -149,6 +149,17 @@ def test_only_the_creator_or_the_board_move_a_due_date(client, fake_model, db, p
     assert db.get(Task, trash.id).due_on.isoformat() == sunday
 
 
+def test_a_due_day_as_the_member_named_it(client, fake_model, db, people):
+    """It is Wednesday 10 June 2026."""
+    said = use(client, fake_model, "create_task", title="Fix the gate", due="friday")
+    assert "12 June" in said
+    trash = new(db, people["bea"], "Take out the trash", due_on=tasks.today(db))
+    db.commit()
+    use(client, fake_model, "move_task", sender=BEA, task="trash", due="monday next week")
+    db.expire_all()
+    assert db.get(Task, trash.id).due_on.isoformat() == "2026-06-15"
+
+
 def test_when_two_tasks_could_be_meant_nothing_happens(client, fake_model, db, people):
     new(db, people["bea"], "Fix the gate")
     new(db, people["bea"], "Paint the gate")
