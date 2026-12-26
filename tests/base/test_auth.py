@@ -358,6 +358,7 @@ def mas_client(settings, fake_matrix):
     app = create_app(s, http=http, require_secrets=False)
     with TestClient(app, base_url="https://commons.example.test") as c:
         yield c, app
+    app.state.engine.dispose()
 
 
 def test_mas_sign_in_asks_only_for_openid(mas_client, fake_matrix):
