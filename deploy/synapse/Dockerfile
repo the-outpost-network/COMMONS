@@ -1,4 +1,4 @@
 # Synapse: official image, plus a /data directory owned by the non-root
 # user so the named volume inherits that ownership.
-FROM ghcr.io/element-hq/synapse:v1.164.2@sha256:f0df87cff259872637b4b5e5174b9977e5e3046dd421505407803b5e45c5f842
+FROM ghcr.io/element-hq/synapse:v1.167.1@sha256:7349ce7195d8154b9aa1ba683cbae695d94b8eae172819bd3b372b94f2eb0550
 RUN mkdir -p /data && chown 10001:10001 /data

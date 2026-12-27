@@ -1,12 +1,14 @@
 # COMMONS: the whole stack on one box.
 #
-#   caddy     edge proxy, the only published port (443)
+#   caddy     edge proxy, the only way to the web pages and APIs (443)
 #   matrix    Synapse homeserver (federation off)
 #   mas       Matrix Authentication Service: accounts, login, tokens
 #   postgres  databases for COMMONS, Synapse and MAS (separate roles)
 #   app       COMMONS (web, internal API, chat assistant)
 #   llm       local language model (llama.cpp + SmolLM3-3B)
 #   bot       Matrix bot, relays chat to the app
+#   livekit   passes video and sound between the people in a call (7881, 7882)
+#   call-access  lets only members of a chat room into its calls
 #   egress    allowlist proxy, the only way out (push, SMHI weather)
 #
 # First start (see README, "Run the stack"):
@@ -42,7 +44,7 @@ services:
     image: commons-caddy:local
     mem_limit: 128m
     ports:
-      # The only published port. Restrict to the LAN or VPN interface on the box,
+      # The only way to the pages and APIs. Restrict to the LAN or VPN interface on the box,
       # e.g. COMMONS_BIND=100.x.y.z.
       - "${COMMONS_BIND:-0.0.0.0}:443:8443"
     environment:
@@ -63,7 +65,14 @@ services:
       - caddy-config:/config
     secrets: [desec_token]
     # web: reaches Let's Encrypt and deSEC. internal: reaches app, matrix and mas.
-    networks: [web, internal]
+    # calls: reaches livekit, and answers call-access under the public names.
+    networks:
+      web:
+      internal:
+      calls:
+        aliases:
+          - ${COMMONS_HOSTS:-localhost}
+          - ${COMMONS_MATRIX_HOST:-matrix.localhost}
     depends_on: [app, matrix, mas]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/healthz"]
@@ -93,7 +102,7 @@ services:
       - ./deploy/synapse/homeserver.yaml:/config/homeserver.yaml:ro
       # Media and the Synapse signing key cache. Back up encrypted.
       - synapse-data:/data
-    secrets: [synapse_secrets, synapse_signing_key]
+    secrets: [synapse_secrets, synapse_signing_key, call_access]
     networks: [internal]
     depends_on: [postgres, egress]
 
@@ -273,6 +282,58 @@ services:
     networks: [internal]
     depends_on: [matrix, app]
 
+  # Passes video and sound between the people in a call; they are end-to-end encrypted.
+  # Reaches neither the databases nor the app.
+  livekit:
+    <<: *hardening
+    image: livekit/livekit-server:v1.14.1@sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c
+    mem_limit: 512m
+    command: [--key-file, /run/secrets/livekit_key]
+    ports:
+      # Media only, encrypted (DTLS-SRTP). Joining goes through Caddy.
+      - "${COMMONS_BIND:-0.0.0.0}:7881:7881/tcp"
+      - "${COMMONS_BIND:-0.0.0.0}:7882:7882/udp"
+    environment:
+      # The address phones send video to: where COMMONS_MATRIX_HOST points (`make up`).
+      NODE_IP: "${COMMONS_CALLS_IP:-127.0.0.1}"
+      # stun_servers: without one, LiveKit sends every phone to Google's.
+      LIVEKIT_CONFIG: |
+        port: 7880
+        rtc:
+          tcp_port: 7881
+          udp_port: 7882
+          use_external_ip: false
+          # Video arrives on this network only. With both, LiveKit listens on the wrong one.
+          interfaces:
+            includes: [media]
+          stun_servers: ["${COMMONS_CALLS_IP:-127.0.0.1}:7882"]
+        room:
+          auto_create: false
+        webhook:
+          api_key: commons
+          urls: ["http://call-access:8080/sfu_webhook"]
+    secrets: [livekit_key]
+    networks:
+      calls:
+      media:
+        interface_name: media
+
+  # Asks Synapse whether someone is in the chat room before they may join its call.
+  call-access:
+    <<: *hardening
+    image: ghcr.io/element-hq/lk-jwt-service:0.11.0@sha256:72fe4465669c0cd5ebd2ade5466f6d03737543b370fc9978c80088009765f037
+    mem_limit: 128m
+    environment:
+      # The same as in deploy/synapse/homeserver.yaml, to the letter.
+      LIVEKIT_URL: "wss://${COMMONS_MATRIX_HOST:-matrix.localhost}/livekit/sfu"
+      LIVEKIT_KEY_FILE: /run/secrets/livekit_key
+      LIVEKIT_HS_SERVER_NAME: "${COMMONS_HOSTS:-localhost}"
+      LIVEKIT_AS_REGISTRATION_FILE: /run/secrets/call_access
+      LIVEKIT_CS_API_URL_OVERRIDES: "${COMMONS_HOSTS:-localhost}=http://matrix:8008"
+    secrets: [livekit_key, call_access]
+    networks: [internal, calls]
+    depends_on: [matrix, livekit]
+
   egress:
     <<: *hardening
     # tinyproxy with a host allowlist (deploy/egress/allowlist.txt).
@@ -287,6 +348,12 @@ networks:
   # Backend services: no egress at all.
   internal:
     internal: true
+  # Joining a call: caddy, livekit and call-access. No egress.
+  calls:
+    internal: true
+  # Video and sound: livekit's published ports. It has to send to wherever the phones
+  # are, so it is not cut off from outside; it reaches no backend service.
+  media: {}
   # Egress proxy only: the one allowlisted way out for backend services.
   outbound: {}
 
@@ -311,6 +378,11 @@ secrets:
     file: ./secrets/matrix/mas.yaml
   postgres_password:
     file: ./secrets/matrix/postgres_password
+  # Created by scripts/call_secrets.py.
+  livekit_key:
+    file: ./secrets/matrix/livekit_key
+  call_access:
+    file: ./secrets/matrix/call_access.yaml
   # Created by scripts/commons_admin_client.py.
   mas_commons_client:
     file: ./secrets/matrix/mas-commons-client.yaml

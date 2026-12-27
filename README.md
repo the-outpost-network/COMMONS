@@ -12,7 +12,7 @@ The rules COMMONS is built to, and that changes to it should keep.
 
 - **No hosted runtime dependencies:** no hosted AI APIs, external authentication, telemetry, analytics, error reporting, CDN scripts, styles, fonts, or other third-party runtime calls. Frontend assets must be included. The runtime model configuration must set `HF_HUB_OFFLINE=1`.
 
-- **Network boundary:** only Caddy may publish host port 443. App, Matrix, bot, and model services must not publish host ports. Internal service traffic belongs on the Docker `internal: true` network. The model server must never be directly reachable from the LAN.
+- **Network boundary:** only Caddy may publish host port 443, and only LiveKit the two ports for a call's video and sound (TCP 7881, UDP 7882). App, Matrix, bot, and model services must not publish host ports. Internal service traffic belongs on the Docker `internal: true` network. The model server must never be directly reachable from the LAN.
 
 - **No public exposure:** use HTTPS on the local network and WireGuard for remote access. Do not port-forward the application to the public internet.
 
@@ -148,7 +148,7 @@ Everything operates from the single `docker-compose.yml` on one box. Docker Engi
 
 |---|---|
 
-| `caddy` | Edge proxy with TLS, the only published port (443) |
+| `caddy` | Edge proxy with TLS, port 443: the only way to the web pages and APIs |
 
 | `matrix` | Synapse homeserver, federation off |
 
@@ -162,6 +162,8 @@ Everything operates from the single `docker-compose.yml` on one box. Docker Engi
 
 | `bot` | Matrix bot `@commons`, forwards chat to the app |
 
+| `livekit` | Passes video and sound between the people in a call, ports 7881 (TCP) and 7882 (UDP) |
+| `call-access` | Element's lk-jwt-service: lets only members of a chat room into its calls |
 | `egress` | Allowlist proxy, the only way out (push to `matrix.org`, SMHI weather) |
 
 The deployment uses `commons.theoutpost.network` as the permanent Matrix server name and web hostname, plus `matrix.commons.theoutpost.network` for Synapse and `auth.commons.theoutpost.network` for MAS. The script `scripts/update_dns.sh` sets A records for these three hosts in the delegated deSEC zone `commons.theoutpost.network`. Personal developer domains should not be used as the deployment or Matrix server name.
