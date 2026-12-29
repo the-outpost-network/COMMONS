@@ -167,6 +167,7 @@ In `internal` mode, the local CA's private key (`/data/caddy/pki/authorities/loc
 - **What leaves the box:** one HTTPS request every 30 minutes to SMHI's open-data forecast API (`opendata-download-metfcst.smhi.se`, Sweden's public weather service, CC BY 4.0, no account or key). The request carries only the configured coordinates, rounded to 3 decimals (about 100 m; SMHI's grid is 2.5 km). It carries nothing about members: no cookies, no tokens, and it isn't triggered by member messages.
 - **How:** the app is on the internal network only and has no direct internet access. It reaches SMHI through the `egress` proxy, whose allowlist has exactly two hosts. The answer is size-limited (2 MB) and validated value by value; implausible entries are dropped.
 - **In chat:** the assistant's `weather` tool returns the last good forecast in memory, with SMHI as the source, and the model answers from it. If SMHI can't be reached, the last forecast is kept and the reply says how old it is.
+- **Kept:** each shortage forecast stores a daily summary of the weather with it. That is about the place, not about anyone.
 - **Configuration:** `COMMONS_WEATHER_LATITUDE`, `COMMONS_WEATHER_LONGITUDE` and `COMMONS_WEATHER_PLACE` (in `docker-compose.yml`). Unset coordinates switch it off completely. Follow-up: move these into the community configuration (`community.yaml` / admin UI).
 
 ## Chat assistant, bot and local model

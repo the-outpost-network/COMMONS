@@ -27,7 +27,9 @@ jump, while use moves smoothly. For a `stock` resource:
    comes from the residual spread (cumulative error grows with sqrt(days)).
 
 `flow` resources have no level, so they get a use forecast but no shortage.
-Every run is stored in `forecast_run` with its inputs, parameters and result.
+Every run is stored in `forecast_run` with its inputs, parameters and result, and with
+the weather and the number of people known then (app/forecast/conditions.py), which the
+model doesn't use yet.
 A shortage goes to the COMMONS room once per crossing (`flag_due`).
 """
 
@@ -36,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -50,6 +53,8 @@ from app.base import features
 from app.base.events import Event, publish
 from app.base.models import utcnow
 from app.base.textfmt import number
+from app.base.weather import Forecast
+from app.forecast import conditions
 from app.forecast.models import ForecastRun
 from app.i18n import en
 from app.resources import categories, ledger
@@ -305,7 +310,13 @@ def _iso(d: date | None) -> str | None:
     return d.isoformat() if d is not None else None
 
 
-def run(db: Session, category: ResourceCategory, now: datetime, tz: ZoneInfo) -> ForecastRun:
+def run(
+    db: Session,
+    category: ResourceCategory,
+    now: datetime,
+    tz: ZoneInfo,
+    weather: Forecast | None = None,
+) -> ForecastRun:
     """Forecast one resource, store the run and flag a new shortage. The caller commits."""
     s = series(ledger.counted_entries(db, category), category.kind, tz)
     out = forecast(category, s, now.astimezone(tz).date())
@@ -331,6 +342,9 @@ def run(db: Session, category: ResourceCategory, now: datetime, tz: ZoneInfo) ->
             "horizon_days": category.forecast_horizon_days,
             "level_now": s.level_now if s else None,
             "min_points": MIN_POINTS,
+            conditions.KEY: conditions.collect(
+                db, weather, now, tz, category.forecast_horizon_days
+            ),
         },
         result={
             "use_per_day": None if out.use_per_day is None else round(out.use_per_day, 6),
@@ -364,7 +378,12 @@ def due(db: Session, category: ResourceCategory, now: datetime) -> bool:
     return newest is not None and newest > last.created_at
 
 
-def run_due(sm: sessionmaker[Session], tz: ZoneInfo, now: datetime | None = None) -> int:
+def run_due(
+    sm: sessionmaker[Session],
+    tz: ZoneInfo,
+    now: datetime | None = None,
+    weather: Forecast | None = None,
+) -> int:
     """Forecast every active resource that needs it, one transaction each."""
     now = now or utcnow()
     with sm() as db:
@@ -376,21 +395,26 @@ def run_due(sm: sessionmaker[Session], tz: ZoneInfo, now: datetime | None = None
                 category = db.get(ResourceCategory, category_id)
                 if category is None or not category.is_active or not due(db, category, now):
                     continue
-                run(db, category, now, tz)
+                run(db, category, now, tz, weather)
                 done += 1
         except Exception:
             log.exception("forecast for resource %s failed", category_id)
     return done
 
 
-async def run_forever(sm: sessionmaker[Session], every_seconds: float, tz: ZoneInfo) -> None:
+async def run_forever(
+    sm: sessionmaker[Session],
+    every_seconds: float,
+    tz: ZoneInfo,
+    weather: Callable[[], Forecast | None] = lambda: None,
+) -> None:
     """Background loop started by the app's lifespan; one app worker, so one loop."""
     while True:
         if not await run_in_threadpool(features.is_on_now, sm, "forecast"):
             await asyncio.sleep(every_seconds)
             continue
         try:
-            await run_in_threadpool(run_due, sm, tz)
+            await run_in_threadpool(run_due, sm, tz, None, weather())
         except Exception:
             log.exception("forecasts failed")
         await asyncio.sleep(every_seconds)
