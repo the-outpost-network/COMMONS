@@ -20,7 +20,7 @@ import math
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -49,6 +49,8 @@ class Hour:
     precipitation: float  # mm/h, mean
     precipitation_probability: int  # %
     symbol: int  # SMHI weather symbol 1..27
+    start: datetime | None = None  # UTC; rain is the mean from here to `time`
+    cloud: int | None = None  # eighths of the sky, 0 clear to 8 covered
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,17 @@ def _num(value: object, low: float, high: float) -> float:
     return float(value)
 
 
+def _cloud(value: object) -> int | None:
+    try:
+        return min(int(_num(value, 0, 9)), 8)  # 9: the sky can't be seen, e.g. in fog
+    except ValueError:
+        return None
+
+
+def _utc(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
+
+
 def parse_smhi(data: object, fetched_at: datetime) -> Forecast:
     """Validate SMHI's JSON. Entries with missing or implausible values are skipped."""
     if not isinstance(data, dict) or not isinstance(data.get("timeSeries"), list):
@@ -77,7 +90,8 @@ def parse_smhi(data: object, fetched_at: datetime) -> Forecast:
     for entry in data["timeSeries"]:
         try:
             values = entry["data"]
-            time = datetime.fromisoformat(entry["time"].replace("Z", "+00:00")).astimezone(UTC)
+            time = _utc(entry["time"])
+            start = entry.get("intervalParametersStartTime")
             hours.append(
                 Hour(
                     time=time,
@@ -89,6 +103,8 @@ def parse_smhi(data: object, fetched_at: datetime) -> Forecast:
                         _num(values["probability_of_precipitation"], -10, 100)
                     ),
                     symbol=int(_num(values["symbol_code"], 1, 27)),
+                    start=_utc(start) if start else None,
+                    cloud=_cloud(values.get("cloud_area_fraction")),
                 )
             )
         except (KeyError, TypeError, ValueError, AttributeError):
@@ -97,6 +113,46 @@ def parse_smhi(data: object, fetched_at: datetime) -> Forecast:
         raise WeatherError("no usable forecast entries")
     hours.sort(key=lambda h: h.time)
     return Forecast(fetched_at=fetched_at, hours=tuple(hours))
+
+
+def by_day(forecast: Forecast, tz: ZoneInfo) -> dict[date, dict[str, float | None]]:
+    """The forecast summed up per local day, only for days it covers from start to end.
+
+    `low`, `high` and `mean` in °C, `rain` in mm (snow as water), `wind` in m/s
+    (mean), `cloud` in % (SMHI sends no hours of sun). Later days come in steps
+    of up to 12 hours; a step across midnight counts for both days, by its hours in each.
+    """
+    parts: dict[date, list[tuple[float, Hour]]] = {}
+    for h in forecast.hours:
+        begin = h.start
+        while begin is not None and begin < h.time:
+            day = begin.astimezone(tz).date()
+            midnight = datetime.combine(day + timedelta(days=1), datetime.min.time(), tz)
+            until = min(h.time, midnight.astimezone(UTC))
+            parts.setdefault(day, []).append(((until - begin) / timedelta(hours=1), h))
+            begin = until
+    days = {}
+    for day, covered in parts.items():
+        first, after = (
+            datetime.combine(d, datetime.min.time(), tz).astimezone(UTC)
+            for d in (day, day + timedelta(days=1))
+        )
+        length = (after - first) / timedelta(hours=1)  # 23 or 25 when the clocks change
+        if abs(sum(hours for hours, _ in covered) - length) > 0.01:
+            continue
+        temperatures = [h.temperature for _, h in covered]
+        clouds = [(hours, h.cloud) for hours, h in covered if h.cloud is not None]
+        days[day] = {
+            "low": min(temperatures),
+            "high": max(temperatures),
+            "mean": round(sum(hours * h.temperature for hours, h in covered) / length, 1),
+            "rain": round(sum(hours * h.precipitation for hours, h in covered), 1),
+            "wind": round(sum(hours * h.wind for hours, h in covered) / length, 1),
+            "cloud": round(sum(hours * c for hours, c in clouds) / length / 8 * 100)
+            if len(clouds) == len(covered)
+            else None,
+        }
+    return days
 
 
 class WeatherService:
@@ -112,6 +168,7 @@ class WeatherService:
         self._http = http
         self._now = now or (lambda: datetime.now(UTC))
         self.forecast: Forecast | None = None
+        self.tried = asyncio.Event()  # set after the first attempt, good or bad
 
     @property
     def enabled(self) -> bool:
@@ -146,6 +203,7 @@ class WeatherService:
         interval = max(self._s.weather_refresh_minutes, 5) * 60
         while True:
             await self.refresh()
+            self.tried.set()
             await asyncio.sleep(interval)
 
 

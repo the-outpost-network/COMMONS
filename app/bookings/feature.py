@@ -15,6 +15,7 @@ from app.bookings import (
     admin_places,
     arrivals,
     booking_page,
+    bookings,
     chat,
     messages,
     permissions,
@@ -59,5 +60,6 @@ FEATURE = Feature(
         "messages": messages.MESSAGES | arrivals.MESSAGES,
         "calendar": who_is_here.CALENDAR,
         "board_sections": who_is_here.board_section,
+        "people_per_night": bookings.known_people,
     },
 )

@@ -252,6 +252,16 @@ def people_per_night(db: Session, first: date, last: date) -> dict[date, int]:
     return nights
 
 
+def known_people(db: Session, first: date, last: date) -> dict[date, int] | None:
+    """`people_per_night` for other features; None while no stay was ever confirmed.
+
+    Before the community uses bookings, "nobody" would be wrong: it isn't known.
+    """
+    if db.scalar(select(Booking.id).where(Booking.confirmed_at.is_not(None)).limit(1)) is None:
+        return None
+    return people_per_night(db, first, last)
+
+
 # --- checks ------------------------------------------------------------------------
 
 
