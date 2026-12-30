@@ -32,6 +32,7 @@ from tests.test_security_headers import EXPECTED_CSP
 from app.base import members
 from app.base.models import ConfigKV, DecisionLog, Invite, utcnow
 from app.bookings import bookings, checklists, places
+from app.events import events
 from app.rentals import rentables
 from app.rentals import rentals as calendar
 from app.rentals.models import Rental
@@ -186,6 +187,15 @@ MATRIX: dict[tuple[str, str], tuple] = {
     ("POST", "/tasks/{task_id}/cancel"):          (401, 403, OK,  OK,  401),
     # Only who marked it done, that day; this one isn't done.
     ("POST", "/tasks/{task_id}/reopen"):          (401, 403, 403, 403, 401),
+    # Events: anyone signed in sees and creates them. The one here has another host, so
+    # only the board and admins may change it, and everyone is invited.
+    ("GET", "/events"):                           (401, OK,  OK,  OK,  401),
+    ("GET", "/events/new"):                       (401, OK,  OK,  OK,  401),
+    ("POST", "/events"):                          (401, OK,  OK,  OK,  401),
+    ("GET", "/events/{event_id}"):                (401, OK,  OK,  OK,  401),
+    ("POST", "/events/{event_id}"):               (401, 403, OK,  OK,  401),
+    ("POST", "/events/{event_id}/cancel"):        (401, 403, OK,  OK,  401),
+    ("POST", "/events/{event_id}/answer"):        (401, OK,  OK,  OK,  401),
     ("POST", "/internal/vote-messages"):          (401, 401, 401, 401, OK),
     ("POST", "/internal/votes"):                  (401, 401, 401, 401, OK),
     ("POST", "/internal/notifications/{notification_id}/delivered"): (401, 401, 401, 401, OK),
@@ -233,6 +243,10 @@ FORMS: dict[str, dict] = {
     "/calendar/rentals/{rental_id}/cancel": {"reason": "matrix test"},
     "/tasks": {"title": "Sweep the barn"},
     "/tasks/{task_id}": {"title": "Sweep the barn twice"},
+    "/events": {"title": "Film night", "start": "2031-01-15T20:00", "space": "1"},
+    "/events/{event_id}": {"title": "Changed", "start": "2031-01-15T20:00", "space": "1"},
+    "/events/{event_id}/cancel": {"reason": "matrix test"},
+    "/events/{event_id}/answer": {"answer": "yes"},
 }  # fmt: skip
 
 ROLES = {"member": (), "board": ("board",), "admin": ("admin",)}
@@ -309,6 +323,9 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
     )
     task = tasks.create(db, creator, tasks.TaskSpec(title="Collect firewood"))
     tasks.take(db, creator, task)
+    event = events.create(
+        db, creator, events.EventSpec("Dinner", utcnow() + timedelta(days=2), space_id=meadow.id)
+    )
     db.commit()
     thing_before = rentables.values(thing)
     places_before = (places.space_values(meadow), places.bed_values(bed), places.tent_values(tent))
@@ -337,6 +354,7 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
         booking_id=booking.id,
         point_id=point.id,
         task_id=task.id,
+        event_id=event.id,
         token="A" * 43,
         code="AAAA-BBBB-CCCC-DDDD-EEEE",
     )
@@ -392,6 +410,8 @@ def test_authorization(client, fake_matrix, db, log_signer, method, path, caller
     assert after == places_before
     assert len(places.spaces(db)) == 1
     assert len(places.community_tents(db)) == 1
+    db.refresh(event)
+    assert (event.title, event.cancelled_at, len(event.answers)) == ("Dinner", None, 1)
     db.refresh(rental)
     assert (rental.starts_at, rental.ends_at, rental.note, rental.cancelled_at) == (rental_before)
     assert db.scalar(select(func.count()).select_from(Rental)) == 1

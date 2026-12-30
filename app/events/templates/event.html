@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% from "_event_line.html" import answer_buttons with context %}
+{% block content %}
+  {% set e = line.event %}
+  <section class="page-head"><div><h1 class="page-title">{{ e.title }}</h1></div>
+    <a class="back" href="/events">{{ en.EVENT_BACK }}</a></section>
+  {% if problem %}<div class="alert-box" role="alert"><span aria-hidden="true">!</span><span>{{ problem }}</span></div>{% endif %}
+  {% if e.is_cancelled %}<div class="alert-box"><span aria-hidden="true">!</span><span>{{ en.EVENT_CANCELLED_BY.format(who=cancelled_by, reason=e.cancel_reason) }}</span></div>{% endif %}
+  <section class="card" aria-label="{{ e.title }}">
+    <p><b>{{ line.when }}</b>{% if e.space %} · {{ e.space.name }}{% endif %}{% if e.call_link %} · <a href="{{ e.call_link }}" rel="noopener noreferrer" target="_blank">{{ en.EVENT_JOIN_CALL }}</a>{% endif %}</p>
+    <p class="small muted">{{ en.EVENTS_HOST.format(who=line.host) }} · {{ invited }}</p>
+    {% if e.agenda %}<p class="agenda">{{ e.agenda }}</p>{% endif %}
+    {% if line.can_answer %}
+    <form class="answer-form" method="post" action="/events/{{ e.id }}/answer">
+      <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+      <b id="h-answer">{{ en.EVENT_ARE_YOU_COMING }}</b>
+      {% if e.guests_allowed or (line.mine and line.mine.guests) %}
+      <span class="guests-row"><label class="small" for="f-guests">{{ en.EVENT_GUESTS }}</label>
+      <input class="inp guests" id="f-guests" name="guests" type="number" min="0" inputmode="numeric" value="{{ line.mine.guests if line.mine else 0 }}"></span>
+      {% endif %}
+      {{ answer_buttons(line) }}
+    </form>
+    {% elif not e.is_cancelled and not over %}
+    <p class="small muted">{{ en.EVENT_NOT_INVITED if not_invited else en.EVENT_HAS_STARTED }}</p>
+    {% endif %}
+  </section>
+  <section class="card" aria-labelledby="h-who">
+    <div class="sect-h"><h2 id="h-who">{{ en.EVENT_WHO_WANTED if e.is_cancelled else en.EVENT_WHO }}</h2>{% if not e.is_cancelled %}<span class="muted small">{{ line.coming }}</span>{% endif %}</div>
+    {% for heading, names in answered %}
+    <p><b>{{ heading }}</b> {{ names|join(", ") }}</p>
+    {% else %}<span class="empty">{{ en.EVENT_NOBODY_ANSWERED }}</span>{% endfor %}
+  </section>
+  {% if may_change %}
+  <section class="card" aria-label="{{ en.EVENT_CHANGE_TITLE }}">
+    <details class="more" {{ 'open' if changing }}>
+      <summary>{{ en.EVENT_CHANGE_TITLE }}</summary>
+      <form class="form" method="post" action="/events/{{ e.id }}" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+        {% include "_event_fields.html" %}
+        <p class="hint">{{ en.EVENT_CHANGE_TELLS }}</p>
+        <div class="actions"><button class="btn" type="submit">{{ en.EVENT_SAVE }}</button></div>
+      </form>
+    </details>
+    <details class="more">
+      <summary>{{ en.EVENT_CANCEL }}</summary>
+      <form class="form" method="post" action="/events/{{ e.id }}/cancel">
+        <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+        <div class="field">
+          <label for="f-reason">{{ en.EVENT_FIELD_REASON }}</label>
+          <input class="inp" id="f-reason" name="reason" maxlength="200" required autocomplete="off">
+          <span class="hint">{{ en.EVENT_FIELD_REASON_HINT }}</span>
+        </div>
+        <div class="actions"><button class="btn danger" type="submit">{{ en.EVENT_CANCEL }}</button></div>
+      </form>
+    </details>
+  </section>
+  {% endif %}
+{% endblock %}

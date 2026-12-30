@@ -1,0 +1,10 @@
+{% from "_event_line.html" import event_line with context %}
+{% set s = section.data %}
+<section class="stack-4" id="events" aria-labelledby="h-board-events">
+  <div class="sect-h"><h2 id="h-board-events">{{ en.EVENTS_BOARD_TITLE }}</h2>
+    <a class="small" href="/events">{{ en.EVENTS_BOARD_MORE.format(n=s.more) if s.more else en.EVENT_BACK }}</a></div>
+  <section class="card tight">
+    {% if s.next %}<ul class="task-list">{{ event_line(s.next, "board") }}</ul>
+    {% else %}<span class="empty">{{ en.EVENTS_AHEAD_NONE }}</span>{% endif %}
+  </section>
+</section>

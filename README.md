@@ -340,6 +340,32 @@ These are rights of the roles (`create_tasks`, `take_tasks`: members, board and 
 
 Everyone a change affects hears of it, but nobody of what they did themselves, and after these reminders COMMONS says nothing more. A reminder is checked again when it goes out: a task finished, cancelled, handed on or moved in the meantime sends none, and a moved task is reminded for its new date. The person answers in the same chat: "done" finishes it, "I can't" hands it back. Whoever has a task can't move its due date; if they need longer, they hand it back or ask whoever created it.
 
+## Events
+
+An **event** (`app/events/`) is a meeting or a gathering: a title, a start, an end, a place, a host and an agenda. The place is one of the community's spaces, the link to a call, or both. Only the title, the start and the place are needed; an event can last several days, and one without an end counts until its day is over. The rules are in `app/events/events.py`, with the same checks for every page:
+
+| | Any member | The host | Board and admin |
+|---|---|---|---|
+| Create an event | yes | | yes |
+| Answer yes, maybe or no | if invited | yes | if invited |
+| Change or cancel it | no | yes | any |
+
+These are rights of the roles (`create_events`, `answer_events`: members, board and admins; `manage_events`: board and admins), so an admin can change them. All members are invited unless the host narrows it to a role, to some people, or both; everyone still sees the event. Whoever has answered stays invited.
+
+Each member has one current answer (`event_answer`), which they can change until the event starts. With a yes they can bring guests from outside, as a number, unless the event is without guests. The host starts with a yes. An event can have a number of places, which counts the host and all guests: a yes that would go over it is refused, and there is no waiting list. The event's row is locked while someone answers, so of two people answering at the same moment only one gets the last place. Changing an event keeps the answers. An event is cancelled with a reason, never deleted. Creating, changing, cancelling and answering each publish an event on the bus once committed. The events a member hosts, was invited to by name or answered are in their data export.
+
+**Events on the web** (`/events`, **Events** in the menu, `app/events/event_page.py`): what is coming first, then what is over. Each line shows the time, the place, the host, how many people come and the member's own answer, with **Yes**, **Maybe** and **No** one tap away; that tap keeps the number of guests given before. **New event** asks for the title, start and place; who is invited, guests and places are behind **More**. The page of one event shows the agenda and who answered what, takes the number of guests, and lets the host, the board and admins change or cancel it. The board (`/`) shows the next event with the member's answer. Every action is a form that posts and redirects, so the pages work without JavaScript.
+
+**Event messages** (`app/events/messages.py`), through Notifications, so quiet hours and each member's choices apply:
+
+| When | Who is told |
+|---|---|
+| The time or the place changed | everyone who answered, with the old and the new |
+| Something else changed | the host, if someone else changed it |
+| It is cancelled | everyone who said yes or maybe, and the host, with the reason |
+
+Nobody is told of what they did themselves. A new event is not announced yet, and nobody is reminded of one.
+
 ## Forecasts
 
 `app/forecast/forecast.py` forecasts each active resource with a small classical model in numpy, no language model: exponential smoothing with a damped trend (Gardner and McKenzie; Holt's linear method when the damping is off, simple exponential smoothing for short series). It was among the most accurate methods in the M3 forecasting competition and runs in milliseconds. What it forecasts is daily use, not the level: use is a logged `use`, or the drop between a reading and the level before it, spread over the days in between (a reading above the previous level is an unlogged refill, not negative use). The series is the full days between the first and the latest log; with fewer than 4 it refuses and says why. The smoothing parameters come from a small grid search on one-step-ahead errors. For a `stock` resource with a warning level, the level is projected forward from the latest log, and the forecast gives the day it likely drops below that level with an 80 % range; `flow` resources get expected use per day. Every run is stored in `forecast_run` with its data basis (days, entries, period), parameters and result. It also keeps the weather and the number of people as known then: SMHI's forecast for each whole day (lowest, highest and mean temperature, rain, wind, cloud cover) and how many people the bookings have per night, from last night to the end of the forecast; only the number, never who. The model doesn't use these yet. They can't be collected later, so old runs must not be cleaned up. `past_days` in `app/forecast/conditions.py` gives them back per day; other code doesn't read them from the runs. Weather is SMHI's forecast for that day, usually from the day before, not a measurement. The app reruns a forecast when new logs arrive (checked every 15 minutes, `COMMONS_FORECAST_CHECK_SECONDS`) and at least daily. A new likely shortage goes to the COMMONS room once, as an alert, and again only after the forecast cleared or the date moved more than 2 days earlier. Members see the forecast when they ask the bot about levels.

@@ -110,9 +110,11 @@ def test_the_built_in_roles_start_with_what_they_could_do_before(file_db):
     rights = {r.slug: {p.permission for p in r.permissions} for r in file_db.query(Role)}
     assert rights["member"] == {
         "log", "rent", "propose", "vote", "book", "create_tasks", "take_tasks",
+        "create_events", "answer_events",
     }  # fmt: skip
     assert rights["board"] == rights["member"] | {
         "cancel_votes", "confirm_bookings", "book_for_others", "assign_tasks", "manage_tasks",
+        "manage_events",
     }  # fmt: skip
     assert rights["visitor"] == {"log", "rent", "book"}
     assert rights["admin"] > rights["board"]

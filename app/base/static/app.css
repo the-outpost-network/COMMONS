@@ -93,6 +93,14 @@ nav.tabs a { display: flex; align-items: center; min-height: var(--tap); text-de
 nav.tabs a:hover { color: var(--c-ink); background: color-mix(in srgb, var(--c-accent) 30%, transparent); }
 nav.tabs a.on { color: var(--c-ink); font-weight: 600; background: var(--c-accent); }
 
+/* Small laptops and tablets held sideways: the tabs move together, and scroll rather
+   than run under the account circle. */
+@media (min-width: 821px) and (max-width: 1100px) {
+  header.top { column-gap: var(--s-4); }
+  nav.tabs { gap: 0; overflow-x: auto; scrollbar-width: none; }
+  nav.tabs a { flex: none; padding: 0 10px; }
+}
+
 /* Account menu: <details>, so it works without JavaScript. */
 .acct-wrap { position: relative; align-self: center; }
 .acct { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: center; width: var(--tap); height: var(--tap); border-radius: var(--r-pill); }
@@ -187,6 +195,12 @@ a.back::before { content: "←"; margin-right: 6px; text-decoration: none; displ
 .task-what { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .task-line.done .task-what b { color: var(--c-ink-muted); }
 .overdue-tag { background: var(--c-alert-soft); border: 1px solid var(--c-alert); align-self: flex-start; }
+.answers { display: flex; gap: var(--s-1); }
+.answers .btn.on { background: var(--c-brand-soft); border-color: var(--c-brand); color: var(--c-brand-ink); font-weight: 600; }
+.answer-form { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-3); align-items: center; }
+.guests-row { display: inline-flex; gap: var(--s-2); align-items: center; }
+.inp.guests { width: 76px; }
+.agenda { white-space: pre-line; overflow-wrap: anywhere; }
 .who-stays p { margin: 0 0 var(--s-2); }
 .row { display: flex; flex-wrap: wrap; gap: var(--s-4); align-items: stretch; }
 

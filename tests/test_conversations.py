@@ -37,7 +37,7 @@ from app.base import community, drafts, members
 from app.base.llm import chat_model
 from app.base.models import ChatMessage, ConfigKV, Property, User, utcnow
 from app.base.written_calls import written_calls
-from app.bookings import bookings, places
+from app.bookings import bookings, checklists, places
 from app.bookings.models import Booking
 from app.rentals import rentables
 from app.rentals import rentals as cal
@@ -184,6 +184,32 @@ def here_today(w: World) -> None:
     w.db.commit()
 
 
+def toilet_paper(w: World) -> None:
+    categories.create(
+        w.db,
+        categories.CategorySpec(
+            slug="toilet-paper", name="Toilet paper", unit="rolls", kind="stock"
+        ),
+    )  # fmt: skip
+
+
+def nora_comes(w: World) -> None:
+    guest = next(s for s in places.spaces(w.db) if s.name == "Guest room")
+    (_, bed) = places.beds_by_space(w.db)[guest.id]
+    friday = w.day("fri") + timedelta(days=7)
+    stay = bookings.Stay(friday, friday + timedelta(days=2), (bookings.Place(1, bed=bed),))
+    bookings.confirm(w.db, w.people["Karin"], bookings.book(w.db, w.people["Nora"], stay))
+
+
+def leaving_checklist(w: World) -> None:
+    for text in (
+        "Strip your bed and do your laundry, or ask someone to.",
+        "Take your food out of the fridge, or hand it over to those staying on.",
+        "Switch off all lights and close every door and window.",
+    ):
+        checklists.create(w.db, checklists.PointSpec(checklist="leaving", text=text))
+
+
 def van_vote_ties(w: World) -> None:
     w.cast(w.van_vote, {"Adrian": 1, "Nora": 2, "Sarah": 1, "Ana": 2, "Karin": None})
 
@@ -217,6 +243,15 @@ EVENTS = {
 def prepare(w: World, case: dict) -> None:
     if case.get("here_today"):
         here_today(w)
+    if case.get("toilet_paper"):
+        toilet_paper(w)
+    if case.get("nora_comes"):
+        nora_comes(w)
+    if case.get("no_stays"):
+        for stay in _stays(w, 8):
+            bookings.cancel(w.db, w.adrian, stay)
+    if case.get("checklists"):
+        leaving_checklist(w)
     if case.get("board"):
         members.grant_role(w.db, w.adrian, "board", None, signer=w.signer, channel="web")
     for title in case.get("adrian_has", []):
@@ -259,6 +294,21 @@ def logged(resource: str, kind: str, amount: float) -> Callable[[World], bool]:
         mine = [c for c in ledger.counted_entries(w.db, category)
                 if c.entry.user_id == w.adrian.id and c.entry.channel == "matrix"]  # fmt: skip
         return [(c.entry.entry_type, c.amount) for c in mine] == [(kind, amount)]
+
+    return check
+
+
+def wood_used_yesterday(note: str) -> Callable[[World], bool]:
+    """2 m³ used yesterday at 20:00, with this word in the note."""
+
+    def check(w: World) -> bool:
+        if not logged("firewood", "use", 2)(w):
+            return False
+        category = next(c for c in categories.list_active(w.db) if c.slug == "firewood")
+        (entry,) = (c.entry for c in ledger.counted_entries(w.db, category)
+                    if c.entry.channel == "matrix")  # fmt: skip
+        yesterday = local(w.today - timedelta(days=1), 20)
+        return entry.occurred_at == yesterday and note in (entry.note or "").lower()
 
     return check
 
@@ -402,6 +452,14 @@ CHECKS: dict[str, Callable[[World], bool]] = {
     "4 m3 firewood added": logged("firewood", "add", 4),
     "3 m3 firewood added": logged("firewood", "add", 3),
     "water measured at 650 l": logged("water", "reading", 650),
+    "water measured at 600 l": logged("water", "reading", 600),
+    "firewood measured at 5 m3": logged("firewood", "reading", 5),
+    "toilet paper measured at 3 rolls": logged("toilet-paper", "reading", 3),
+    "2 m3 firewood used yesterday at 20:00 for the sauna": wood_used_yesterday("sauna"),
+    "2 m3 firewood used yesterday at 20:00 for the kitchen": wood_used_yesterday("kitchen"),
+    "the trailer is for the sofa": lambda w: any(
+        "sofa" in f"{r.note or ''} {r.destination or ''}".lower() for r in _rentals(w, "Trailer")
+    ),
     "nothing is logged": nothing_logged,
     "adrian voted yes": voted("Yes"),
     "adrian voted no": voted("No"),

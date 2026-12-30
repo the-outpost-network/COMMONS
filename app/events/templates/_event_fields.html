@@ -1,0 +1,63 @@
+{% macro err(name) %}{% if errors.get(name) %}<span class="err" id="e-{{ name }}" role="alert">{{ errors[name] }}</span>{% endif %}{% endmacro %}
+{% macro aria(name) %}{% if errors.get(name) %}aria-invalid="true" aria-describedby="e-{{ name }}"{% endif %}{% endmacro %}
+{% macro hint(name, text) %}{{ err(name) }}{% if not errors.get(name) %}<span class="hint">{{ text }}</span>{% endif %}{% endmacro %}
+<div class="form-grid">
+  <label for="f-title">{{ en.EVENT_FIELD_TITLE }}</label>
+  <div class="field">
+    <input class="inp {{ 'bad' if errors.get('title') }}" id="f-title" name="title" value="{{ form.title }}" maxlength="120" required autocomplete="off" {{ aria("title") }}>
+    {{ hint("title", en.EVENT_FIELD_TITLE_HINT) }}
+  </div>
+  <label for="f-start">{{ en.EVENT_FIELD_START }}</label>
+  <div class="field">
+    <input class="inp {{ 'bad' if errors.get('start') }}" id="f-start" name="start" type="datetime-local" value="{{ form.start }}" required {{ aria("start") }}>
+    {{ err("start") }}
+  </div>
+  <label for="f-end">{{ en.EVENT_FIELD_END }}</label>
+  <div class="field">
+    <input class="inp {{ 'bad' if errors.get('end') }}" id="f-end" name="end" type="datetime-local" value="{{ form.end }}" {{ aria("end") }}>
+    {{ hint("end", en.EVENT_FIELD_END_HINT) }}
+  </div>
+  <label for="f-space">{{ en.EVENT_FIELD_SPACE }}</label>
+  <div class="field">
+    <select class="inp {{ 'bad' if errors.get('space') }}" id="f-space" name="space" {{ aria("space") }}>
+      <option value="">{{ en.EVENT_FIELD_NO_SPACE }}</option>
+      {% for s in spaces %}<option value="{{ s.id }}" {{ 'selected' if form.space == s.id|string }}>{{ s.name }}</option>{% endfor %}
+    </select>
+    {{ err("space") }}
+  </div>
+  <label for="f-call_link">{{ en.EVENT_FIELD_LINK }}</label>
+  <div class="field">
+    <input class="inp {{ 'bad' if errors.get('call_link') }}" id="f-call_link" name="call_link" type="url" value="{{ form.call_link }}" maxlength="500" autocomplete="off" {{ aria("call_link") }}>
+    {{ hint("call_link", en.EVENT_FIELD_LINK_HINT) }}
+  </div>
+  <label for="f-agenda">{{ en.EVENT_FIELD_AGENDA }}</label>
+  <div class="field">
+    <textarea class="inp" id="f-agenda" name="agenda" rows="4" maxlength="2000">{{ form.agenda }}</textarea>
+    <span class="hint">{{ en.EVENT_FIELD_OPTIONAL }}</span>
+  </div>
+</div>
+<details class="more" {{ 'open' if form.uses_more or errors.get('max_people') or errors.get('invites') }}>
+  <summary>{{ en.EVENT_MORE }}</summary>
+  <div class="form-grid">
+    <span class="lab" id="l-invited">{{ en.EVENT_FIELD_INVITED }}</span>
+    <div class="field" role="group" aria-labelledby="l-invited">
+      <span class="hint">{{ en.EVENT_FIELD_INVITED_HINT }}</span>
+      <div class="choices">
+        {% for r in roles %}<label><input type="checkbox" name="role" value="{{ r.id }}" {{ 'checked' if r.id|string in form.roles }}> {{ en.EVENT_FIELD_ROLE.format(role=r.name) }}</label>{% endfor %}
+      </div>
+      <div class="choices">
+        {% for p in people %}<label><input type="checkbox" name="person" value="{{ p.id }}" {{ 'checked' if p.id|string in form.people }}> {{ who(p) }}</label>{% endfor %}
+      </div>
+      {{ err("invites") }}
+    </div>
+    <span class="lab">{{ en.EVENT_FIELD_GUESTS }}</span>
+    <div class="field"><div class="choices">
+      <label><input type="checkbox" name="guests_allowed" value="yes" {{ 'checked' if form.guests_allowed }}> {{ en.EVENT_FIELD_GUESTS_YES }}</label>
+    </div></div>
+    <label for="f-max_people">{{ en.EVENT_FIELD_PLACES }}</label>
+    <div class="field">
+      <input class="inp short {{ 'bad' if errors.get('max_people') }}" id="f-max_people" name="max_people" inputmode="numeric" value="{{ form.max_people }}" autocomplete="off" {{ aria("max_people") }}>
+      {{ hint("max_people", en.EVENT_FIELD_PLACES_HINT) }}
+    </div>
+  </div>
+</details>

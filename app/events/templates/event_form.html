@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block content %}
+  <section class="page-head"><div><h1 class="page-title">{{ en.EVENTS_NEW }}</h1></div>
+    <a class="back" href="/events">{{ en.EVENT_BACK }}</a></section>
+  <section class="card" aria-label="{{ en.EVENTS_NEW }}">
+    <form class="form" method="post" action="/events" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+      {% include "_event_fields.html" %}
+      <div class="actions"><button class="btn" type="submit">{{ en.EVENT_CREATE }}</button></div>
+    </form>
+  </section>
+{% endblock %}
