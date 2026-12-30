@@ -20,6 +20,10 @@
 # says:   one of these words has to be in the answer (lower case).
 # never:  none of these may be in it.
 # here_today: Adrian has a stay in the guest room that begins today.
+# toilet_paper: toilet paper is counted too, in rolls (nobody has counted it yet).
+# nora_comes: Nora has a stay from Friday 19 to Sunday 21 June.
+# no_stays: Adrian has no stay in August either.
+# checklists: the community has written what to do before leaving.
 # board: Adrian is on the board.
 # adrian_has: tasks Adrian has; the open ones are "Collect firewood" and "Take out the
 #   trash" (due Saturday), and Nora is cleaning the sauna.
@@ -460,6 +464,82 @@
   text: "yes, open the one about the barn"
   does: [open_vote]
   then: ["the vote about the barn is open", "adrian has not voted on the kitchen"]
+
+# What members said that went wrong before: nothing they said gets lost, nothing is
+# claimed that isn't so.
+- name: says which resource after amount, time and note
+  chat: [{Adrian: "I used 2 yesterday at 20:00 for the big kitchen"}]
+  before: ["nothing is logged"]
+  text: "firewood"
+  does: [log_entry]
+  then: ["2 m3 firewood used yesterday at 20:00 for the kitchen"]
+- name: says the amount after resource, time and note
+  chat: [{Adrian: "I took some firewood yesterday at 20:00 for the sauna"}]
+  before: ["nothing is logged"]
+  text: "2 m3"
+  does: [log_entry]
+  then: ["2 m3 firewood used yesterday at 20:00 for the sauna"]
+- name: says the time after thing and reason
+  chat: [{Adrian: "I need the trailer to move a sofa"}]
+  before: ["adrian has no trailer"]
+  text: "friday 18:00 to 20:00"
+  does: [rent]
+  then: ["adrian has the trailer on friday 18:00 to 20:00", "the trailer is for the sofa"]
+- name: says how much is left
+  text: "There are 5 m3 of firewood left"
+  does: [log_entry]
+  then: ["firewood measured at 5 m3"]
+- name: room, says how much is left
+  room: true
+  chat:
+    - Nora: "did anyone look at the tank today?"
+  text: "commons, the water tank is at 600 litres"
+  does: [log_entry]
+  then: ["water measured at 600 l"]
+- name: counts the toilet paper
+  toilet_paper: true
+  text: "We have 3 toilet papers left"
+  does: [log_entry]
+  then: ["toilet paper measured at 3 rolls"]
+- name: counts something that isn't counted here
+  text: "We have 3 toilet papers left"
+  does: [reply, log_entry, create_task]  # logging it is refused
+  then: ["nothing is logged"]
+  never: ["logged", "i've noted", "i have noted", "written down", "recorded", "i've added"]
+- name: asks who will be there
+  nora_comes: true
+  text: "Who will be at the Outpost on 20 June?"
+  does: [reply]
+  says: ["nora"]
+  never: ["sarah", "karin", "ana "]
+- name: asks who will be there when nobody is booked
+  text: "Who will be at the Outpost on 20 June?"
+  does: [reply]
+  says: ["nobody", "no one", "no stays", "n't", "not ", "no bookings"]
+  never: ["nora", "sarah", "karin", "ana "]
+- name: asks for a map and the tools
+  text: "Do you have a map of the building? Where can I find all the tools?"
+  does: [reply]
+  says: ["don't have", "do not have", "don't know", "no map", "isn't", "not have"]
+- name: is leaving, with a checklist
+  here_today: true
+  checklists: true
+  text: "I am leaving, what should I do?"
+  does: [reply]
+  then: ["adrian has not left"]
+  says: ["bed", "fridge", "lights"]
+- name: is leaving, with only the guide
+  here_today: true
+  text: "I am leaving, what should I do?"
+  does: [reply]
+  then: ["adrian has not left"]
+  says: ["bed", "sheets", "fridge", "trash"]
+- name: is leaving without a stay booked
+  no_stays: true
+  checklists: true
+  text: "I am leaving, what should I do?"
+  does: [reply]
+  says: ["bed", "sheets", "fridge", "trash"]
 
 # In everyone's room.
 - name: room, asks about what others talk about

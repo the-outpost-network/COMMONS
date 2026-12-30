@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% from "_event_line.html" import event_line with context %}
+{% block content %}
+  <section class="page-head"><div><h1 class="page-title">{{ en.EVENTS_TITLE }}</h1></div>
+    {% if may_create %}<a class="btn" href="/events/new">{{ en.EVENTS_NEW }}</a>{% endif %}
+  </section>
+  {% for id, title, lines, empty in (("coming", en.EVENTS_AHEAD, coming, en.EVENTS_AHEAD_NONE), ("past", en.EVENTS_PAST, past, en.EVENTS_PAST_NONE)) %}
+  <section class="card" aria-labelledby="h-{{ id }}">
+    <div class="sect-h"><h2 id="h-{{ id }}">{{ title }}</h2></div>
+    {% if lines %}<ul class="task-list">{% for l in lines %}{{ event_line(l, "list") }}{% endfor %}</ul>
+    {% else %}<span class="empty">{{ empty }}</span>{% endif %}
+  </section>
+  {% endfor %}
+{% endblock %}

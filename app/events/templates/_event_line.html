@@ -1,0 +1,26 @@
+{# Yes, Maybe and No as one row of buttons; the member's own answer is marked. #}
+{% macro answer_buttons(l) %}
+<div class="answers" role="group" aria-label="{{ en.EVENT_ANSWER_LABEL.format(title=l.event.title) }}">
+  {% for value, label in en.EVENT_ANSWERS.items() %}
+  <button class="btn sm secondary {{ 'on' if l.mine and l.mine.answer == value }}" type="submit" name="answer" value="{{ value }}" aria-pressed="{{ 'true' if l.mine and l.mine.answer == value else 'false' }}">{{ label }}</button>
+  {% endfor %}
+</div>
+{% endmacro %}
+{# One event as a line: title, time, place, host, how many come, the member's answer. #}
+{% macro event_line(l, back) %}
+<li class="task-line" id="event-{{ l.event.id }}">
+  <div class="task-what">
+    <a href="/events/{{ l.event.id }}"><b>{{ l.event.title }}</b></a>
+    <span class="small">{{ l.when }} · {{ l.place }}</span>
+    <span class="small muted">{{ en.EVENTS_HOST.format(who=l.host) }}{% if not l.event.is_cancelled %} · {{ l.coming }}{% endif %}{% if l.mine and not l.can_answer %} · {{ en.EVENTS_YOU_SAID.format(answer=en.EVENT_ANSWERS[l.mine.answer]) }}{% endif %}{% if l.mine and l.mine.guests %} · {{ en.EVENTS_YOU_BRING.format(n=l.mine.guests) }}{% endif %}</span>
+    {% if l.event.is_cancelled %}<span class="tag overdue-tag">{{ en.EVENTS_CANCELLED }}</span>{% endif %}
+  </div>
+  {% if l.can_answer %}
+  <form method="post" action="/events/{{ l.event.id }}/answer">
+    <input type="hidden" name="csrf_token" value="{{ current.csrf_token }}">
+    <input type="hidden" name="back" value="{{ back }}">
+    {{ answer_buttons(l) }}
+  </form>
+  {% endif %}
+</li>
+{% endmacro %}
