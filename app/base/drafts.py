@@ -6,18 +6,26 @@ the second tool does it, and only with a draft from an earlier message. So the m
 has always seen what is done, and said something after seeing it, whatever the model
 makes of a message.
 
+COMMONS also writes by itself: a vote opens, a stay begins. A "yes" after that may be
+the answer to the newer message. So when COMMONS has written since the draft, the second
+tool does it only if the member's message, or the one it replies to, names what the
+draft is about. Otherwise nothing happens yet, and COMMONS asks whether that is meant.
+
 A member has at most one draft of each kind. It goes once it is used, replaced, or a
 day old, since a draft holds the member's own words.
 """
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.base import chat_memory
+from app.base.chat_parts import Turn
 from app.base.models import ChatDraft, User
 
 KEPT = timedelta(days=1)
@@ -51,6 +59,25 @@ def from_earlier_message(draft: ChatDraft, now: datetime) -> bool:
     """Whether the draft was written before the message that came in at `now`: the
     member has seen it, and written since."""
     return draft.created_at < now
+
+
+def may_mean_something_else(db: Session, turn: Turn, draft: ChatDraft, about: str) -> bool:
+    """Whether the member's yes may be to something COMMONS wrote after the draft.
+
+    `about`: what the draft is about, in words. If so the draft counts as shown again
+    now, because COMMONS asks about it in its answer, so a yes to that is to the draft.
+    """
+    if not chat_memory.wrote_by_itself_since(db, turn.thread, draft.created_at):
+        return False
+    if _words(turn.said) & _words(about):
+        return False
+    draft.created_at = turn.now
+    db.flush()
+    return True
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"\w{4,}", text.casefold()))
 
 
 def used(db: Session, draft: ChatDraft) -> None:

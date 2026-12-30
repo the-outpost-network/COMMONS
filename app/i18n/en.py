@@ -672,6 +672,10 @@ TASK_CHAT_ALREADY_WAITING = (
 )
 TASK_CHAT_NO_DRAFT = "There is no task waiting for a yes. Nothing was changed."
 TASK_CHAT_NOT_SEEN = "The member hasn't seen the task yet. Tell them what it is and ask first."
+TASK_CHAT_MEANT = (
+    "Nothing was created or assigned. You wrote to the member about something else after "
+    "this task, so their yes may be to that. Ask them if they mean the task: {what}."
+)
 TASK_CHAT_GONE = "That task or member is no longer there. Nothing was changed."
 TASK_CHAT_CREATED = "Created: {task}."
 TASK_CHAT_ASSIGNED = "Assigned: {task} is now {who}'s."
@@ -1619,6 +1623,10 @@ CHAT_PROPOSE_NO_DRAFT = "Nothing opened: there is no draft vote yet."
 CHAT_PROPOSE_NOT_SEEN = (
     "Nothing opened: the member hasn't seen this draft yet. Show it to them; it can open "
     "once they say yes in their next message."
+)
+CHAT_PROPOSE_WHICH = (
+    "Nothing was opened. You wrote to the member about something else after this draft, so "
+    "their yes may be to that. Ask them if they mean opening the vote: \u201c{question}\u201d."
 )
 CHAT_PROPOSE_DONE = (
     "Opened vote #{id}: \u201c{question}\u201d ({options}). It closes {when}, and everyone "

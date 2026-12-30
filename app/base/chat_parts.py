@@ -38,6 +38,9 @@ class Turn:
     now: datetime  # UTC
     tz: ZoneInfo
     signer: decision_log.Signer | None
+    thread: str = ""  # the chat it belongs to (app/base/chat_memory.py)
+    # What the member wrote, with the message they replied to, if any.
+    said: str = ""
 
 
 class ChatPart:
