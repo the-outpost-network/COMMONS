@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from app.base import decision_log, drafts
+from app.base.chat_parts import Turn
 from app.base.community import Voting
 from app.base.models import User
 from app.i18n import en
@@ -91,19 +92,21 @@ def draft(
 
 def open_draft(
     db: Session,
-    member: User,
+    turn: Turn,
     *,
     signer: decision_log.Signer,
-    now: datetime,
-    tz: ZoneInfo,
 ) -> str:
     """Open the member's draft from an earlier message, for everyone."""
+    member, now, tz = turn.member, turn.now, turn.tz
     waiting = drafts.waiting(db, member, DRAFT, now)
     if waiting is None:
         return en.CHAT_PROPOSE_NO_DRAFT
     if not drafts.from_earlier_message(waiting, now):
         return en.CHAT_PROPOSE_NOT_SEEN
     d = waiting.details
+    if drafts.may_mean_something_else(db, turn, waiting, d["question"]):
+        db.commit()
+        return en.CHAT_PROPOSE_WHICH.format(question=d["question"])
     if (already := _already_open(db, d["question"], now)) is not None:
         drafts.used(db, waiting)
         db.commit()

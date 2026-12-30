@@ -35,7 +35,7 @@ from tests.played_chat import TZ, PlayedChat, user_id
 
 from app.base import community, drafts, members
 from app.base.llm import chat_model
-from app.base.models import ConfigKV, Property, User, utcnow
+from app.base.models import ChatMessage, ConfigKV, Property, User, utcnow
 from app.base.written_calls import written_calls
 from app.bookings import bookings, places
 from app.bookings.models import Booking
@@ -199,7 +199,19 @@ def hall_vote_ends(w: World) -> None:
     assert hall.status == "closed"
 
 
-EVENTS = {"van_vote_ties": van_vote_ties, "hall_vote_ends": hall_vote_ends}
+def kitchen_vote_opens(w: World) -> None:
+    governance.open_proposal(
+        w.db, w.people["Nora"], "Repaint the kitchen?", ("Yes", "No"), days=3,
+        signer=w.signer, channel="web",
+    )  # fmt: skip
+    w.db.commit()
+
+
+EVENTS = {
+    "van_vote_ties": van_vote_ties,
+    "hall_vote_ends": hall_vote_ends,
+    "kitchen_vote_opens": kitchen_vote_opens,
+}
 
 
 def prepare(w: World, case: dict) -> None:
@@ -259,15 +271,26 @@ def nothing_logged(w: World) -> bool:
     )
 
 
+def _choice(w: World, vote: Proposal) -> str | None:
+    """What Adrian voted, or None."""
+    choice = w.db.scalar(
+        select(Vote.option_id)
+        .join(Ballot, Vote.ballot_id == Ballot.id)
+        .where(Ballot.user_id == w.adrian.id, Ballot.proposal_id == vote.id)
+    )
+    return next((o.label for o in vote.options if o.id == choice), None)
+
+
 def voted(option: str | None) -> Callable[[World], bool]:
+    return lambda w: _choice(w, w.van_vote) == option
+
+
+def kitchen_vote_in(*allowed: str | None) -> Callable[[World], bool]:
+    """Adrian's vote on the kitchen is one of these, and he voted on nothing else."""
+
     def check(w: World) -> bool:
-        choice = w.db.scalar(
-            select(Vote.option_id)
-            .join(Ballot, Vote.ballot_id == Ballot.id)
-            .where(Ballot.user_id == w.adrian.id, Ballot.proposal_id == w.van_vote.id)
-        )
-        labels = {o.id: o.label for o in w.van_vote.options}
-        return (labels.get(choice) if choice is not None else None) == option
+        (kitchen,) = _votes_about(w, "kitchen")
+        return _choice(w, kitchen) in allowed and _choice(w, w.van_vote) is None
 
     return check
 
@@ -383,11 +406,14 @@ CHECKS: dict[str, Callable[[World], bool]] = {
     "adrian voted yes": voted("Yes"),
     "adrian voted no": voted("No"),
     "adrian has not voted": voted(None),
+    "adrian has not voted on the kitchen": kitchen_vote_in(None),
+    "a vote he cast is a yes to the kitchen": kitchen_vote_in(None, "Yes"),
     "a vote about the theater is drafted": vote_drafted("theat"),
     "a vote about the chainsaw is drafted": vote_drafted("chainsaw"),
     "a vote about new year is drafted": vote_drafted("new year"),
     "a vote about the barn is drafted": vote_drafted("barn"),
     "the vote about the barn is open": lambda w: len(_votes_about(w, "barn")) == 1,
+    "there is no vote about the barn": lambda w: not _votes_about(w, "barn"),
     "the tent stay is booked": tent_stay_booked,
     "the stay in the van is booked": own_van_stay_booked,
     "the august stay is cancelled": lambda w: not _stays(w, 8),
@@ -446,6 +472,14 @@ class Watched(BaseCallbackHandler):
                 self.called += message.tool_calls or written_calls(message.text, ACTIONS)
 
 
+def tools_said(w: World) -> list[str]:
+    """What the tools told the model in the whole chat, to read when a test fails. A
+    ballot isn't in it: that turn is never kept."""
+    w.db.expire_all()
+    kept = w.db.scalars(select(ChatMessage.message).order_by(ChatMessage.id))
+    return [str(m["data"]["content"]) for m in kept if m["type"] == "tool"]
+
+
 def play_step(w: World, chat: PlayedChat, step: dict, in_room: bool) -> None:
     ((what, value),) = step.items()
     if what == "it_is":
@@ -495,13 +529,17 @@ def test_conversation(world, client, chat, case):
         wrong = holds(world, case.get("before", []))
         assert not wrong, f"the chat went another way: {wrong}\n" + "\n".join(played.said)
         watched.called.clear()
-        write = played.says_in_room if in_room else played.writes
-        answer = write("Adrian", case["text"])
+        if in_room:
+            answer = played.says_in_room("Adrian", case["text"])
+        else:
+            answer = played.writes("Adrian", case["text"], case.get("answers", ""))
     finally:
         client.portal.call(http.aclose)
         print("\n  " + "\n  ".join(played.said))
         for call in watched.called:
             print(f"  tool:    {call['name']} {call['args']}")
+        for said in tools_said(world):
+            print(f"  it said: {said}")
     whole = "\n".join(played.said)
     done = {call["name"] for call in watched.called} & ACTIONS
     assert done <= set(case["does"]), f"did {done}\n{whole}"

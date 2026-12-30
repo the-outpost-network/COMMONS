@@ -202,6 +202,17 @@ def describe_draft(db: Session, details: dict, to: User | None) -> str:
     return text
 
 
+def _what_waits(db: Session, details: dict, to: User | None) -> str:
+    """The draft in words: a task to create, or one to give to someone. Empty if either
+    is gone, which `confirm` then says."""
+    if details["do"] == CREATE:
+        return describe_draft(db, details, to)
+    task = tasks.get(db, details["task"])
+    if task is None or to is None:
+        return ""
+    return f"{describe(task)}, {en.TASK_CHAT_FOR.format(who=members.member_name(to))}"
+
+
 def draft_assign(db: Session, member: User, turn: Turn, *, task: str, to: str) -> str:
     if not member.may(ASSIGN_TASKS):
         return en.TASK_NOT_ASSIGNER
@@ -225,8 +236,12 @@ def confirm(db: Session, member: User, turn: Turn) -> str:
     if not drafts.from_earlier_message(waiting, turn.now):
         return en.TASK_CHAT_NOT_SEEN
     d = dict(waiting.details)
-    drafts.used(db, waiting)
     to = members.get(db, d["to"]) if d.get("to") else None
+    what = _what_waits(db, d, to)
+    if what and drafts.may_mean_something_else(db, turn, waiting, what):
+        db.commit()
+        return en.TASK_CHAT_MEANT.format(what=what)
+    drafts.used(db, waiting)
     try:
         if d["do"] == CREATE:
             spec = TaskSpec(

@@ -86,7 +86,7 @@ chose what. Otherwise it is an open vote, where everyone does.
 and it can't be changed after."""
             if signer is None:
                 return en.VOTE_CHAT_UNAVAILABLE
-            return chat_proposal.open_draft(db, member, signer=signer, now=now, tz=tz)
+            return chat_proposal.open_draft(db, turn, signer=signer)
 
         def cancel_vote(vote_number: int, reason: str) -> str:
             """Cancel an open vote. Only for the board and admins, and only with a reason, \

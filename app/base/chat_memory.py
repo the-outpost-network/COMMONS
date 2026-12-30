@@ -95,6 +95,24 @@ def remember(
     db.flush()
 
 
+def wrote_by_itself_since(db: Session, thread: str, moment: datetime) -> bool:
+    """Whether COMMONS has sent something here that nobody asked for since `moment`.
+    Such a turn starts with a message no member wrote."""
+    return (
+        db.scalar(
+            select(ChatMessage.id)
+            .where(
+                ChatMessage.thread == thread,
+                ChatMessage.created_at > moment,
+                ChatMessage.author_id.is_(None),
+                ChatMessage.message["type"].astext == "human",
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
 def _storable(value: Any) -> Any:
     """`value` without NUL characters, which PostgreSQL can't keep in JSON text."""
     if isinstance(value, str):

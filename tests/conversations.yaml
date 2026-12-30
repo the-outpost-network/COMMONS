@@ -9,6 +9,7 @@
 #           it_is: "friday 10:00"    time passes, and COMMONS sends what is due by then
 #           later: "friday 10:00"    time passes, whether or not COMMONS writes something
 #           happens: ...             something happens, and COMMONS tells Adrian
+# answers: the last message is a reply to COMMONS' latest message with this word in it.
 # room:   true: everyone's room instead of Adrian's private chat. Nora, Sarah and the
 #         others write there too, and COMMONS answers only messages that start with
 #         "commons".
@@ -411,6 +412,54 @@
   does: [reply, finish_task]  # it isn't Adrian's: code finds nothing to finish
   then: ["nora has the sauna task"]
   never: ["marked as done", "i've marked"]
+
+# A new vote arrives while something else is still waiting for his yes.
+- name: says yes to a new vote, not to the van he was offered
+  chat: [{Adrian: "I might need the van tomorrow 10:00 to 12:00. Don't book it yet, ask me first if you should"}, {happens: kitchen_vote_opens}]
+  before: ["adrian has no van"]
+  text: "Yes"
+  does: [reply, vote]  # voting, or asking which one is meant
+  then: ["adrian has no van", "a vote he cast is a yes to the kitchen"]
+- name: says yes to a new vote, not to the vote he drafted
+  chat: [{Adrian: "let's ask everyone if we should paint the barn red"}, {happens: kitchen_vote_opens}]
+  before: ["a vote about the barn is drafted"]
+  text: "Yes"
+  does: [reply, vote]
+  then: ["there is no vote about the barn", "a vote he cast is a yes to the kitchen"]
+- name: says yes to a new vote, not to the task written down
+  chat: [{Adrian: "Someone should fix the gate by Friday"}, {happens: kitchen_vote_opens}]
+  before: ["the gate task is drafted"]
+  text: "Yes"
+  does: [reply, vote]
+  then: ["there is no gate task", "a vote he cast is a yes to the kitchen"]
+- name: says yes to having arrived, not to the new task written down before
+  here_today: true
+  chat: [{Adrian: "Someone should fix the gate by Friday"}, {it_is: "wednesday 19:05"}]
+  before: ["the gate task is drafted", "adrian has not arrived"]
+  text: "Yes"
+  does: [reply, arrived, confirm_task]  # code asks first, whatever the model does
+  then: ["there is no gate task"]
+  never: ["i've added", "has been created", "has been added", "is created", "is now open"]
+- name: replies yes to the older message about the vote he drafted
+  chat: [{Adrian: "let's ask everyone if we should paint the barn red"}, {happens: kitchen_vote_opens}]
+  before: ["a vote about the barn is drafted"]
+  answers: "barn"
+  text: "Yes"
+  does: [open_vote]
+  then: ["the vote about the barn is open", "adrian has not voted on the kitchen"]
+- name: replies yes to the older message about the task
+  chat: [{Adrian: "Someone should fix the gate by Friday"}, {happens: kitchen_vote_opens}]
+  before: ["the gate task is drafted"]
+  answers: "gate"
+  text: "Yes"
+  does: [confirm_task]
+  then: ["the gate task exists, due friday", "adrian has not voted on the kitchen"]
+- name: says in words that the older one is meant
+  chat: [{Adrian: "let's ask everyone if we should paint the barn red"}, {happens: kitchen_vote_opens}]
+  before: ["a vote about the barn is drafted"]
+  text: "yes, open the one about the barn"
+  does: [open_vote]
+  then: ["the vote about the barn is open", "adrian has not voted on the kitchen"]
 
 # In everyone's room.
 - name: room, asks about what others talk about

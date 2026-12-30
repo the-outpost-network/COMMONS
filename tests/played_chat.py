@@ -55,9 +55,12 @@ class PlayedChat:
         if self._clock is not None:
             self._clock.stop()
 
-    def writes(self, name: str, text: str) -> str:
-        """`name` writes to COMMONS in private; what it answers."""
+    def writes(self, name: str, text: str, answers: str = "") -> str:
+        """`name` writes to COMMONS in private; what it answers. With `answers` it is a
+        reply to COMMONS' latest message with that word in it, which the bot sends along."""
         body = {"sender": user_id(name), "room_id": PRIVATE, "text": text, "direct": True}
+        if answers:
+            body["quoted"] = self._said_about(answers)
         return self._ask(name, body)
 
     def says_in_room(self, name: str, text: str) -> str | None:
@@ -88,6 +91,14 @@ class PlayedChat:
     def news(self) -> list[str]:
         """What COMMONS writes to Adrian about what has just happened."""
         return self._news(expected=True)
+
+    def _said_about(self, word: str) -> str:
+        said = [
+            line.removeprefix("COMMONS: ") for line in self.said if line.startswith("COMMONS: ")
+        ]
+        found = [text for text in said if word in text.lower()]
+        assert found, f"COMMONS said nothing about {word}: " + " / ".join(self.said)
+        return found[-1]
 
     def _ask(self, name: str, body: dict) -> str:
         self.said.append(f"{name}: {body['text']}")

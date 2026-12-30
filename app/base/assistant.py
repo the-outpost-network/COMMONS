@@ -201,6 +201,8 @@ class Assistant:
             now=utcnow(),
             tz=ZoneInfo(self._s.timezone),
             signer=self._signer,
+            thread=thread,
+            said=f"{quoted}\n{text}",
         )
         async with self._locks.setdefault(thread, asyncio.Lock()):
             tools = self._tools(db, turn, parts) + [t for p in parts for t in p.tools(db, turn)]
