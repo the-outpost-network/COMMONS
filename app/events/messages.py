@@ -4,13 +4,17 @@
 |---|---|
 | It is created | everyone invited; if that is every member, also the COMMONS room, once |
 | Someone is invited later | that person |
-| The time or the place changed | everyone who answered, with the old and the new |
+| Days before, once | everyone invited who hasn't answered |
+| Hours before the start | everyone who said yes or maybe |
+| Someone's yes or maybe turns into a no in the last day | the host |
+| The time or the place changed | everyone who answered or has their invitation: old and new |
 | Something else changed | the host, if someone else changed it |
-| It is cancelled | everyone who said yes or maybe, and the host, with the reason |
+| It is cancelled | the host, and everyone but those who said no, with the reason |
 
 Nobody hears of what they did themselves (`events._tell`). A message is read again
 when it goes out: once the event is over, or was cancelled after a change, it is
-dropped. An invitation is also dropped once its person has answered.
+dropped. An invitation, and asking again, is also dropped once its person has answered.
+What comes with time is queued by app/events/reminders.py.
 
 An invitation is answered in words, or with one tap on an emoji under it. Reactions
 aren't encrypted, but who comes is no secret: every member sees it.
@@ -22,6 +26,7 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.base import community, decision_log, members
@@ -52,9 +57,9 @@ def _event(db: Session, n: Notification, now: datetime) -> Event | None:
 KEYS = {"\u2705": YES, "\U0001f914": MAYBE, "\u274c": NO}  # ✅ 🤔 ❌
 
 
-def _news(db: Session, event: Event, tz: ZoneInfo) -> str:
-    """A new event: who, what, when, where, and what happens there."""
-    said = en.EVENT_NEW_FACTS.format(
+def _news(db: Session, event: Event, tz: ZoneInfo, text: str = en.EVENT_NEW_FACTS) -> str:
+    """The event: who, what, when, where, and what happens there."""
+    said = text.format(
         who=members.member_name(event.host),
         title=event.title,
         when=events.when(event.starts_at, event.ends_at, tz),
@@ -67,14 +72,31 @@ def _news(db: Session, event: Event, tz: ZoneInfo) -> str:
     return said
 
 
-def invited(db: Session, n: Notification, now: datetime, tz: ZoneInfo) -> dict[str, Any]:
+def _how(event: Event) -> str:
+    return en.EVENT_INVITED_HOW_GUESTS if event.guests_allowed else en.EVENT_INVITED_HOW
+
+
+def _unanswered(db: Session, n: Notification, now: datetime) -> Event | None:
+    """The event, if the person can still answer it and hasn't."""
     event = _event(db, n, now)
     if event is None or not events.may_answer(event, n.user, now):
+        return None
+    return event if events.answer_of(event, n.user) is None else None
+
+
+def invited(db: Session, n: Notification, now: datetime, tz: ZoneInfo) -> dict[str, Any]:
+    event = _unanswered(db, n, now)
+    if event is None:
         return DROP
-    if events.answer_of(event, n.user) is not None:
+    return {"facts": f"{_news(db, event, tz)}\n{_how(event)}", "keys": list(KEYS)}
+
+
+def asked_again(db: Session, n: Notification, now: datetime, tz: ZoneInfo) -> dict[str, Any]:
+    event = _unanswered(db, n, now)
+    if event is None or events.is_full(event):
         return DROP
-    how = en.EVENT_INVITED_HOW_GUESTS if event.guests_allowed else en.EVENT_INVITED_HOW
-    return {"facts": f"{_news(db, event, tz)}\n{how}", "keys": list(KEYS)}
+    facts = f"{_news(db, event, tz, en.EVENT_ASKED_AGAIN_FACTS)}\n{_how(event)}"
+    return {"facts": facts, "keys": list(KEYS)}
 
 
 def tap(
@@ -87,7 +109,7 @@ def tap(
     now: datetime,
     tz: ZoneInfo,
 ) -> str | None:
-    """An emoji tapped under the member's own invitation (app/notifications/taps.py)."""
+    """An emoji tapped under a message that asks if the member comes (app/notifications/taps.py)."""
     said = KEYS.get(key.replace("\ufe0f", ""))
     event = db.get(Event, message.subject_id)
     if said is None or event is None:
@@ -104,6 +126,59 @@ def tap(
     if said == YES and event.guests_allowed:
         reply += " " + en.EVENT_TAPPED_GUESTS
     return reply
+
+
+# --- shortly before the start -----------------------------------------------------------
+
+
+def soon(db: Session, n: Notification, now: datetime, tz: ZoneInfo) -> dict[str, Any]:
+    """The reminder, if the event still starts then and its person may still come."""
+    event = _event(db, n, now)
+    if event is None or event.is_cancelled or event.starts_at <= now:
+        return DROP
+    mine = events.answer_of(event, n.user)
+    if mine is None or mine.answer == NO:
+        return DROP
+    if event.starts_at.isoformat() != n.details["starts_at"]:
+        return DROP
+    facts = _news(db, event, tz, en.EVENT_SOON_FACTS) + "\n"
+    if event.host_id == n.user_id:
+        return {"facts": facts + en.EVENT_SOON_HOST.format(n=events.headcount(event))}
+    if mine.answer == MAYBE:
+        return {"facts": facts + en.EVENT_SOON_MAYBE, "keys": list(KEYS)}
+    return {"facts": facts + en.EVENT_SOON_YES.format(guests=with_guests(mine))}
+
+
+def dropped_out(db: Session, n: Notification, now: datetime, tz: ZoneInfo) -> dict[str, Any]:
+    """To the host: someone isn't coming after all. Only the latest news about them."""
+    event = _event(db, n, now)
+    if event is None or event.is_cancelled or event.starts_at <= now:
+        return DROP
+    who = n.details["by"]
+    theirs = next((a for a in event.answers if a.user_id == who), None)
+    newer = db.scalar(
+        select(Notification.id)
+        .where(
+            Notification.kind == n.kind,
+            Notification.subject_kind == n.subject_kind,
+            Notification.subject_id == n.subject_id,
+            Notification.details["by"].as_integer() == who,
+            Notification.id > n.id,
+        )
+        .limit(1)
+    )
+    if theirs is None or theirs.answer != NO or newer is not None:
+        return DROP
+    text = en.EVENT_DROPPED_OUT if n.details["was"] == YES else en.EVENT_DROPPED_OUT_MAYBE
+    facts = text.format(
+        who=_name(db, who),
+        title=event.title,
+        when=events.when(event.starts_at, event.ends_at, tz),
+        n=events.headcount(event),
+    )
+    if n.details["guests"]:
+        facts += " " + en.EVENT_DROPPED_OUT_GUESTS.format(n=n.details["guests"])
+    return {"facts": facts}
 
 
 # --- after a change --------------------------------------------------------------------
@@ -137,6 +212,11 @@ def changed(db: Session, n: Notification, now: datetime, tz: ZoneInfo) -> dict[s
     mine = next((a for a in event.answers if a.user_id == n.user_id), None)
     if mine is not None and event.starts_at > now:
         facts.append(en.EVENT_YOUR_ANSWER.format(answer=en.EVENT_ANSWERS[mine.answer]))
+    if mine is None and events.may_answer(event, n.user, now):
+        return {
+            "facts": "\n".join([*facts, en.EVENT_CHAT_NOT_ANSWERED, _how(event)]),
+            "keys": list(KEYS),
+        }
     return {"facts": "\n".join(facts)}
 
 
@@ -154,8 +234,15 @@ def cancelled(db: Session, n: Notification, now: datetime, tz: ZoneInfo) -> dict
     }
 
 
-MESSAGES = {events.INVITED: invited, events.CHANGED: changed, events.CANCELLED: cancelled}
-TAPS = {events.INVITED: tap}
+MESSAGES = {
+    events.INVITED: invited,
+    events.ASKED_AGAIN: asked_again,
+    events.SOON: soon,
+    events.DROPPED_OUT: dropped_out,
+    events.CHANGED: changed,
+    events.CANCELLED: cancelled,
+}
+TAPS = dict.fromkeys((events.INVITED, events.ASKED_AGAIN, events.SOON, events.CHANGED), tap)
 
 
 # --- the COMMONS room ------------------------------------------------------------------

@@ -652,6 +652,23 @@
   text: "yes"
   does: [answer_event, confirm_event, reply]
   then: ["there is no breakfast"]
+- name: says yes when asked again about an event
+  chat: [{happens: film_night}, {it_is: "thursday 13:00"}]
+  text: "oh right, yes, I'm coming"
+  does: [answer_event]
+  then: ["adrian comes to film night"]
+- name: can't come after the reminder
+  chat: [{happens: film_night}, {Adrian: "count me in"}, {later: "friday 17:05"}]
+  before: ["adrian comes to film night"]
+  text: "sorry, I'm not feeling well, I'll stay home"
+  does: [answer_event]
+  then: ["adrian does not come to film night"]
+- name: may come and decides after the reminder
+  chat: [{happens: film_night}, {Adrian: "maybe"}, {later: "friday 17:05"}]
+  before: ["adrian may come to film night"]
+  text: "yes, and I'll bring two friends"
+  does: [answer_event]
+  then: ["adrian comes to film night with two"]
 - name: asks what is on this week
   planned: [film_night, garden_day]
   text: "what's on this week?"

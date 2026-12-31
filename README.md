@@ -365,11 +365,14 @@ Each member has one current answer (`event_answer`), which they can change until
 | When | Who is told |
 |---|---|
 | It is created, or someone is invited later | everyone invited, once, unless they have answered; the COMMONS room, if it is for all members |
-| The time or the place changed | everyone who answered, with the old and the new |
+| Two days before the start, once | everyone invited who hasn't answered, unless they were invited or told of a change less than a day ago, or it is full |
+| Three hours before the start | everyone who said yes or maybe |
+| Someone's yes or maybe turns into a no in the last day | the host |
+| The time or the place changed | everyone who answered or has their invitation, with the old and the new |
 | Something else changed | the host, if someone else changed it |
-| It is cancelled | everyone who said yes or maybe, and the host, with the reason |
+| It is cancelled | the host, and everyone who said yes or maybe or has their invitation and hasn't answered, with the reason |
 
-Nobody is told of what they did themselves. Nobody is reminded of an event yet.
+Nobody is told of what they did themselves. A background check (`app/events/reminders.py`) queues the reminders, each once, so a restart sends nothing twice; an event that moves is reminded of again before its new start. If the quiet hours would hold the reminder back until the start, as for a breakfast at 08:00, it goes out the evening before. Whoever answers after the moment of the reminder doesn't get one. How early both go out is a setting (`asks_again_days` and `reminds_before_hours` under the configuration key `events`).
 
 ## Forecasts
 

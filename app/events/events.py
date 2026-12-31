@@ -18,8 +18,10 @@ row is locked while someone answers, so two people can't get the same last place
 
 An event is cancelled with a reason, never deleted. Changing it keeps the answers; a
 new time or place is told to everyone who answered, and a cancelled event to everyone
-who said yes or maybe. Everyone invited gets one invitation in their private chat. The
-host hears of any change someone else makes. Each change
+who said yes or maybe; both also to those who have their invitation and haven't answered.
+Everyone invited gets one invitation in their private chat. The host hears of any change
+someone else makes, and of anyone who answers no in the last day after a yes or maybe.
+Reminders come with time (app/events/reminders.py). Each change
 publishes an event on the bus (`event.created`, `event.changed`, `event.cancelled`,
 `event.answered`) once it is committed.
 """
@@ -42,6 +44,7 @@ from app.events.models import (
     AGENDA_MAX,
     ANSWERS,
     LINK_MAX,
+    MAYBE,
     NO,
     REASON_MAX,
     TITLE_MAX,
@@ -59,6 +62,13 @@ from app.notifications.models import Notification
 INVITED = "event.invited"
 CHANGED = "event.changed"
 CANCELLED = "event.cancelled"
+DROPPED_OUT = "event.dropped_out"
+# Those that come with time (app/events/reminders.py).
+ASKED_AGAIN = "event.asked_again"
+SOON = "event.soon"
+
+# The host hears of a yes or maybe that turns into a no this long before the start.
+LATE = timedelta(days=1)
 
 # More than this is a typing mistake, not a number of guests or places.
 PEOPLE_MAX = 1000
@@ -183,6 +193,10 @@ def answer_of(event: Event, member: User) -> EventAnswer | None:
 def headcount(event: Event) -> int:
     """How many people come: every yes, and the guests they bring."""
     return sum(1 + a.guests for a in event.answers if a.answer == YES and a.user.is_active)
+
+
+def is_full(event: Event) -> bool:
+    return event.max_people is not None and headcount(event) >= event.max_people
 
 
 def is_invited(event: Event, member: User) -> bool:
@@ -385,6 +399,18 @@ def _invite(db: Session, event: Event, actor: User, now: datetime) -> None:
     _tell(db, INVITED, event, invited - had, actor, now)
 
 
+def _still_asked(db: Session, event: Event) -> set[int]:
+    """Who has read their invitation, or could have, and hasn't answered."""
+    sent = select(Notification.user_id).where(
+        Notification.kind == INVITED,
+        Notification.subject_kind == "event",
+        Notification.subject_id == event.id,
+        Notification.sent_at.is_not(None),
+    )
+    people = db.scalars(select(User).where(User.id.in_(sent)))
+    return {p.id for p in people if is_invited(event, p) and answer_of(event, p) is None}
+
+
 def when_and_where(event: Event) -> dict:
     """What a message about a change has to compare; readable again from its details."""
     return {
@@ -468,7 +494,7 @@ def change(
     _publish(db, "changed", event, actor)
     told = {event.host_id}
     if when_and_where(event) != was:
-        told |= {a.user_id for a in event.answers}
+        told |= {a.user_id for a in event.answers} | _still_asked(db, event)
     _tell(db, CHANGED, event, told, actor, now, before={"title": old_title, **was})
     _invite(db, event, actor, now)
 
@@ -491,10 +517,16 @@ def cancel(
     db.flush()
     _publish(db, "cancelled", event, actor)
     told = {a.user_id for a in event.answers if a.answer != NO} | {event.host_id}
+    told |= _still_asked(db, event)
     _tell(db, CANCELLED, event, told, actor, now)
 
 
 # --- answering -------------------------------------------------------------------------
+
+
+def is_late_no(event: Event, was: str | None, said: str, now: datetime) -> bool:
+    """Someone who was coming, or perhaps, isn't any more, shortly before the start."""
+    return was in (YES, MAYBE) and said == NO and event.starts_at - now <= LATE
 
 
 def answer(
@@ -520,6 +552,7 @@ def answer(
     if not is_invited(event, member):
         raise NotAllowed(en.EVENT_NOT_INVITED)
     before = answer_of(event, member)
+    was = before.answer if before is not None else None
     had = before.guests if before is not None else 0
     guests = had if guests is None else guests
     if said != YES:
@@ -542,6 +575,8 @@ def answer(
     db.flush()
     db.refresh(event, ["answers"])
     _publish(db, "answered", event, member, answer=said, guests=guests)
+    if is_late_no(event, was, said, now):
+        _tell(db, DROPPED_OUT, event, {event.host_id}, member, now, was=was, guests=had)
     return current
 
 
