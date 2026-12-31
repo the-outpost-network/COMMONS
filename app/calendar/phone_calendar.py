@@ -8,10 +8,10 @@ and the link stops working the moment it is revoked, replaced or the member is
 deactivated. The box is only reachable on the LAN/VPN, so the link only works
 for phones that are.
 
-The feed holds only the member's own rentals, and what the other features add for
-them (their `calendar` part), such as their own stays as all-day entries; choosing
-what it shows is a later setting. It is written by hand (RFC 5545) instead of with a library:
-a few lines of escaping and folding, tested, and no new dependency.
+The feed holds only the member's own rentals, and what the other features add for them
+(their `calendar` part), such as their own stays and the events they are invited to;
+choosing what it shows is a later setting. It is written by hand (RFC 5545) instead of
+with a library: a few lines of escaping and folding, tested, and no new dependency.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.base import community, features
 from app.base.auth import hash_token
-from app.base.features import AllDayEntry
+from app.base.features import AllDayEntry, TimedEntry
 from app.base.models import User, utcnow
 from app.calendar.models import CalendarToken
 from app.i18n import en
@@ -114,20 +114,33 @@ def _day(d: date) -> str:
     return d.strftime("%Y%m%d")
 
 
-def _all_day(entry: AllDayEntry, host: str, now: datetime) -> list[str]:
-    """Whole days: DTEND is the day after the last one (RFC 5545 3.6.1)."""
-    return [
-        "BEGIN:VEVENT",
-        f"UID:{entry.uid}@{host}",
-        f"DTSTAMP:{_utc(now)}",
-        f"LAST-MODIFIED:{_utc(entry.changed)}",
-        f"DTSTART;VALUE=DATE:{_day(entry.first)}",
-        f"DTEND;VALUE=DATE:{_day(entry.last + timedelta(days=1))}",
-        f"SUMMARY:{_escape(entry.summary)}",
-        f"DESCRIPTION:{_escape(entry.description)}",
-        "TRANSP:TRANSPARENT",
-        "END:VEVENT",
-    ]
+def _entry(entry: AllDayEntry | TimedEntry, public_url: str, now: datetime) -> list[str]:
+    host = public_url.split("://", 1)[-1].split("/", 1)[0]
+    description = entry.description
+    lines = ["BEGIN:VEVENT", f"UID:{entry.uid}@{host}", f"DTSTAMP:{_utc(now)}"]
+    if entry.changed is not None:
+        lines.append(f"LAST-MODIFIED:{_utc(entry.changed)}")
+    if isinstance(entry, AllDayEntry):
+        # DTEND is the day after the last one (RFC 5545 3.6.1).
+        lines.append(f"DTSTART;VALUE=DATE:{_day(entry.first)}")
+        lines.append(f"DTEND;VALUE=DATE:{_day(entry.last + timedelta(days=1))}")
+        busy = False
+    else:
+        lines.append(f"DTSTART:{_utc(entry.starts)}")
+        if entry.ends is not None:
+            lines.append(f"DTEND:{_utc(entry.ends)}")
+        busy = entry.busy
+    if entry.link is not None:
+        text, path = entry.link
+        url = f"{public_url}{path}"
+        description += f"\n{text}: {url}"
+        lines.append(f"URL:{url}")
+    lines.append(f"SUMMARY:{_escape(entry.summary)}")
+    lines.append(f"DESCRIPTION:{_escape(description)}")
+    if entry.location:
+        lines.append(f"LOCATION:{_escape(entry.location)}")
+    lines += [f"TRANSP:{'OPAQUE' if busy else 'TRANSPARENT'}", "END:VEVENT"]
+    return lines
 
 
 def rentals_for(db: Session, member: User, now: datetime) -> list[Rental]:
@@ -140,7 +153,7 @@ def rentals_for(db: Session, member: User, now: datetime) -> list[Rental]:
     return list(db.scalars(q.order_by(Rental.starts_at, Rental.id)))
 
 
-def ics(db: Session, member: User, host: str, *, now: datetime | None = None) -> str:
+def ics(db: Session, member: User, public_url: str, *, now: datetime | None = None) -> str:
     """The member's phone calendar as an iCalendar file."""
     now = now or utcnow()
     lines = [
@@ -160,26 +173,21 @@ def ics(db: Session, member: User, host: str, *, now: datetime | None = None) ->
             summary += en.ICS_GOING_TO.format(destination=b.destination)
         description = [b.note] if b.note else []
         description.append(en.ICS_RENTED_IN)
-        changed = b.updated_at or b.created_at
-        event = [
-            "BEGIN:VEVENT",
+        entry = TimedEntry(
             # Kept from before rentals had their name: phones match events by UID.
-            f"UID:booking-{b.id}@{host}",
-            f"DTSTAMP:{_utc(now)}",
-            f"LAST-MODIFIED:{_utc(changed)}",
-            f"DTSTART:{_utc(b.starts_at)}",
-            f"DTEND:{_utc(b.blocks_until)}",
-            f"SUMMARY:{_escape(summary)}",
-            f"DESCRIPTION:{_escape(chr(10).join(description))}",
-        ]
-        if thing.location:
-            event.append(f"LOCATION:{_escape(thing.location)}")
-        event += ["TRANSP:OPAQUE", "END:VEVENT"]
-        lines += event
+            uid=f"booking-{b.id}",
+            starts=b.starts_at,
+            ends=b.blocks_until,
+            summary=summary,
+            description="\n".join(description),
+            changed=b.updated_at or b.created_at,
+            location=thing.location,
+        )
+        lines += _entry(entry, public_url, now)
     since = (now - PAST).astimezone(community.timezone(db)).date()
     for source in features.parts(db, "calendar"):
         for entry in source.phone(db, member, since):
-            lines += _all_day(entry, host, now)
+            lines += _entry(entry, public_url, now)
     lines.append("END:VCALENDAR")
     return "".join(_fold(line) + "\r\n" for line in lines)
 

@@ -86,7 +86,9 @@ class PageSection:
 class DayLine:
     """What a feature shows on one day of the calendar, besides the rentals."""
 
-    text: str  # short enough for a day of the month view
+    text: str
+    short: str | None = None  # in the month view, instead of the text
+    sub: str | None = None  # a second line in the month view
     details: tuple[str, ...] = ()  # the week view lists these under it
     href: str | None = None
 
@@ -100,7 +102,24 @@ class AllDayEntry:
     last: date  # included
     summary: str
     description: str
-    changed: datetime
+    changed: datetime | None  # None: unknown, so the phone takes it as it is now
+    location: str | None = None
+    link: tuple[str, str] | None = None  # what the page is for, and its path
+
+
+@dataclass(frozen=True)
+class TimedEntry:
+    """An entry with a start and an end in a member's phone calendar."""
+
+    uid: str  # as in AllDayEntry
+    starts: datetime
+    ends: datetime | None  # None: nobody said when it ends
+    summary: str
+    description: str
+    changed: datetime | None  # as in AllDayEntry
+    location: str | None = None
+    link: tuple[str, str] | None = None
+    busy: bool = True  # whether the phone counts the member as busy then
 
 
 @dataclass(frozen=True)
@@ -109,10 +128,11 @@ class CalendarSource:
 
     key: str  # the calendar's filter: /calendar?type=<key>
     label: str
+    nothing: str  # what a day without any says when only these are shown
     # The days from first to last (included) that have something, as `member` may see them.
-    days: Callable[[Session, User, date, date], dict[date, DayLine]]
+    days: Callable[[Session, User, date, date], dict[date, list[DayLine]]]
     # The member's own entries that end on the given day or later.
-    phone: Callable[[Session, User, date], list[AllDayEntry]]
+    phone: Callable[[Session, User, date], list[AllDayEntry | TimedEntry]]
 
 
 def key(name: str) -> str:

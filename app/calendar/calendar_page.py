@@ -117,13 +117,15 @@ def calendar_page(
     anchor = calendar_view.parse_day(day, now.astimezone(tz).date())
     flt = calendar_view.make_filter(db, type, thing)
     things = rentables.list_active(db)
+    sources = calendar_view.sources(db)
     return _render(
         request,
         current,
         "calendar.html",
         title=en.CAL_TITLE,
         v=calendar_view.build(db, kind, anchor, flt, tz, member=current.member, now=now),
-        sources=calendar_view.sources(db),
+        sources=sources,
+        nothing=calendar_view.nothing(flt, sources),
         things=things,
         admins=[] if things else admin_names(db),
         may_add_things=current.member.may(MANAGE_RENTABLES),
@@ -431,7 +433,7 @@ def revoke_phone_link(request: Request, db: DB, current: CsrfChecked):
 
 @router.get("/ics/{token}.ics")
 def ics_feed(request: Request, db: DB, token: str) -> Response:
-    """Public: a member's rentals for their phone calendar; the secret token is the
+    """Public: a member's own dates for their phone calendar; the secret token is the
     permission (revocable, stored only as a hash, kept out of the access log)."""
     limiter: RateLimiter = request.app.state.ics_limiter
     if not limiter.allow(client_ip(request)):
@@ -439,8 +441,7 @@ def ics_feed(request: Request, db: DB, token: str) -> Response:
     member = phone_calendar.member_for(db, token)
     if member is None:
         return Response("Not found.\n", status_code=404, media_type="text/plain")
-    host = request.app.state.settings.public_url.split("://", 1)[-1].split("/", 1)[0]
-    body = phone_calendar.ics(db, member, host)
+    body = phone_calendar.ics(db, member, request.app.state.settings.public_url)
     return Response(
         body,
         media_type="text/calendar; charset=utf-8",

@@ -51,13 +51,15 @@ def headcount(stays: list[Here]) -> str:
 # --- the calendar ------------------------------------------------------------------
 
 
-def calendar_days(db: Session, member: User, first: date, last: date) -> dict[date, DayLine]:
+def calendar_days(db: Session, member: User, first: date, last: date) -> dict[date, list[DayLine]]:
     return {
-        day: DayLine(
-            text=headcount(stays),
-            details=tuple(describe(h, day) for h in stays),
-            href=f"/calendar?view=week&day={day.isoformat()}&type=stays",
-        )
+        day: [
+            DayLine(
+                text=headcount(stays),
+                details=tuple(describe(h, day) for h in stays),
+                href=f"/calendar?view=week&day={day.isoformat()}&type=stays",
+            )
+        ]
         for day, stays in presence.by_day(db, first, last, member).items()
         if stays
     }
@@ -92,7 +94,11 @@ def phone_entries(db: Session, member: User, since: date) -> list[AllDayEntry]:
 
 
 CALENDAR = CalendarSource(
-    key="stays", label=en.HERE_FILTER, days=calendar_days, phone=phone_entries
+    key="stays",
+    label=en.HERE_FILTER,
+    nothing=en.HERE_NOBODY_DAY,
+    days=calendar_days,
+    phone=phone_entries,
 )
 
 

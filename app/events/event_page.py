@@ -51,20 +51,13 @@ class Line:
     can_answer: bool
 
 
-def _coming(event: Event) -> str:
-    n = events.headcount(event)
-    if event.max_people is not None:
-        return en.EVENTS_COMING_OF.format(n=n, places=event.max_people)
-    return en.EVENTS_ONE_COMING if n == 1 else en.EVENTS_N_COMING.format(n=n)
-
-
 def _line(db: Session, event: Event, member: User) -> Line:
     return Line(
         event=event,
         when=events.when(event.starts_at, event.ends_at, community.timezone(db)),
         place=events.place(event),
         host=members.member_name(event.host),
-        coming=_coming(event),
+        coming=events.coming_text(event),
         mine=events.answer_of(event, member),
         can_answer=events.may_answer(event, member),
     )

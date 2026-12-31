@@ -33,7 +33,7 @@ from datetime import datetime, time, timedelta
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.base import community, members
@@ -174,6 +174,22 @@ def past(db: Session, limit: int, now: datetime | None = None) -> list[Event]:
     return over
 
 
+def between(db: Session, start: datetime, end: datetime | None = None) -> list[Event]:
+    """Events that touch the time from start up to end, or anything after start; cancelled
+    ones are left out."""
+    query = (
+        select(Event)
+        .options(*_WITH_ALL)
+        .where(
+            Event.cancelled_at.is_(None),
+            or_(Event.ends_at > start, and_(Event.ends_at.is_(None), Event.starts_at >= start)),
+        )
+    )
+    if end is not None:
+        query = query.where(Event.starts_at < end)
+    return list(db.scalars(query.order_by(Event.starts_at, Event.id)))
+
+
 def called_off(db: Session, now: datetime | None = None) -> list[Event]:
     """Cancelled events whose time has not passed: people may still look for them."""
     now = now or utcnow()
@@ -193,6 +209,14 @@ def answer_of(event: Event, member: User) -> EventAnswer | None:
 def headcount(event: Event) -> int:
     """How many people come: every yes, and the guests they bring."""
     return sum(1 + a.guests for a in event.answers if a.answer == YES and a.user.is_active)
+
+
+def coming_text(event: Event) -> str:
+    """ "3 people coming", or "3 of 10 places taken"."""
+    n = headcount(event)
+    if event.max_people is not None:
+        return en.EVENTS_COMING_OF.format(n=n, places=event.max_people)
+    return en.EVENTS_ONE_COMING if n == 1 else en.EVENTS_N_COMING.format(n=n)
 
 
 def is_full(event: Event) -> bool:
