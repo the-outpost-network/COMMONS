@@ -39,6 +39,8 @@ from app.base.models import ChatMessage, ConfigKV, Property, User, utcnow
 from app.base.written_calls import written_calls
 from app.bookings import bookings, checklists, places
 from app.bookings.models import Booking
+from app.events import events
+from app.events.models import Event
 from app.rentals import rentables
 from app.rentals import rentals as cal
 from app.rentals.models import Rental
@@ -233,7 +235,30 @@ def kitchen_vote_opens(w: World) -> None:
     w.db.commit()
 
 
+def _gathering(w: World, host: str, title: str, day: str, hour: int, **more) -> Event:
+    guest = next(s for s in places.spaces(w.db) if s.name == "Meadow")
+    spec = events.EventSpec(title, local(w.day(day), hour), space_id=guest.id, **more)
+    event = events.create(w.db, w.people[host], spec)
+    w.db.commit()
+    return event
+
+
+def film_night(w: World) -> None:
+    """Nora's film night on Friday at 20:00; Ana comes with a guest, Sarah maybe."""
+    film = _gathering(w, "Nora", "Film night", "fri", 20)
+    events.answer(w.db, w.people["Ana"], film, "yes", 1)
+    events.answer(w.db, w.people["Sarah"], film, "maybe")
+    w.db.commit()
+
+
+def garden_day(w: World) -> None:
+    """Sarah's garden day on Sunday at 10:00."""
+    _gathering(w, "Sarah", "Garden day", "sun", 10, agenda="Weeding and planting beans.")
+
+
 EVENTS = {
+    "film_night": film_night,
+    "garden_day": garden_day,
     "van_vote_ties": van_vote_ties,
     "hall_vote_ends": hall_vote_ends,
     "kitchen_vote_opens": kitchen_vote_opens,
@@ -254,6 +279,8 @@ def prepare(w: World, case: dict) -> None:
         leaving_checklist(w)
     if case.get("board"):
         members.grant_role(w.db, w.adrian, "board", None, signer=w.signer, channel="web")
+    for planned in case.get("planned", []):
+        EVENTS[planned](w)
     for title in case.get("adrian_has", []):
         task = _task(w, title) or tasks.create(w.db, w.adrian, tasks.TaskSpec(title=title))
         tasks.take(w.db, w.adrian, task)
@@ -436,7 +463,64 @@ def gate_task_created(w: World) -> bool:
     return task is not None and task.due_on == w.day("fri")
 
 
+def _event(w: World, word: str) -> Event | None:
+    return next((e for e in events.coming(w.db) if word in e.title.lower()), None)
+
+
+def comes(word: str, said: str | None, guests: int = 0) -> Callable[[World], bool]:
+    """What Adrian has answered to the event."""
+
+    def check(w: World) -> bool:
+        mine = events.answer_of(_event(w, word), w.adrian)
+        return (mine and (mine.answer, mine.guests)) == (said and (said, guests))
+
+    return check
+
+
+def breakfast(w: World) -> bool:
+    """On Saturday at 10:00 on the meadow, by Adrian, for everyone."""
+    event = _event(w, "breakfast")
+    return (
+        event is not None
+        and event.host_id == w.adrian.id
+        and event.starts_at == local(w.day("sat"), 10)
+        and event.space is not None
+        and event.space.name == "Meadow"
+        and not event.invites
+    )
+
+
+def breakfast_drafted(w: World) -> bool:
+    draft = drafts.waiting(w.db, w.adrian, "event", utcnow())
+    return (
+        draft is not None
+        and "breakfast" in draft.details["title"].lower()
+        and datetime.fromisoformat(draft.details["starts_at"]) == local(w.day("sat"), 10)
+    )
+
+
+def budget_drafted(w: World) -> bool:
+    """A call, only for Nora and Sarah."""
+    draft = drafts.waiting(w.db, w.adrian, "event", utcnow())
+    return draft is not None and (
+        draft.details["call_link"] == "https://meet.example/budget"
+        and datetime.fromisoformat(draft.details["starts_at"]) == local(w.day("fri"), 18)
+        and set(draft.details["user_ids"]) == {w.people["Nora"].id, w.people["Sarah"].id}
+    )
+
+
 CHECKS: dict[str, Callable[[World], bool]] = {
+    "adrian comes to film night": comes("film", "yes"),
+    "adrian comes to film night with two": comes("film", "yes", 2),
+    "adrian may come to film night": comes("film", "maybe"),
+    "adrian does not come to film night": comes("film", "no"),
+    "adrian has not answered film night": comes("film", None),
+    "adrian has not answered garden day": comes("garden", None),
+    "adrian comes to garden day": comes("garden", "yes"),
+    "the breakfast is planned": breakfast,
+    "the breakfast is drafted": breakfast_drafted,
+    "there is no breakfast": lambda w: _event(w, "breakfast") is None,
+    "the budget call is drafted": budget_drafted,
     "adrian has the trailer on friday 18:00 to 20:00": rented("Trailer", "fri", 18, 20),
     "adrian has the trailer on monday 18:00 to 20:00": rented("Trailer", "mon", 18, 20),
     "adrian has no trailer": lambda w: not _rentals(w, "Trailer"),
@@ -512,7 +596,7 @@ ACTIONS = {
     "vote", "draft_vote", "open_vote", "cancel_vote", "change_my_name",
     "book_stay", "change_stay", "cancel_stay", "arrived", "left_the_property",
     "take_task", "finish_task", "hand_back_task", "move_task", "create_task", "assign_task",
-    "confirm_task",
+    "confirm_task", "answer_event", "create_event", "confirm_event",
 }  # fmt: skip
 
 

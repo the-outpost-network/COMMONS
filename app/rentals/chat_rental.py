@@ -24,7 +24,8 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.base import community, days, members
+from app.base import community, members
+from app.base.days import read_time
 from app.base.models import User
 from app.base.textfmt import when_range
 from app.i18n import en
@@ -34,9 +35,6 @@ from app.rentals.models import Rentable, Rental
 
 # Looking for the nearest free time gives up after this many tries.
 FREE_SLOT_TRIES = 50
-# "2026-12-07 14:00", as the tools ask for it.
-_CLOCK = re.compile(r"\s*(\d{1,2}:\d{2})\s*")
-_WHEN = re.compile(r"\s*(\S.*?)(?: at |[ T])\s*(\d{1,2}):(\d{2})\s*")
 
 
 # --- finding a thing by its name -------------------------------------------------
@@ -124,28 +122,6 @@ def thing_named(db: Session, words: str) -> Rentable | str:
 class Span:
     starts_at: datetime  # UTC
     ends_at: datetime | None  # UTC; None: no end
-
-
-def read_time(value: str, tz: ZoneInfo, now: datetime, after: datetime | None = None) -> datetime:
-    """ "friday 14:00" or "2026-12-07 14:00" in the community's time zone, as UTC. A day
-    of the week is the first one after `after`, or after now."""
-    clock = _CLOCK.fullmatch(value) if after is not None else None
-    if clock:
-        # "18:00 to 20:00": the same day, or past midnight.
-        value = f"{after.astimezone(tz):%A} {clock.group(1)}".lower()
-    m = _WHEN.fullmatch(value)
-    if m is None:
-        raise ValueError(en.CHAT_RENT_TIME_FORMAT.format(value=value))
-    named, hour, minute = m.group(1), int(m.group(2)), int(m.group(3))
-    if hour > 23 or minute > 59:
-        raise ValueError(en.CHAT_RENT_TIME_FORMAT.format(value=value))
-    is_weekday = days.is_weekday(named)
-    earliest = after if after is not None and is_weekday else now
-    day = days.read_day(named, earliest.astimezone(tz).date())
-    found = datetime.combine(day, time(hour, minute), tz)
-    if is_weekday and found <= earliest:
-        found = datetime.combine(day + timedelta(days=1 if clock else 7), time(hour, minute), tz)
-    return found.astimezone(UTC)
 
 
 def read_span(start: str, until: str | None, now: datetime, tz: ZoneInfo) -> Span:

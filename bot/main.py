@@ -67,7 +67,7 @@ from bot.rooms import should_answer
 
 log = logging.getLogger("commons.bot")
 TYPING_MS = 30_000
-BALLOT_MEMORY = 5000  # ballot reactions remembered for removals (since start)
+TAP_MEMORY = 5000  # taps that answered something remembered for removals (since start)
 # Read back at most this many pages of 50 timeline events for the chat history.
 HISTORY_PAGES = 6
 
@@ -134,8 +134,8 @@ class CommonsBot:
         client.add_event_handler(EventType.ROOM_MESSAGE, self.on_message)
         client.add_event_handler(EventType.REACTION, self.on_reaction)
         client.add_event_handler(EventType.ROOM_REDACTION, self.on_redaction)
-        # Reactions that were ballots: event id -> room (a removal gets an answer).
-        self._ballot_reactions: OrderedDict[str, str] = OrderedDict()
+        # Reactions that answered something: event id -> room (a removal gets an answer).
+        self._answer_reactions: OrderedDict[str, str] = OrderedDict()
 
     def _is_local(self, user_id: str) -> bool:
         return user_id.endswith(":" + self.s.server_name)
@@ -159,7 +159,7 @@ class CommonsBot:
         return len(members)
 
     async def on_reaction(self, evt: ReactionEvent) -> None:
-        """A tap on a vote message. Ballots only count in a member's own direct chat."""
+        """A tap on a vote or an invitation. It only counts in a member's own direct chat."""
         if evt.sender == self.s.user_id or evt.timestamp < self.started_ms:
             return
         if not self._is_local(evt.sender):
@@ -168,27 +168,27 @@ class CommonsBot:
         if rel is None or not rel.event_id or not rel.key:
             return
         if await self._joined_count(evt.room_id) > 2:
-            return  # a reaction in a shared room is public: never a ballot
+            return  # a reaction in a shared room is public: never an answer
         try:
             reply = await self.app.reaction(evt.sender, evt.room_id, rel.event_id, rel.key)
         except AppError as e:
             log.warning("COMMONS did not take a tap: %s", e)
             return
         if reply:
-            self._ballot_reactions[str(evt.event_id)] = str(evt.room_id)
-            while len(self._ballot_reactions) > BALLOT_MEMORY:
-                self._ballot_reactions.popitem(last=False)
+            self._answer_reactions[str(evt.event_id)] = str(evt.room_id)
+            while len(self._answer_reactions) > TAP_MEMORY:
+                self._answer_reactions.popitem(last=False)
             out = TextMessageEventContent(msgtype=MessageType.TEXT, body=reply)
             await self.client.send_message(evt.room_id, out)
 
     async def on_redaction(self, evt: RedactionEvent) -> None:
-        """A removed tap keeps the vote; say so, and how to change it."""
+        """A removed tap keeps the answer; say so, and how to change it."""
         if evt.sender == self.s.user_id or evt.timestamp < self.started_ms:
             return
-        room = self._ballot_reactions.pop(str(evt.redacts), None)
+        room = self._answer_reactions.pop(str(evt.redacts), None)
         if room is None or room != str(evt.room_id):
             return
-        out = TextMessageEventContent(msgtype=MessageType.TEXT, body=en.VOTE_TAP_REMOVED)
+        out = TextMessageEventContent(msgtype=MessageType.TEXT, body=en.TAP_REMOVED)
         await self.client.send_message(evt.room_id, out)
 
     async def on_message(self, evt: MessageEvent) -> None:

@@ -103,13 +103,7 @@ def pick(candidates: list[Task], words: str) -> Task | str:
 
 def person(db: Session, words: str) -> User | str:
     """The active member the words name, or what to say instead."""
-    said = words.strip().casefold()
-    people = [m for m in members.list_members(db) if m.is_active]
-    found = [m for m in people if members.member_name(m).casefold() == said]
-    if not found:
-        found = [
-            m for m in people if members.member_name(m).casefold().split()[:1] == said.split()[:1]
-        ]
+    found = members.named(db, words)
     if len(found) == 1:
         return found[0]
     if not found:

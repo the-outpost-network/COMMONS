@@ -735,11 +735,72 @@ EVENT_SAME_WHEN = "The time is the same: {when}."
 EVENT_CHANGED_WHERE = "The place was {old} and is now {new}."
 EVENT_SAME_WHERE = "The place is the same: {where}."
 EVENT_YOUR_ANSWER = (
-    "Their answer is still {answer}. If the change matters to them, they can answer again on "
-    "the Events page until it starts."
+    "Their answer is still {answer}. If the change matters to them, they can answer again, "
+    "here or on the Events page, until it starts."
 )
 EVENT_CANCELLED_FACTS = (
     "{by} cancelled the event \u201c{title}\u201d ({when}). It won't happen. The reason: {reason}"
+)
+
+EVENT_NEW_FACTS = "{who} is hosting a new event: \u201c{title}\u201d, {when}, {where}."
+EVENT_INVITED_HOW = (
+    "They are invited. Ask if they are coming. They can tap \u2705 for yes, \U0001f914 for maybe "
+    "or \u274c for no under this message, or tell you in their own words."
+)
+EVENT_INVITED_HOW_GUESTS = EVENT_INVITED_HOW + " They can bring guests from outside."
+EVENT_ROOM_HOW = (
+    "All members are invited, and each gets an invitation in their private chat with you. "
+    "They can answer there, or on the Events page."
+)
+EVENT_TAPPED = (
+    "Your answer to \u201c{title}\u201d is {answer}{guests}. You can change it until it starts."
+)
+EVENT_TAPPED_GUESTS = "If you bring guests, tell me how many."
+
+# Events in the chat (app/events/chat.py): facts for the model.
+EVENT_CHAT_LINE = "#{id} \u201c{title}\u201d, {when}, {where}"
+EVENT_CHAT_DRAFT_LINE = "\u201c{title}\u201d, {when}, {where}"
+EVENT_CHAT_ONE_GUEST = ", with 1 guest"
+EVENT_CHAT_GUESTS = ", with {n} guests"
+EVENT_CHAT_COMING = "Coming ({n} with all guests): {who}."
+EVENT_CHAT_NOBODY_YET = "nobody yet"
+EVENT_CHAT_SAID = {"maybe": "Maybe: {who}.", "no": "Not coming: {who}."}
+EVENT_CHAT_PLACES = "Places for at most {n} people."
+EVENT_CHAT_AGENDA = "What happens there: {text}"
+EVENT_CHAT_THEIR_ANSWER = "The member's answer: {answer}{guests}."
+EVENT_CHAT_NOT_ANSWERED = "The member is invited and hasn't answered yet."
+EVENT_CHAT_NOT_INVITED = "It is for other people: the member isn't invited."
+EVENT_CHAT_AND_MORE = "And {n} more on the Events page."
+EVENT_CHAT_NONE_TO_PICK = "No event is coming up that could be answered. Nothing was changed."
+EVENT_CHAT_NO_SUCH = "No event fits those words. Nothing was changed. Coming up: {events}."
+EVENT_CHAT_WHICH = "More than one event could be meant: {events}. Nothing was changed. Ask which."
+EVENT_CHAT_NEEDS_TIME = "Nothing was written down: the member gave no time. Ask when it starts."
+EVENT_CHAT_REFUSED = "Nothing was changed. {reason}"
+EVENT_CHAT_ANSWERED = (
+    "Saved. The member's answer to {event}: {answer}{guests}. People coming now, with all "
+    "guests: {n}. They can change it until it starts. {host}, the host, can see it on the "
+    "Events page."
+)
+EVENT_CHAT_NOBODY = "No member or role is called {name}. Nothing was changed."
+EVENT_CHAT_WHICH_PERSON = (
+    "More than one member could be meant: {names}. Nothing was changed. Ask which."
+)
+EVENT_CHAT_DRAFT = (
+    "Not created yet. The event as written down: {what}. Once it is created, everyone "
+    "invited is told. Tell the member what it is and ask if it is right."
+)
+EVENT_CHAT_ALREADY_WAITING = (
+    "Not created: {what} is already written down and waits for the member's yes. "
+    "If they said yes, confirm_event creates it."
+)
+EVENT_CHAT_NO_DRAFT = "There is no event waiting for a yes. Nothing was changed."
+EVENT_CHAT_NOT_SEEN = "The member hasn't seen the event yet. Tell them what it is and ask first."
+EVENT_CHAT_MEANT = (
+    "Nothing was created. You wrote to the member about something else after this event, "
+    "so their yes may be to that. Ask them if they mean the event: {what}."
+)
+EVENT_CHAT_CREATED = (
+    "Created: {event}. The member is the host and counted as coming. Everyone invited is told."
 )
 
 EVENTS_NAV = "Events"
@@ -1268,7 +1329,15 @@ DAY_NOT_ONE = (
     "\u201c{value}\u201d is not a day: give it as the member said it, e.g. friday, tomorrow or "
     "monday next week, or as YYYY-MM-DD."
 )
+DAY_NOT_AS_SAID = (
+    "Nothing was changed: {value} is a {is_day}, but the member said {said}. Give the day in "
+    "their words."
+)
 DAY_WHICH_ONE = "\u201c{value}\u201d could be {first} or {second}. Ask the member which one."
+TIME_NOT_ONE = (
+    'Can\'t read the time "{value}": write the day and the time, e.g. friday 18:00, '
+    "tomorrow 09:30 or 2026-12-24 18:00."
+)
 ASSISTANT_NOW = "It is {now}. {where}"
 ASSISTANT_KNOWN = (
     "What COMMONS knows about what the message, or the one it answers, names:\n{facts}"
@@ -1284,11 +1353,13 @@ ASSISTANT_MEANWHILE = "Said in this room since you last answered:\n{lines}\n\n{s
 NOTIFY_DIRECT = "Your private chat with {name}."
 NOTIFY_ROOM = "The COMMONS room, which everyone in the community can read."
 NOTIFY_NEWS_DIRECT = (
-    "Nobody has written to you. What just happened, for {name}:\n{facts}\n\n"
+    "This note is from the community's records, not from {name}, who can't see it. "
+    "What just happened, for {name}:\n{facts}\n\n"
     "Write your message to {name} in your own words, sticking to these facts."
 )
 NOTIFY_NEWS_ROOM = (
-    "Nobody has written to you. What just happened, for everyone:\n{facts}\n\n"
+    "This note is from the community's records, not from a member, and nobody else can see "
+    "it. What just happened, for everyone:\n{facts}\n\n"
     "Write your post for the room in your own words, sticking to these facts."
 )
 ASSISTANT_TOO_MANY_STEPS = (
@@ -1444,10 +1515,6 @@ CHAT_RENT_NOTHING_CONFIGURED = "There is nothing to rent yet. An admin can add t
 CHAT_RENT_LIST = "Things to rent:\n{lines}"
 CHAT_RENT_WHICH = "That could be {names}. Which one?"
 CHAT_RENT_UNKNOWN = 'Nothing to rent is called "{words}". The things to rent: {names}.'
-CHAT_RENT_TIME_FORMAT = (
-    'Can\'t read the time "{value}": write the day and the time, e.g. friday 18:00, '
-    "tomorrow 09:30 or 2026-12-24 18:00."
-)
 CHAT_RENT_DONE = "Rented for you: {name}, {when}{details}."
 CHAT_RENT_UNDO_HINT = "If you don't need it after all, just tell me."
 CHAT_RENT_LONGER_HINT = "Tell me if you need it longer."
@@ -1763,15 +1830,15 @@ VOTE_CHAT_RECORDED_LAST = (
     "Recorded your vote: {choice} on \u201c{question}\u201d. "
     "Everyone has voted, so the vote is now closed."
 )
-VOTE_TAP_REMOVED = (
-    "Removing a reaction doesn't take your vote back: it still counts. To change it, "
-    "tap another number on the vote message, or \U0001f937 to abstain."
+TAP_REMOVED = (
+    "Removing a reaction doesn't take your answer back: it still counts. To change it, "
+    "tap another one under the same message."
 )
-VOTE_TAP_NOT_A_MEMBER = (
-    "Only active COMMONS members can vote, so I didn't record that. "
+TAP_NOT_A_MEMBER = (
+    "Only active COMMONS members can answer here, so I didn't record that. "
     "Ask an admin if this is a mistake."
 )
-VOTE_TAP_RATE_LIMITED = (
+TAP_RATE_LIMITED = (
     "That's a lot of taps at once, so I didn't record that one. Please wait a minute."
 )
 VOTE_CHAT_CANCEL_NO_REASON = "A vote is only cancelled with a reason, so nothing was cancelled."

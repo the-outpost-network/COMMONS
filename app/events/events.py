@@ -18,7 +18,8 @@ row is locked while someone answers, so two people can't get the same last place
 
 An event is cancelled with a reason, never deleted. Changing it keeps the answers; a
 new time or place is told to everyone who answered, and a cancelled event to everyone
-who said yes or maybe. The host hears of any change someone else makes. Each change
+who said yes or maybe. Everyone invited gets one invitation in their private chat. The
+host hears of any change someone else makes. Each change
 publishes an event on the bus (`event.created`, `event.changed`, `event.cancelled`,
 `event.answered`) once it is committed.
 """
@@ -52,8 +53,10 @@ from app.events.models import (
 from app.events.permissions import ANSWER_EVENTS, CREATE_EVENTS, MANAGE_EVENTS
 from app.i18n import en
 from app.notifications import outbox
+from app.notifications.models import Notification
 
 # The private messages a change causes; their facts are in app/events/messages.py.
+INVITED = "event.invited"
 CHANGED = "event.changed"
 CANCELLED = "event.cancelled"
 
@@ -226,6 +229,14 @@ def place(event: Event) -> str:
     return event.space.name if event.space is not None else en.EVENT_CALL
 
 
+def where(space: Space | None, call_link: str | None) -> str:
+    """Where it is, with the link to the call."""
+    parts = [space.name] if space is not None else []
+    if call_link:
+        parts.append(en.EVENT_CALL_AT.format(link=call_link))
+    return ", ".join(parts)
+
+
 # --- checks --------------------------------------------------------------------------
 
 
@@ -254,7 +265,9 @@ def _link(value: str | None) -> str | None:
     return link
 
 
-def _check_spec(db: Session, spec: EventSpec, event: Event | None, now: datetime) -> EventSpec:
+def check_spec(
+    db: Session, spec: EventSpec, *, event: Event | None = None, now: datetime
+) -> EventSpec:
     """The spec, cleaned; or why it can't be. `event`: the one being changed."""
     title = _line(spec.title, TITLE_MAX)
     if title is None:
@@ -352,6 +365,26 @@ def _tell(
         )
 
 
+def _invite(db: Session, event: Event, actor: User, now: datetime) -> None:
+    """Queue the invitation of everyone invited who has none yet and hasn't answered."""
+    subject = ("event", event.id)
+    had = set(
+        db.scalars(
+            select(Notification.user_id).where(
+                Notification.kind == INVITED,
+                Notification.subject_kind == subject[0],
+                Notification.subject_id == subject[1],
+            )
+        )
+    )
+    invited = {
+        p.id
+        for p in members.list_members(db)
+        if is_invited(event, p) and answer_of(event, p) is None
+    }
+    _tell(db, INVITED, event, invited - had, actor, now)
+
+
 def when_and_where(event: Event) -> dict:
     """What a message about a change has to compare; readable again from its details."""
     return {
@@ -390,7 +423,7 @@ def create(db: Session, actor: User, spec: EventSpec, *, now: datetime | None = 
     _check_active(actor)
     if not actor.may(CREATE_EVENTS):
         raise NotAllowed(en.EVENT_NOT_CREATOR)
-    spec = _check_spec(db, spec, None, now)
+    spec = check_spec(db, spec, now=now)
     event = Event(host_id=actor.id, created_at=now)
     _write(event, spec)
     db.add(event)
@@ -399,6 +432,7 @@ def create(db: Session, actor: User, spec: EventSpec, *, now: datetime | None = 
     db.flush()
     db.refresh(event)
     _publish(db, "created", event, actor)
+    _invite(db, event, actor, now)
     return event
 
 
@@ -419,7 +453,7 @@ def change(
         raise NotAllowed(en.EVENT_NOT_YOURS)
     event = _locked(db, event)
     _still_on(db, event, now)
-    spec = _check_spec(db, spec, event, now)
+    spec = check_spec(db, spec, event=event, now=now)
     there = headcount(event)
     fewer = spec.max_people is not None and spec.max_people != event.max_people
     if fewer and spec.max_people < there:
@@ -436,6 +470,7 @@ def change(
     if when_and_where(event) != was:
         told |= {a.user_id for a in event.answers}
     _tell(db, CHANGED, event, told, actor, now, before={"title": old_title, **was})
+    _invite(db, event, actor, now)
 
 
 def cancel(

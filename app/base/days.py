@@ -1,4 +1,4 @@
-"""Days as a member names them: "friday", "monday next week", "tomorrow".
+"""Days and times as a member names them: "friday", "monday next week", "tomorrow 18:00".
 
 The model passes a day on in the member's own words and code finds the date: a small
 model gets the date of "Friday" wrong, even with the coming days written out for it.
@@ -7,7 +7,8 @@ model gets the date of "Friday" wrong, even with the coming days written out for
 from __future__ import annotations
 
 import re
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from app.i18n import en
 
@@ -17,6 +18,9 @@ _NAME = "|".join(f"{day}|{day[:3]}" for day in WEEKDAYS)
 _WEEKDAY = re.compile(rf"(?:on |this |coming )?({_NAME})")
 _NEXT_WEEK = re.compile(rf"(?:on )?({_NAME}),? (?:of )?next week|next week,? (?:on )?({_NAME})")
 _NEXT = re.compile(rf"next ({_NAME})")
+# "2026-12-07 14:00", as the tools ask for it.
+_CLOCK = re.compile(r"\s*(\d{1,2}:\d{2})\s*")
+_WHEN = re.compile(r"\s*(\S.*?)(?: at |[ T])\s*(\d{1,2}):(\d{2})\s*")
 
 
 def is_weekday(value: str) -> bool:
@@ -48,6 +52,44 @@ def read_day(value: str, today: date, *, over: bool = False) -> date:
         return date.fromisoformat(text)
     except ValueError:
         raise ValueError(en.DAY_NOT_ONE.format(value=value.strip())) from None
+
+
+def check_as_said(value: str, said: str) -> None:
+    """ValueError if `value` is a date the model worked out itself and got wrong: the
+    member's message names a day of the week, and the date is another one."""
+    try:
+        day = date.fromisoformat(_plain(value))
+    except ValueError:
+        return
+    named = [d for d in WEEKDAYS if re.search(rf"\b{d}\b", said.casefold())]
+    if named and WEEKDAYS[day.weekday()] not in named:
+        raise ValueError(
+            en.DAY_NOT_AS_SAID.format(
+                value=value.strip(), is_day=f"{day:%A}", said=" / ".join(named)
+            )
+        )
+
+
+def read_time(value: str, tz: ZoneInfo, now: datetime, after: datetime | None = None) -> datetime:
+    """ "friday 14:00" or "2026-12-07 14:00" in the community's time zone, as UTC. A day
+    of the week is the first one after `after`, or after now."""
+    clock = _CLOCK.fullmatch(value) if after is not None else None
+    if clock:
+        # "18:00 to 20:00": the same day, or past midnight.
+        value = f"{after.astimezone(tz):%A} {clock.group(1)}".lower()
+    m = _WHEN.fullmatch(value)
+    if m is None:
+        raise ValueError(en.TIME_NOT_ONE.format(value=value))
+    named, hour, minute = m.group(1), int(m.group(2)), int(m.group(3))
+    if hour > 23 or minute > 59:
+        raise ValueError(en.TIME_NOT_ONE.format(value=value))
+    weekday = is_weekday(named)
+    earliest = after if after is not None and weekday else now
+    day = read_day(named, earliest.astimezone(tz).date())
+    found = datetime.combine(day, time(hour, minute), tz)
+    if weekday and found <= earliest:
+        found = datetime.combine(day + timedelta(days=1 if clock else 7), time(hour, minute), tz)
+    return found.astimezone(UTC)
 
 
 def _plain(value: str) -> str:

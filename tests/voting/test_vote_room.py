@@ -75,7 +75,7 @@ def remember(client, pid, kind="room", event="$room", room=None, user=None):
 
 def tap(client, sender, event, key, room="!dm:x"):
     body = {"sender": sender, "room_id": room, "event_id": event, "key": key}
-    r = client.post("/internal/votes", json=body, headers=AUTH)
+    r = client.post("/internal/taps", json=body, headers=AUTH)
     assert r.status_code == 200, r.text
     return r.json()["reply"]
 
@@ -224,10 +224,11 @@ def test_no_tap_after_the_vote_ended(client, db, log_signer, people):
 def test_non_members_and_deactivated_members_get_a_polite_refusal(client, db, log_signer, people):
     p = open_vote(db, log_signer, people["anna"])
     remember(client, p.id, kind="direct", event="$ben", user=BEN)
-    assert "Only active COMMONS members can vote" in tap(client, "@eve:other.example", "$ben", ONE)
+    refused = "Only active COMMONS members can answer"
+    assert refused in tap(client, "@eve:other.example", "$ben", ONE)
     people["ben"].deactivated_at = utcnow()
     db.commit()
-    assert "Only active COMMONS members can vote" in tap(client, BEN, "$ben", ONE)
+    assert refused in tap(client, BEN, "$ben", ONE)
     assert ballots(db) == []
 
 
@@ -513,6 +514,9 @@ class FakeApp:
     async def vote_message(self, pid, kind, room, event, user):
         self.mapped.append((pid, kind, room, event, user))
 
+    async def shown(self, nid, room, event):
+        self.mapped.append((nid, room, event))
+
 
 def test_bot_adds_buttons_and_reports_the_message():
     rooms = FakeRooms()
@@ -522,6 +526,15 @@ def test_bot_adds_buttons_and_reports_the_message():
     assert app.mapped == [(7, "direct", "!dm", "$msg", BEN)]
     assert rooms.reactions == [("!dm", "$msg", k) for k in (ONE, TWO, SHRUG)]
     assert app.done == [1]
+
+
+def test_an_invitation_gets_its_emojis_and_is_reported_too():
+    rooms = FakeRooms()
+    app = FakeApp([{"id": 4, "text": "t", "recipients": [BEN], "keys": ["✅", "❌"]}])
+    anyio.run(Notifier(rooms, app, BOT).tick)
+    assert app.mapped == [(4, "!dm", "$msg")]
+    assert rooms.reactions == [("!dm", "$msg", k) for k in ("✅", "❌")]
+    assert app.done == [4]
 
 
 def test_results_get_no_buttons():
