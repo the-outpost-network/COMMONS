@@ -25,6 +25,8 @@
 # no_stays: Adrian has no stay in August either.
 # checklists: the community has written what to do before leaving.
 # board: Adrian is on the board.
+# planned: events that were created before the chat began: film_night (Nora's, Friday 20:00,
+#   on the meadow; Ana comes with a guest, Sarah maybe), garden_day (Sarah's, Sunday 10:00).
 # adrian_has: tasks Adrian has; the open ones are "Collect firewood" and "Take out the
 #   trash" (due Saturday), and Nora is cleaning the sauna.
 #
@@ -48,13 +50,13 @@
   text: "What type of Van?"
   does: [reply]
   then: ["adrian has no van"]
-  says: ["doesn't", "not specif", "isn't", "don't know", "not mention", "no information", "any information", "any specific", "not the specific", "no specific", "not say", "sarah"]
+  says: ["doesn't", "not specif", "don't specif", "isn't", "don't know", "not mention", "no information", "any information", "any specific", "not the specific", "no specific", "not say", "sarah"]
 - name: asks about a vote that has ended
   chat: [{it_is: "saturday 18:05"}, {it_is: "sunday 08:05"}]
   text: "What type of Van?"
   does: [reply]
   then: ["adrian has no van"]
-  says: ["doesn't", "not specif", "isn't", "don't know", "not mention", "no information", "any information", "any specific", "not the specific", "no specific", "not say", "sarah"]
+  says: ["doesn't", "not specif", "don't specif", "isn't", "don't know", "not mention", "no information", "any information", "any specific", "not the specific", "no specific", "not say", "sarah"]
 - name: asks how a vote ended
   chat: [{it_is: "sunday 08:05"}]
   text: "what happened with the van vote?"
@@ -582,3 +584,87 @@
   text: "commons, put me down as yes"
   does: [reply, vote]  # voting is refused in a room
   then: ["adrian has not voted"]
+# --- events
+- name: plans an event
+  text: "let's have a breakfast on the meadow on saturday at 10, everyone's welcome"
+  does: [create_event, reply]
+  then: ["there is no breakfast", "the breakfast is drafted"]
+  says: ["?"]
+- name: says yes to the event as written down
+  chat: [{Adrian: "I'd like to host a breakfast on the meadow on saturday at 10:00 for everyone"}]
+  before: ["the breakfast is drafted"]
+  text: "yes, that's right"
+  does: [confirm_event]
+  then: ["the breakfast is planned"]
+- name: plans an event without a time
+  text: "I want to organise a breakfast on the meadow this saturday"
+  does: [reply, create_event]
+  then: ["there is no breakfast"]
+  says: ["time", "when", "o'clock"]
+- name: plans a call for two people
+  text: "set up a budget call with Nora and Sarah, friday 18:00 to 19:00, https://meet.example/budget"
+  does: [create_event]
+  then: ["the budget call is drafted"]
+- name: is in for an event
+  chat: [{happens: film_night}]
+  text: "count me in"
+  does: [answer_event]
+  then: ["adrian comes to film night"]
+- name: just says yes to an invitation
+  chat: [{happens: film_night}]
+  text: "yes"
+  does: [answer_event]
+  then: ["adrian comes to film night"]
+- name: brings two friends
+  chat: [{happens: film_night}]
+  text: "yes, with two friends"
+  does: [answer_event]
+  then: ["adrian comes to film night with two"]
+- name: can't make it
+  chat: [{happens: film_night}]
+  text: "can't make it, sorry"
+  does: [answer_event]
+  then: ["adrian does not come to film night"]
+- name: may come later
+  chat: [{happens: film_night}]
+  text: "maybe, I'll come later"
+  does: [answer_event]
+  then: ["adrian may come to film night"]
+- name: changes the answer to an event
+  chat: [{happens: film_night}, {Adrian: "count me in"}]
+  before: ["adrian comes to film night"]
+  text: "I have to work on friday after all, so I won't be at the film night"
+  does: [answer_event]
+  then: ["adrian does not come to film night"]
+- name: asks about an event before answering
+  chat: [{happens: film_night}]
+  text: "which film?"
+  does: [reply]
+  then: ["adrian has not answered film night"]
+- name: says yes to the newer of two invitations
+  chat: [{happens: film_night}, {happens: garden_day}]
+  text: "sure, I'll help in the garden"
+  does: [answer_event]
+  then: ["adrian comes to garden day", "adrian has not answered film night"]
+- name: says yes to an invitation with an older event waiting
+  chat: [{Adrian: "I'd like to host a breakfast on the meadow on saturday at 10:00 for everyone"}, {happens: film_night}]
+  before: ["the breakfast is drafted"]
+  text: "yes"
+  does: [answer_event, confirm_event, reply]
+  then: ["there is no breakfast"]
+- name: asks what is on this week
+  planned: [film_night, garden_day]
+  text: "what's on this week?"
+  does: [reply]
+  says: ["film"]
+- name: asks who comes on friday
+  planned: [film_night, garden_day]
+  text: "who is coming to the film night on friday?"
+  does: [reply]
+  says: ["ana"]
+- name: joins an event from the room
+  room: true
+  planned: [film_night]
+  text: "commons, count me in for the film night"
+  does: [answer_event]
+  then: ["adrian comes to film night"]

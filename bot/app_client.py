@@ -121,10 +121,16 @@ class AppClient:
             },
         )
 
+    async def shown(self, notification_id: int, room_id: str, event_id: str) -> None:
+        """Tell the app which Matrix message shows this one, so taps on it count."""
+        await self._post(
+            f"/notifications/{notification_id}/shown", {"room_id": room_id, "event_id": event_id}
+        )
+
     async def reaction(self, sender: str, room_id: str, event_id: str, key: str) -> str | None:
-        """A tap on a message; the app's answer if it was a ballot, else None."""
+        """A tap on a message; the app's reply if it answered something, else None."""
         data = await self._post(
-            "/votes", {"sender": sender, "room_id": room_id, "event_id": event_id, "key": key}
+            "/taps", {"sender": sender, "room_id": room_id, "event_id": event_id, "key": key}
         )
         reply = data.get("reply")
         return reply if isinstance(reply, str) and reply.strip() else None

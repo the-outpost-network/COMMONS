@@ -1,4 +1,5 @@
-"""The bot's side of Notifications: /internal/notifications, /internal/events.
+"""The bot's side of Notifications: /internal/notifications, /internal/taps,
+/internal/events.
 
 Like every /internal route, only reachable on the internal Docker network and only
 with the service token.
@@ -11,12 +12,15 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Header, HTTPException, Path, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from app.base import community_room, members
 from app.base.auth import DB
 from app.base.internal import ServiceToken
+from app.base.matrix_oauth import USER_ID_RE
 from app.base.models import utcnow
-from app.notifications import backup_alert, outbox, stream
+from app.i18n import en
+from app.notifications import backup_alert, outbox, stream, taps
 
 router = APIRouter(prefix="/internal")
 
@@ -83,6 +87,65 @@ def notification_delivered(
         raise HTTPException(status_code=404, detail="unknown notification")
     db.commit()
     return {"ok": True}
+
+
+RoomId = Annotated[str, Field(min_length=2, max_length=255, pattern=r"^![^\s]+$")]
+EventId = Annotated[str, Field(min_length=2, max_length=255, pattern=r"^\$[^\s]+$")]
+
+
+class Shown(BaseModel):
+    room_id: RoomId
+    event_id: EventId
+
+
+@router.post("/notifications/{notification_id}/shown")
+def notification_shown(
+    notification_id: Annotated[int, Path(ge=1)], body: Shown, db: DB, _: ServiceToken
+) -> dict[str, bool]:
+    """Internal (service token): which chat message shows this one, so taps on it count."""
+    if community_room.is_shared_room(db, body.room_id):
+        raise HTTPException(status_code=400, detail="the community room is not a private chat")
+    if not taps.shown(db, notification_id, body.room_id, body.event_id):
+        raise HTTPException(status_code=404, detail="unknown notification")
+    db.commit()
+    return {"ok": True}
+
+
+class Tap(BaseModel):
+    sender: str = Field(max_length=255, pattern=USER_ID_RE.pattern)
+    room_id: RoomId
+    event_id: EventId
+    key: str = Field(min_length=1, max_length=16)
+
+
+@router.post("/taps")
+def tap(body: Tap, request: Request, db: DB, _: ServiceToken) -> dict[str, str | None]:
+    """Internal (service token): an emoji tapped under a message, as whoever tapped it.
+
+    A tap that answers nothing gets the reply null; a refusal comes back as the reply
+    to post.
+    """
+    state = request.app.state
+    message = taps.tapped_message(db, body.event_id)
+    if message is None:
+        return {"reply": None}
+    member = members.ensure_member(db, body.sender, state.settings.matrix_server_name)
+    if member is None or not member.is_active:
+        return {"reply": en.TAP_NOT_A_MEMBER}
+    db.commit()  # keep a membership that was just created
+    if not state.tap_limit.allow(body.sender):
+        return {"reply": en.TAP_RATE_LIMITED}
+    reply = taps.tap(
+        db,
+        member,
+        message,
+        body.key,
+        room_id=body.room_id,
+        signer=state.log_signer,
+        now=utcnow(),
+        tz=ZoneInfo(state.settings.timezone),
+    )
+    return {"reply": reply}
 
 
 @router.get("/events")

@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.base import community_room, decision_log, features
+from app.base import decision_log, features
 from app.base.audit import decision_of
 from app.base.models import DecisionLog, User
 from app.i18n import en
@@ -501,20 +501,6 @@ def remember_message(
     return True
 
 
-def is_vote_message(db: Session, event_id: str) -> bool:
-    """A direct vote message: the only messages whose taps can be ballots."""
-    return (
-        db.scalar(
-            select(Notification.id).where(
-                Notification.chat_message_id == event_id,
-                Notification.kind.in_(TAPPABLE),
-                Notification.user_id.is_not(None),
-            )
-        )
-        is not None
-    )
-
-
 def _choice_for_key(p: Proposal, key: str) -> governance.Choice | None:
     key = key.replace("\ufe0f", "")
     if key == ABSTAIN_KEY:
@@ -528,26 +514,15 @@ def _choice_for_key(p: Proposal, key: str) -> governance.Choice | None:
 def tap(
     db: Session,
     member: User,
-    event_id: str,
+    message: Notification,
     key: str,
     *,
-    room_id: str,
     signer: decision_log.Signer,
     now: datetime,
     tz: ZoneInfo,
 ) -> str | None:
-    """A reaction on a vote message in `member`'s own direct chat; None = not a ballot."""
-    if community_room.is_shared_room(db, room_id):
-        return None
-    message = db.scalar(
-        select(Notification).where(
-            Notification.chat_message_id == event_id,
-            Notification.kind.in_(TAPPABLE),
-            Notification.user_id == member.id,
-        )
-    )
-    if message is None or message.details.get("room_id") != room_id:
-        return None
+    """A tap on the member's own vote message (app/notifications/taps.py); None = not a
+    ballot."""
     p = db.get(Proposal, message.subject_id)
     if p is None or p.secret:  # a tap is stored unencrypted: never a secret ballot
         return None
@@ -555,3 +530,6 @@ def tap(
     if choice is None:
         return None
     return _record(db, member, p, choice, signer, now, tz)
+
+
+TAPS = dict.fromkeys(TAPPABLE, tap)

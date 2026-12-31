@@ -74,7 +74,7 @@ def test_the_board_shows_no_vote_card(admin):
 
 @pytest.mark.parametrize(
     ("method", "path"),
-    [("GET", "/internal/notifications"), ("GET", "/internal/events"), ("POST", "/internal/votes")],
+    [("GET", "/internal/notifications"), ("GET", "/internal/events"), ("POST", "/internal/taps")],
 )
 def test_nothing_goes_out_to_the_chat(admin, method, path):
     assert admin.request(method, path, headers=AUTH).status_code == 404

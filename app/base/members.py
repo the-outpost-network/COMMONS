@@ -388,6 +388,14 @@ DISPLAY_NAME_MAX = 64
 _QUOTES = "\"'\u201c\u201d\u2018\u2019\u00ab\u00bb"
 
 
+def named(db: Session, words: str) -> list[User]:
+    """The active members `words` names: by their whole name, or else by the first."""
+    said = words.strip().casefold()
+    people = [m for m in list_members(db) if m.is_active]
+    whole = [m for m in people if member_name(m).casefold() == said]
+    return whole or [m for m in people if member_name(m).casefold().split()[:1] == said.split()[:1]]
+
+
 def clean_display_name(raw: str) -> str:
     """Normalize a requested display name, or raise MemberError.
 

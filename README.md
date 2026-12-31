@@ -356,15 +356,20 @@ Each member has one current answer (`event_answer`), which they can change until
 
 **Events on the web** (`/events`, **Events** in the menu, `app/events/event_page.py`): what is coming first, then what is over. Each line shows the time, the place, the host, how many people come and the member's own answer, with **Yes**, **Maybe** and **No** one tap away; that tap keeps the number of guests given before. **New event** asks for the title, start and place; who is invited, guests and places are behind **More**. The page of one event shows the agenda and who answered what, takes the number of guests, and lets the host, the board and admins change or cancel it. The board (`/`) shows the next event with the member's answer. Every action is a form that posts and redirects, so the pages work without JavaScript.
 
+**Events in chat** (`app/events/chat.py`), in the private chat with COMMONS and in a room: "what's on this week?", "who is coming on Friday?", "count me in", "yes, with two friends", "film night on Friday at 20:00 in the theatre". An answer is taken at once and can be changed. Creating an event takes two messages, because everyone invited is told: COMMONS says what it understood and creates it after the member's yes. A yes to an invitation never creates an older draft. Day, time, space, the link to a call, the number of places and who is invited can be said in chat; changing and cancelling are on the web. Code finds the date from the day the member named, and refuses a date that is on another day of the week than the one they wrote.
+
+**The invitation:** everyone invited gets one in their private chat, except the host, and answers it in words or by tapping ✅, 🤔 or ❌ under it (`app/notifications/taps.py`, the same way as an open vote). Reactions aren't encrypted, but who comes is no secret. An event for all members is also posted once in the COMMONS room; one for a role or some people is not. A post still waiting for the end of the quiet hours follows changes, and goes if the event is cancelled.
+
 **Event messages** (`app/events/messages.py`), through Notifications, so quiet hours and each member's choices apply:
 
 | When | Who is told |
 |---|---|
+| It is created, or someone is invited later | everyone invited, once, unless they have answered; the COMMONS room, if it is for all members |
 | The time or the place changed | everyone who answered, with the old and the new |
 | Something else changed | the host, if someone else changed it |
 | It is cancelled | everyone who said yes or maybe, and the host, with the reason |
 
-Nobody is told of what they did themselves. A new event is not announced yet, and nobody is reminded of one.
+Nobody is told of what they did themselves. Nobody is reminded of an event yet.
 
 ## Forecasts
 

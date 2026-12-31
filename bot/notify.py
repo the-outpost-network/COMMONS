@@ -43,6 +43,8 @@ class Outbox(Protocol):
         self, proposal_id: int, kind: str, room_id: str, event_id: str, user_id: str | None
     ) -> None: ...
 
+    async def shown(self, notification_id: int, room_id: str, event_id: str) -> None: ...
+
 
 @dataclass
 class DirectChat:
@@ -102,14 +104,19 @@ class Notifier:
             item["text"] = text
         event_id = await self.rooms.send(chat.room_id, item["text"])
         keys = item.get("keys") or []
-        if keys and isinstance(item.get("proposal_id"), int):
+        if keys:
             # Remember the message first, so a quick tap already counts.
-            await self.app.vote_message(item["proposal_id"], "direct", chat.room_id, event_id, user)
+            if isinstance(item.get("proposal_id"), int):
+                await self.app.vote_message(
+                    item["proposal_id"], "direct", chat.room_id, event_id, user
+                )
+            else:
+                await self.app.shown(item["id"], chat.room_id, event_id)
             for key in keys:
                 try:
                     await self.rooms.react(chat.room_id, event_id, key)
-                except Exception as e:  # the typed "vote 12 1" still works
-                    log.warning("could not add a vote button: %s", type(e).__name__)
+                except Exception as e:  # answering in words still works
+                    log.warning("could not add an emoji to tap: %s", type(e).__name__)
         return True
 
     async def tick(self) -> None:
@@ -151,7 +158,7 @@ class Notifier:
             try:
                 await self.tick()
             except AppError as e:
-                log.warning("could not fetch vote messages: %s", e)
+                log.warning("could not fetch messages: %s", e)
             except Exception:
-                log.exception("sending vote messages failed")
+                log.exception("sending messages failed")
             await asyncio.sleep(interval)
