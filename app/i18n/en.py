@@ -210,7 +210,9 @@ RESOURCES_DELETE_EFFECTS = (
 # --- Calendar (app/calendar/calendar_page.py) ----------------------------------------
 CAL_NAV = "Calendar"
 CAL_TITLE = "Calendar"
-CAL_INTRO = "Who has which vehicle or tool when. Everyone sees every rental."
+CAL_INTRO = (
+    "What happens when, and who has which vehicle or tool. Everyone sees every event and rental."
+)
 CAL_RENT = "Rent something"
 CAL_MONTH = "Month"
 CAL_WEEK = "Week"
@@ -221,11 +223,12 @@ CAL_ALL = "Everything"
 CAL_TYPES = {"space": "Spaces", "vehicle": "Vehicles", "tool": "Tools"}
 CAL_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 CAL_MORE = "+{n} more"
-CAL_NOTHING = "Nothing rented."
+CAL_NOTHING = "Nothing planned."
+CAL_NOTHING_RENTED = "Nothing rented."
 CAL_MONTH_EMPTY = "Nothing is rented in {month}."
 CAL_FILTER = "Show"
 CAL_VIEW = "View"
-CAL_EARLIER_EMPTY = "Nothing was rented on the {n} earlier days of this week."
+CAL_EARLIER_EMPTY = "Nothing on the earlier days of this week."
 CAL_SUBMIT = "Rent it"
 CAL_NOW = "Out right now"
 CAL_WITH_UNTIL = "{name} is with {who} until {until}"
@@ -284,10 +287,12 @@ CAL_DONE = {
 # --- Phone calendar (app/calendar/phone_calendar.py) ---------------------------------
 PHONE_TITLE = "Phone calendar"
 PHONE_INTRO = (
-    "Your rentals in your phone's calendar. Subscribe to your link once; "
-    "new and changed rentals show up there by themselves, usually within an hour."
+    "Your dates in your phone's calendar. Subscribe to your link once; "
+    "whatever is new or changed shows up there by itself, usually within an hour."
 )
-PHONE_ONLY_MINE = "For now it shows only your own rentals."
+PHONE_ONLY_MINE = (
+    "It shows only what is yours: your rentals and stays, and the events you are invited to."
+)
 PHONE_NETWORK = (
     "It works while your phone is at the Outpost or connected to its VPN, like the rest of Commons."
 )
@@ -300,7 +305,7 @@ PHONE_HOW = (
     ("Mac", "Calendar → File → New Calendar Subscription, then paste the link."),
     (
         "Android",
-        "Install the free app ICSx⁵ and add the link there; your rentals then appear "
+        "Install the free app ICSx⁵ and add the link there; your dates then appear "
         "in your normal calendar.",
     ),
     (
@@ -321,7 +326,7 @@ PHONE_DONE = {
     "created": "Your new link is ready.",
     "revoked": "Your link no longer works.",
 }
-ICS_CALENDAR_NAME = "Commons: my rentals and stays"
+ICS_CALENDAR_NAME = "Commons: my calendar"
 ICS_GOING_TO = " → {destination}"
 ICS_RENTED_IN = "Rented in Commons."
 
@@ -840,9 +845,17 @@ EVENTS_COMING_OF = "{n} of {places} places taken"
 EVENTS_YOU_SAID = "you said {answer}"
 EVENTS_YOU_BRING = "you bring {n}"
 EVENTS_CANCELLED = "cancelled"
+EVENTS_NONE_THAT_DAY = "No events."
 EVENTS_BOARD_TITLE = "Next event"
 EVENTS_BOARD_MORE = "{n} more coming up"
 EVENT_ANSWERS = {"yes": "Yes", "maybe": "Maybe", "no": "No"}
+# On the phone (app/events/dates.py).
+ICS_EVENT_ANSWERED = "{answer}: {title}"
+ICS_EVENT_OPEN = "Coming? {title}"
+ICS_EVENT_CALL = "Call: {link}"
+ICS_EVENT_ANSWER = "Answer in Commons"
+ICS_EVENT_CHANGE = "Change your answer in Commons"
+ICS_EVENT_SEE = "See it in Commons"
 EVENT_ANSWER_LABEL = "Your answer to {title}"
 EVENT_ARE_YOU_COMING = "Are you coming?"
 EVENT_GUESTS = "Guests you bring"

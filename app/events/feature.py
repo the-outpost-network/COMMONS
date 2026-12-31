@@ -1,8 +1,9 @@
 """Events: what happens when and where, and who comes.
 
 The event and its rules (events.py), the Events pages (event_page.py), the chat
-(chat.py), and what COMMONS tells people: the invitation, what changed (messages.py), and
-the reminders before it starts (reminders.py).
+(chat.py), the calendar on the web and the phone (dates.py), and what COMMONS tells
+people: the invitation, what changed (messages.py), and the reminders before it starts
+(reminders.py).
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from collections.abc import AsyncIterator
 from fastapi import FastAPI
 
 from app.base.features import Feature, NavLink
-from app.events import chat, event_page, events, messages, permissions, reminders
+from app.events import chat, dates, event_page, events, messages, permissions, reminders
 from app.i18n import en
 
 
@@ -38,6 +39,7 @@ FEATURE = Feature(
     nav=(NavLink("/events", en.EVENTS_NAV, "events", 18),),
     lifespan=_lifespan,
     parts={
+        "calendar": dates.CALENDAR,
         "chat": chat.CHAT,
         "board_sections": event_page.board_section,
         "permissions": permissions.PERMISSIONS,

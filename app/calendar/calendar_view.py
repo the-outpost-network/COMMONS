@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.base import features
 from app.base.features import CalendarSource, DayLine
 from app.base.models import User, utcnow
+from app.i18n import en
 from app.rentals import rentables
 from app.rentals import rentals as cal
 from app.rentals.models import THING_TYPES, Rentable, Rental
@@ -41,13 +42,21 @@ class Item:
     end: datetime  # local: the end, or when it was given back early
 
 
+@dataclass(frozen=True)
+class Line:
+    """What another feature has on one day; `kind` is its key, for the colour."""
+
+    kind: str
+    line: DayLine
+
+
 @dataclass
 class Day:
     day: date
     in_month: bool
     is_today: bool
     items: list[Item] = field(default_factory=list)
-    lines: list[DayLine] = field(default_factory=list)
+    lines: list[Line] = field(default_factory=list)
 
     @property
     def shown(self) -> list[Item]:
@@ -99,6 +108,13 @@ def make_filter(db: Session, type_: str | None, thing: str | None) -> Filter:
     if any(s.key == type_ for s in sources(db)):
         return Filter(source=type_)
     return Filter()
+
+
+def nothing(flt: Filter, sources_: list[CalendarSource]) -> str:
+    """What an empty day says, for what is shown."""
+    if flt.query() == {}:
+        return en.CAL_NOTHING
+    return next((s.nothing for s in sources_ if s.key == flt.source), en.CAL_NOTHING_RENTED)
 
 
 def local_range(first: date, last: date, tz: ZoneInfo) -> tuple[datetime, datetime]:
@@ -181,7 +197,7 @@ def add_lines(db: Session, days_: list[Day], member: User, flt: Filter) -> None:
         found = source.days(db, member, first, last)
         for d in days_:
             if d.day in found:
-                d.lines.append(found[d.day])
+                d.lines += [Line(source.key, line) for line in found[d.day]]
 
 
 def build(

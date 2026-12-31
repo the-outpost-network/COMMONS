@@ -26,14 +26,16 @@
     {% if full and b.note %}<span class="note">{{ b.note }}</span>{% endif %}
   </a>
 {%- endmacro %}
-{# What another feature has on a day, e.g. "12 people here": one line in the month
+{# What another feature has on a day, e.g. "12 people here" or an event: one or two lines in the month
    view; the week view lists its details under it. #}
-{% macro line(l, full=false) -%}
+{% macro line(entry, full=false) -%}
+  {% set l = entry.line %}
   {% if full %}
-    <div class="cal-line full">{% if l.href %}<a href="{{ l.href }}"><b>{{ l.text }}</b></a>{% else %}<b>{{ l.text }}</b>{% endif %}
+    <div class="cal-line wide of-{{ entry.kind }}">{% if l.href %}<a href="{{ l.href }}"><b>{{ l.text }}</b></a>{% else %}<b>{{ l.text }}</b>{% endif %}
       {% if l.details %}<ul class="plain">{% for d in l.details %}<li>{{ d }}</li>{% endfor %}</ul>{% endif %}</div>
   {%- else -%}
-    <a class="cal-line" href="{{ l.href or url(view='week') }}" title="{{ l.text }}">{{ l.text }}</a>
+    {% set label %}{{ l.text }}{% if l.sub %}, {{ l.sub }}{% endif %}{% endset %}
+    <a class="cal-line of-{{ entry.kind }}" href="{{ l.href or url(view='week') }}" title="{{ label }}" aria-label="{{ label }}"><span class="l1">{{ l.short or l.text }}</span>{% if l.sub %}<span class="l2">{{ l.sub }}</span>{% endif %}</a>
   {%- endif %}
 {%- endmacro %}
 {% block content %}
@@ -110,7 +112,7 @@
                    "+n more"; the phone list has room for every rental. #}
                 {% for l in d.lines %}{{ line(l) }}{% endfor %}
                 {% for i in d.items %}{% if loop.index > d.shown | length %}<span class="extra">{{ item(i) }}</span>{% else %}{{ item(i) }}{% endif %}{% endfor %}
-                {% if d.is_today and not d.items and not d.lines %}<span class="none">{{ en.CAL_NOTHING }}</span>{% endif %}
+                {% if d.is_today and not d.items and not d.lines %}<span class="none">{{ nothing }}</span>{% endif %}
                 {% if d.more %}<a class="more" href="{{ url(view='week', day=d.day) }}">{{ en.CAL_MORE.format(n=d.more) }}</a>{% endif %}
                 {% if d.day >= today %}<a class="add" href="/calendar/new?day={{ d.day.isoformat() }}{% if v.flt.thing %}&thing={{ v.flt.thing.slug | urlencode }}{% endif %}" aria-label="{{ en.CAL_RENT }}, {{ d.day.day }} {{ d.day.strftime('%B') }}">+</a>{% endif %}
               </div>
@@ -120,14 +122,14 @@
       </div>
     {% else %}
       {% set hidden = v.weeks[0] | selectattr("items", "eq", []) | selectattr("lines", "eq", []) | selectattr("day", "lt", today) | list %}
-      {% if hidden %}<p class="cal-hidden-note">{{ en.CAL_EARLIER_EMPTY.format(n=hidden | length) }}</p>{% endif %}
+      {% if hidden %}<p class="cal-hidden-note">{{ en.CAL_EARLIER_EMPTY }}</p>{% endif %}
       <div class="cal-weekview">
         {% for d in v.weeks[0] %}
           <div class="cal-wday{{ ' today' if d.is_today }}{{ ' past' if d.day < today }}{{ ' empty' if not d.items and not d.lines }}">
             <div class="wday-h"><h3>{% if d.is_today %}{{ en.RELATIVE_DAYS[0] }}, {% endif %}{{ en.CAL_WEEKDAYS[loop.index0] }} {{ d.day.day }} {{ d.day.strftime("%b") }}</h3>
               {% if d.day >= today %}<a class="btn sm secondary icon" href="/calendar/new?day={{ d.day.isoformat() }}{% if v.flt.thing %}&thing={{ v.flt.thing.slug | urlencode }}{% endif %}" aria-label="{{ en.CAL_RENT }}, {{ d.day.day }} {{ d.day.strftime('%B') }}">+</a>{% endif %}</div>
             {% for l in d.lines %}{{ line(l, full=true) }}{% endfor %}
-            {% for i in d.items %}{{ item(i, full=true) }}{% else %}{% if not d.lines %}<span class="nothing">{{ en.CAL_NOTHING if v.flt.rentals else en.HERE_NOBODY_DAY }}</span>{% endif %}{% endfor %}
+            {% for i in d.items %}{{ item(i, full=true) }}{% else %}{% if not d.lines %}<span class="nothing">{{ nothing }}</span>{% endif %}{% endfor %}
           </div>
         {% endfor %}
       </div>
