@@ -748,6 +748,28 @@ EVENT_INVITED_HOW = (
     "or \u274c for no under this message, or tell you in their own words."
 )
 EVENT_INVITED_HOW_GUESTS = EVENT_INVITED_HOW + " They can bring guests from outside."
+EVENT_ASKED_AGAIN_FACTS = (
+    "They were invited to \u201c{title}\u201d, {when}, {where}, and haven't answered yet. {who} "
+    "is the host. This is the only time you ask again."
+)
+EVENT_SOON_FACTS = (
+    "A reminder: \u201c{title}\u201d, {when}, {where}, starts before long. {who} is the host."
+)
+EVENT_SOON_YES = "They said yes{guests}. If they can't come after all, they can tell you here."
+EVENT_SOON_MAYBE = (
+    "They said maybe. Ask if they are coming. They can tap \u2705 for yes, \U0001f914 for maybe "
+    "or \u274c for no under this message, or tell you in their own words."
+)
+EVENT_SOON_HOST = "They are the host. People coming, with the host and all guests: {n}."
+EVENT_DROPPED_OUT = (
+    "{who} had said yes to \u201c{title}\u201d ({when}), which they host, and now can't come. "
+    "People coming now, with the host and all guests: {n}."
+)
+EVENT_DROPPED_OUT_MAYBE = (
+    "{who} had said maybe to \u201c{title}\u201d ({when}), which they host, and now won't come. "
+    "People coming now, with the host and all guests: {n}."
+)
+EVENT_DROPPED_OUT_GUESTS = "The guests they wanted to bring aren't coming either: {n}."
 EVENT_ROOM_HOW = (
     "All members are invited, and each gets an invitation in their private chat with you. "
     "They can answer there, or on the Events page."
@@ -778,9 +800,10 @@ EVENT_CHAT_NEEDS_TIME = "Nothing was written down: the member gave no time. Ask 
 EVENT_CHAT_REFUSED = "Nothing was changed. {reason}"
 EVENT_CHAT_ANSWERED = (
     "Saved. The member's answer to {event}: {answer}{guests}. People coming now, with all "
-    "guests: {n}. They can change it until it starts. {host}, the host, can see it on the "
-    "Events page."
+    "guests: {n}. They can change it until it starts."
 )
+EVENT_CHAT_HOST_SEES = " {host}, the host, can see it on the Events page."
+EVENT_CHAT_HOST_TOLD = " It starts within a day, so {host}, the host, is told."
 EVENT_CHAT_NOBODY = "No member or role is called {name}. Nothing was changed."
 EVENT_CHAT_WHICH_PERSON = (
     "More than one member could be meant: {names}. Nothing was changed. Ask which."

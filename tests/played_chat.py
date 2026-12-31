@@ -23,6 +23,7 @@ from tests.conftest import INTERNAL_TOKEN, SERVER
 
 from app.base import decision_log
 from app.bookings import arrivals
+from app.events import reminders as event_reminders
 from app.rentals import end_messages
 from app.tasks import messages as task_messages
 from app.voting import governance
@@ -123,6 +124,7 @@ class PlayedChat:
         end_messages._check(sessions)
         arrivals._check(sessions)
         task_messages._check(sessions)
+        event_reminders.check(sessions)
 
     def _waiting(self) -> list[dict]:
         r = self.client.get("/internal/notifications", headers=AUTH)

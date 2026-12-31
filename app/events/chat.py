@@ -165,13 +165,17 @@ def give_answer(
     db: Session, member: User, event: Event, said: str, guests: int | None, now: datetime
 ) -> str:
     """Take the member's answer; what the model reads."""
+    before = events.answer_of(event, member)
+    was = before.answer if before is not None else None
     try:
         given = events.answer(db, member, event, said, guests, now=now)
     except EventError as e:
         db.rollback()
         return en.EVENT_CHAT_REFUSED.format(reason=e)
     db.commit()
-    return en.EVENT_CHAT_ANSWERED.format(
+    told = events.is_late_no(event, was, said, now) and event.host_id != member.id
+    text = en.EVENT_CHAT_ANSWERED + (en.EVENT_CHAT_HOST_TOLD if told else en.EVENT_CHAT_HOST_SEES)
+    return text.format(
         event=describe(db, event),
         answer=en.EVENT_ANSWERS[given.answer],
         guests=with_guests(given),
