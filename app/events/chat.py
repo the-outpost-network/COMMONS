@@ -1,15 +1,15 @@
 """Events in the chat: "film night on Friday at 8 in the theatre", "count me in", "yes,
 with two friends", "who is coming on Friday?".
 
-With a message that names an event, the model sees that event, who comes and what the
-member answered. Tools list what is coming, take the member's answer, and create an
-event. Each acts as the member through `app.events.events`, the same functions and
-rights checks as the web. Everyone invited is told of a new event at once, so creating
-one is two steps (app/base/drafts.py): `create_event` writes down what COMMONS understood
-and says it, and `confirm_event` creates it, but only from a later message, once the
-member has seen it. If the space is taken then, nothing is written down and the member hears who has
-it and until when. An answer is the member's own and can be changed, so it is taken at
-once.
+With a message that names an event, or a space with events coming up, the model sees
+them, who comes and what the member answered. Tools list what is coming, take the
+member's answer, and create an event. Each acts as the member through
+`app.events.events`, the same functions and rights checks as the web. Everyone invited is
+told of a new event at once, so creating one is two steps (app/base/drafts.py):
+`create_event` writes down what COMMONS understood and says it, and `confirm_event`
+creates it, but only from a later message, once the member has seen it. If the space is
+taken then, nothing is written down and the member hears who has it and until when. An
+answer is the member's own and can be changed, so it is taken at once.
 
 Everyone sees every event and who comes, so all of this works in a room others read too.
 Changing and cancelling an event are on the web.
@@ -126,17 +126,28 @@ def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"\w+", text.casefold()) if len(w) > 3}
 
 
+def _says(words: str, name: str) -> bool:
+    """The name as it is, as words of its own."""
+    found = re.search(rf"(?<!\w){re.escape(name.casefold())}(?!\w)", words.casefold())
+    return found is not None
+
+
 def _names(words: str, event: Event) -> bool:
-    title = event.title.casefold()
-    return bool(_words(words) & _words(title)) or (
-        re.search(rf"(?<!\w){re.escape(title)}(?!\w)", words.casefold()) is not None
-    )
+    return bool(_words(words) & _words(event.title)) or _says(words, event.title)
+
+
+def _is_in(words: str, event: Event) -> bool:
+    return event.space is not None and _says(words, event.space.name)
 
 
 def named(db: Session, words: str, member: User | None, now: datetime) -> list[str]:
-    """The events whose title the words name: coming, cancelled, or over lately."""
-    known = [*events.coming(db, now), *events.called_off(db, now), *events.past(db, PAST, now)]
-    return [about(db, e, member, now) for e in known if _names(words, e)][:SHOWN]
+    """The events whose title the words name: coming, cancelled, or over lately. Also
+    those coming up in a space the words name."""
+    ahead = events.coming(db, now)
+    known = [*ahead, *events.called_off(db, now), *events.past(db, PAST, now)]
+    found = [e for e in known if _names(words, e)]
+    found += [e for e in ahead if e not in found and _is_in(words, e)]
+    return [about(db, e, member, now) for e in found][:SHOWN]
 
 
 def pick(db: Session, candidates: list[Event], words: str) -> Event | str:
@@ -257,8 +268,9 @@ def describe_draft(db: Session, spec: EventSpec) -> str:
         where=events.where(space, spec.call_link),
     )
     until = events.space_until(db, spec)
-    if reserved := events.kept_until(space, spec.starts_at, spec.ends_at, until, tz):
-        text += ". " + en.EVENT_CHAT_NO_END + " " + reserved.rstrip(".")
+    said = en.EVENT_CHAT_NO_END
+    if reserved := events.kept_until(space, spec.starts_at, spec.ends_at, until, tz, said):
+        text += ". " + reserved
     who = [db.get(Role, r).name for r in sorted(spec.role_ids)]
     who += [members.member_name(members.get(db, u)) for u in sorted(spec.user_ids)]
     text += ". " + (en.EVENT_INVITED.format(who=", ".join(who)) if who else en.EVENT_INVITED_ALL)
@@ -313,7 +325,7 @@ class EventsChat(ChatPart):
     position = 45
 
     def sees(self, db: Session, turn: Turn, message: str) -> list[str]:
-        """The events the message names, or the message it answers (an invitation)."""
+        """The events the message names, by title or space, or the message it answers."""
         return named(db, message, turn.member, turn.now)
 
     def look_up(self, db: Session, turn: Turn, words: str) -> list[str]:

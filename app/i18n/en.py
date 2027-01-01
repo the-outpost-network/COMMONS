@@ -791,7 +791,7 @@ EVENT_TAPPED_GUESTS = "If you bring guests, tell me how many."
 # Events in the chat (app/events/chat.py): facts for the model.
 EVENT_CHAT_LINE = "#{id} \u201c{title}\u201d, {when}, {where}"
 EVENT_CHAT_DRAFT_LINE = "\u201c{title}\u201d, {when}, {where}"
-EVENT_CHAT_NO_END = "The member gave no end."
+EVENT_CHAT_NO_END = "No end was given, so {space} will be reserved until {until}"
 EVENT_CHAT_ONE_GUEST = ", with 1 guest"
 EVENT_CHAT_GUESTS = ", with {n} guests"
 EVENT_CHAT_COMING = "Coming ({n} with all guests): {who}."

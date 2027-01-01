@@ -426,13 +426,14 @@ def kept_until(
     ends_at: datetime | None,
     until: datetime | None,
     tz: ZoneInfo,
+    said: str = en.EVENT_SPACE_UNTIL,
 ) -> str | None:
     """ "Theatre is reserved until 22:00.", for an event without an end."""
     if space is None or ends_at is not None or until is None:
         return None
     start, local = starts_at.astimezone(tz), until.astimezone(tz)
     at = f"{local:%H:%M}" if local.date() == start.date() else f"{day(local)}, {local:%H:%M}"
-    return en.EVENT_SPACE_UNTIL.format(space=space.name, until=at)
+    return said.format(space=space.name, until=at)
 
 
 def reserved(db: Session, event: Event) -> str | None:

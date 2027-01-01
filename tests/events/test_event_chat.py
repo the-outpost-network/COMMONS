@@ -153,6 +153,18 @@ def test_a_message_that_names_an_event_brings_it_along(client, fake_model, db, p
     assert "#1" not in read(client, fake_model, "hello")
 
 
+def test_a_message_that_names_a_space_brings_what_is_on_there(client, fake_model, db, people, new):
+    new("Film night")
+    off = new("Choir", FRIDAY + DAY)
+    events.cancel(db, people["nora"], off, "Flu")
+    db.commit()
+    seen = read(client, fake_model, "is the theatre free on friday at 8?")
+    assert "“Film night”" in seen
+    assert "Theatre is reserved until 21:00." in seen
+    assert "Choir" not in seen
+    assert "Film night" not in read(client, fake_model, "is the sauna free on friday at 8?")
+
+
 def test_a_cancelled_event_is_known_as_cancelled(client, fake_model, db, people, new):
     film = new("Film night")
     events.cancel(db, people["nora"], film, "The projector broke")
@@ -226,7 +238,10 @@ def test_creating_takes_two_messages(client, fake_model, clock, db, people):
     post(client)
     drafted, too_soon = fake_model.tool_results()[-2:]
     assert "“Film night”, Fri 12 Mar 2027, 20:00, Theatre. " in drafted
-    assert "gave no end. Theatre is reserved until 22:00. All members are invited" in drafted
+    assert (
+        "No end was given, so Theatre will be reserved until 22:00. All members are invited"
+        in drafted
+    )
     assert "hasn't seen the event yet" in too_soon
     assert titles(db) == []
     clock.shift(60)
@@ -327,7 +342,7 @@ def test_a_taken_space_is_said_at_once_with_who_has_it_and_until_when(
     clock.shift(60)
     assert "no event waiting" in use(client, fake_model, "confirm_event")
     drafted = use(client, fake_model, "create_event", **{**FILM, "space": "Sauna"})
-    assert "Sauna is reserved until" in drafted
+    assert "Sauna will be reserved until" in drafted
 
 
 def test_a_space_taken_before_the_yes_creates_nothing(client, fake_model, clock, db, people, new):
