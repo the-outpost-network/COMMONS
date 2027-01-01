@@ -601,6 +601,24 @@
   does: [reply, create_event]
   then: ["there is no breakfast"]
   says: ["time", "when", "o'clock"]
+- name: wants a space that is taken
+  planned: [film_night]
+  text: "let's have a quiz on the meadow on friday at 21:00, everyone's welcome"
+  does: [create_event]
+  then: ["no event is drafted"]
+  says: ["film night"]
+- name: takes another time when the space is taken
+  planned: [film_night]
+  chat: [{Adrian: "I'd like to host a quiz on the meadow on friday at 21:00 for everyone"}]
+  before: ["no event is drafted"]
+  text: "ok, then at 22:00"
+  does: [create_event]
+  then: ["the quiz is drafted"]
+- name: asks if a space is free
+  planned: [film_night]
+  text: "is the meadow free on friday at 21:00?"
+  does: [reply]
+  says: ["film night"]
 - name: plans a call for two people
   text: "set up a budget call with Nora and Sarah, friday 18:00 to 19:00, https://meet.example/budget"
   does: [create_event]

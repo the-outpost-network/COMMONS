@@ -15,7 +15,7 @@
   <label for="f-end">{{ en.EVENT_FIELD_END }}</label>
   <div class="field">
     <input class="inp {{ 'bad' if errors.get('end') }}" id="f-end" name="end" type="datetime-local" value="{{ form.end }}" {{ aria("end") }}>
-    {{ hint("end", en.EVENT_FIELD_END_HINT) }}
+    {{ hint("end", end_hint) }}
   </div>
   <label for="f-space">{{ en.EVENT_FIELD_SPACE }}</label>
   <div class="field">

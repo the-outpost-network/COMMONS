@@ -13,6 +13,7 @@ from app.base import community, members
 from app.base.models import ConfigKV, Space
 from app.events import chat, events, messages, reminders
 from app.events.events import EventSpec
+from app.events.settings import SETTINGS_KEY
 from app.notifications.models import Notification
 
 H, D = timedelta(hours=1), timedelta(days=1)
@@ -137,7 +138,7 @@ def test_who_comes_is_reminded_once_three_hours_before(db, people, film):
 
 
 def test_how_early_is_a_setting(db, people, film):
-    db.add(ConfigKV(key=reminders.SETTINGS_KEY, value_json={"reminds_before_hours": 6}))
+    db.add(ConfigKV(key=SETTINGS_KEY, value_json={"reminds_before_hours": 6}))
     db.commit()
     reminders.queue_due(db, START - 6 * H)
     assert told(db, people, events.SOON) == ["mia", "nora", "tom"]

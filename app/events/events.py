@@ -16,6 +16,11 @@ can bring people from outside, as a number. The host starts with a yes. When an 
 has a limited number of places, a yes that would go over it is refused. The event's
 row is locked while someone answers, so two people can't get the same last place.
 
+An event in one of the community's spaces takes it from its start to its end, or without
+an end for some hours (app/events/settings.py). A second event there at the same time is
+refused, with who has the space and until when. Moving the event moves this along, and
+cancelling it frees the space. The space's row is locked while someone takes it.
+
 An event is cancelled with a reason, never deleted. Changing it keeps the answers; a
 new time or place is told to everyone who answered, and a cancelled event to everyone
 who said yes or maybe; both also to those who have their invitation and haven't answered.
@@ -54,6 +59,7 @@ from app.events.models import (
     EventInvite,
 )
 from app.events.permissions import ANSWER_EVENTS, CREATE_EVENTS, MANAGE_EVENTS
+from app.events.settings import settings
 from app.i18n import en
 from app.notifications import outbox
 from app.notifications.models import Notification
@@ -72,6 +78,7 @@ LATE = timedelta(days=1)
 
 # More than this is a typing mistake, not a number of guests or places.
 PEOPLE_MAX = 1000
+TAKEN_SHOWN = 3  # events in the way that are named when a space is taken
 
 
 class EventError(ValueError):
@@ -85,6 +92,10 @@ class EventError(ValueError):
 
 class NotAllowed(EventError):
     """The person may not do this with this event."""
+
+
+class SpaceTaken(EventError):
+    """Another event is in the space then."""
 
 
 class Full(EventError):
@@ -323,6 +334,7 @@ def check_spec(
         kept = event is not None and event.space_id == spec.space_id
         if space is None or (space.archived_at is not None and not kept):
             raise EventError(en.EVENT_BAD_SPACE, "space")
+        _check_space_free(db, space, spec, event)
     if spec.max_people is not None and not 0 < spec.max_people <= PEOPLE_MAX:
         raise EventError(en.EVENT_BAD_PLACES.format(most=PEOPLE_MAX), "max_people")
     before = _invited_ids(event) if event is not None else (frozenset(), frozenset())
@@ -346,6 +358,87 @@ def check_spec(
         role_ids=spec.role_ids,
         user_ids=spec.user_ids,
     )
+
+
+# --- the space -----------------------------------------------------------------------
+
+
+def space_until(db: Session, spec: EventSpec, event: Event | None = None) -> datetime | None:
+    """Until when the event takes its space. `event`: the one being changed, which keeps
+    what it has unless its time or space changes."""
+    if spec.space_id is None:
+        return None
+    if event is not None and _same_time_and_space(spec, event):
+        return event.space_until
+    return spec.ends_at or spec.starts_at + timedelta(hours=settings(db).open_event_hours)
+
+
+def _same_time_and_space(spec: EventSpec, event: Event) -> bool:
+    return (spec.space_id, spec.starts_at, spec.ends_at) == (
+        event.space_id, event.starts_at, event.ends_at,
+    )  # fmt: skip
+
+
+def _check_space_free(db: Session, space: Space, spec: EventSpec, event: Event | None) -> None:
+    if event is not None and _same_time_and_space(spec, event):
+        return
+    query = (
+        select(Event)
+        .where(
+            Event.space_id == space.id,
+            Event.cancelled_at.is_(None),
+            Event.starts_at < space_until(db, spec),
+            Event.space_until > spec.starts_at,
+        )
+        .order_by(Event.starts_at)
+    )
+    if event is not None:
+        query = query.where(Event.id != event.id)
+    there = list(db.scalars(query))
+    if not there:
+        return
+    tz = community.timezone(db)
+    named = [
+        en.EVENT_SPACE_TAKEN_BY.format(
+            title=e.title,
+            host=members.member_name(e.host),
+            when=when_range(e.starts_at, e.space_until, tz),
+        )
+        for e in there[:TAKEN_SHOWN]
+    ]
+    if len(there) > TAKEN_SHOWN:
+        named.append(en.EVENT_SPACE_TAKEN_MORE.format(n=len(there) - TAKEN_SHOWN))
+    raise SpaceTaken(
+        en.EVENT_SPACE_TAKEN.format(space=space.name, events="; ".join(named)), "space"
+    )
+
+
+def _lock_space(db: Session, space_id: int | None) -> None:
+    """Of two people taking one space at the same moment, the second waits for the first
+    and then sees their event."""
+    if space_id is not None:
+        db.execute(select(Space.id).where(Space.id == space_id).with_for_update(key_share=True))
+
+
+def kept_until(
+    space: Space | None,
+    starts_at: datetime,
+    ends_at: datetime | None,
+    until: datetime | None,
+    tz: ZoneInfo,
+) -> str | None:
+    """ "Theatre is reserved until 22:00.", for an event without an end."""
+    if space is None or ends_at is not None or until is None:
+        return None
+    start, local = starts_at.astimezone(tz), until.astimezone(tz)
+    at = f"{local:%H:%M}" if local.date() == start.date() else f"{day(local)}, {local:%H:%M}"
+    return en.EVENT_SPACE_UNTIL.format(space=space.name, until=at)
+
+
+def reserved(db: Session, event: Event) -> str | None:
+    """`kept_until` of an event that is there."""
+    tz = community.timezone(db)
+    return kept_until(event.space, event.starts_at, event.ends_at, event.space_until, tz)
 
 
 def _invited_ids(event: Event) -> tuple[frozenset[int], frozenset[int]]:
@@ -448,7 +541,8 @@ def when_and_where(event: Event) -> dict:
 # --- creating, changing, cancelling ----------------------------------------------------
 
 
-def _write(event: Event, spec: EventSpec) -> None:
+def _write(db: Session, event: Event, spec: EventSpec, *, new: bool = False) -> None:
+    event.space_until = space_until(db, spec, None if new else event)
     event.title = spec.title
     event.agenda = spec.agenda
     event.starts_at = spec.starts_at
@@ -473,9 +567,10 @@ def create(db: Session, actor: User, spec: EventSpec, *, now: datetime | None = 
     _check_active(actor)
     if not actor.may(CREATE_EVENTS):
         raise NotAllowed(en.EVENT_NOT_CREATOR)
+    _lock_space(db, spec.space_id)
     spec = check_spec(db, spec, now=now)
     event = Event(host_id=actor.id, created_at=now)
-    _write(event, spec)
+    _write(db, event, spec, new=True)
     db.add(event)
     db.flush()
     db.add(EventAnswer(event_id=event.id, user_id=actor.id, answer=YES, guests=0, answered_at=now))
@@ -503,6 +598,7 @@ def change(
         raise NotAllowed(en.EVENT_NOT_YOURS)
     event = _locked(db, event)
     _still_on(db, event, now)
+    _lock_space(db, spec.space_id)
     spec = check_spec(db, spec, event=event, now=now)
     there = headcount(event)
     fewer = spec.max_people is not None and spec.max_people != event.max_people
@@ -510,7 +606,7 @@ def change(
         raise EventError(en.EVENT_PLACES_TAKEN.format(n=there), "max_people")
     before, was = _summary(event), when_and_where(event)
     old_title = event.title
-    _write(event, spec)
+    _write(db, event, spec)
     db.flush()
     db.expire(event, ["space"])
     if _summary(event) == before:

@@ -20,42 +20,25 @@ from collections import defaultdict
 from collections.abc import Iterable
 from datetime import datetime, time, timedelta
 
-from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
 from app.base import community, features, members
-from app.base.models import ConfigKV, utcnow
+from app.base.models import utcnow
 from app.events import events
 from app.events.models import NO, Event
+from app.events.settings import settings
 from app.notifications import outbox
 from app.notifications.models import Notification
 
 log = logging.getLogger("commons.events")
 
-SETTINGS_KEY = "events"
 A_DAY = timedelta(days=1)
 # A reminder held back by the quiet hours still has to come this long before the start...
 STILL_USEFUL = timedelta(hours=1)
 # ...or it goes out this long before the quiet hours begin.
 BEFORE_QUIET = timedelta(hours=1)
-
-
-class EventSettings(BaseModel):
-    """How COMMONS reminds people of events (config key `events`)."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    # Who hasn't answered is asked once more this many days before the start.
-    asks_again_days: int = Field(default=2, ge=1, le=14)
-    # Who said yes or maybe is reminded this many hours before the start.
-    reminds_before_hours: int = Field(default=3, ge=1, le=48)
-
-
-def settings(db: Session) -> EventSettings:
-    row = db.get(ConfigKV, SETTINGS_KEY)
-    return EventSettings() if row is None else EventSettings.model_validate(row.value_json)
 
 
 def reminder_time(db: Session, event: Event) -> datetime:

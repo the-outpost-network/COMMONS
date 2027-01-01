@@ -20,6 +20,7 @@ from app.events.models import Event
 AUTH = {"Authorization": f"Bearer {INTERNAL_TOKEN}"}
 NOW = datetime(2027, 3, 10, 12, tzinfo=UTC)  # a Wednesday
 FRIDAY = datetime(2027, 3, 12, 19, tzinfo=UTC)
+DAY = timedelta(days=1)
 TOOLS = {"coming_events", "answer_event", "create_event", "confirm_event"}
 
 
@@ -130,7 +131,8 @@ def test_the_list_says_what_is_on_who_comes_and_the_own_answer(client, fake_mode
     first, second = use(client, fake_model, "coming_events").splitlines()
     assert "“Garden day”" in first
     assert "isn't invited" in first
-    assert f"#{film.id} “Film night”, Fri 12 Mar 2027, 19:00, Theatre. Host: Nora." in second
+    assert f"#{film.id} “Film night”, Fri 12 Mar 2027, 19:00, Theatre. " in second
+    assert "Theatre is reserved until 21:00. Host: Nora." in second
     assert "Coming (4 with all guests): Nora; Tom, with 2 guests." in second
     assert "Maybe: Mia." in second
     assert "The member's answer: Yes, with 2 guests." in second
@@ -142,7 +144,7 @@ def test_nothing_planned(client, fake_model, people):
 
 def test_a_message_that_names_an_event_brings_it_along(client, fake_model, db, people, new):
     new("Film night", agenda="Bring popcorn")
-    new("BBQ")
+    new("BBQ", FRIDAY + DAY)
     seen = read(client, fake_model, "is the film on friday?")
     assert "“Film night”" in seen
     assert "Bring popcorn" in seen
@@ -182,7 +184,7 @@ def test_answering_and_changing_it(client, fake_model, db, people, new):
 def test_an_event_that_is_not_clear_changes_nothing(
     client, fake_model, db, people, new, words, said
 ):
-    film, games = new("Film night"), new("Games night")
+    film, games = new("Film night"), new("Games night", FRIDAY + DAY)
     told = use(client, fake_model, "answer_event", event=words, answer="yes")
     assert said in told
     assert "Film night" in told
@@ -193,8 +195,8 @@ def test_an_event_that_is_not_clear_changes_nothing(
 
 def test_the_rules_are_the_same_as_on_the_web(client, fake_model, db, people, new):
     full = new("Sauna evening", max_people=1)
-    other = new("Budget talk", user_ids=frozenset({people["mia"].id}))
-    alone = new("Quiet hour", guests_allowed=False)
+    other = new("Budget talk", FRIDAY + DAY, user_ids=frozenset({people["mia"].id}))
+    alone = new("Quiet hour", FRIDAY - DAY, guests_allowed=False)
     for event, extra, why in (
         (full, {}, "full"),
         (other, {}, "for other people"),
@@ -223,7 +225,8 @@ def test_creating_takes_two_messages(client, fake_model, clock, db, people):
     fake_model.take(calls("create_event", **FILM), calls("confirm_event"), says("Right?"))
     post(client)
     drafted, too_soon = fake_model.tool_results()[-2:]
-    assert "“Film night”, Fri 12 Mar 2027, 20:00, Theatre. All members are invited" in drafted
+    assert "“Film night”, Fri 12 Mar 2027, 20:00, Theatre. " in drafted
+    assert "gave no end. Theatre is reserved until 22:00. All members are invited" in drafted
     assert "hasn't seen the event yet" in too_soon
     assert titles(db) == []
     clock.shift(60)
@@ -312,6 +315,33 @@ def test_a_yes_after_an_invitation_creates_no_older_draft(
     assert "“Film night”" in read(client, fake_model, "yes")
     assert "Ask them if they mean the event" in use(client, fake_model, "confirm_event", text="yes")
     assert titles(db) == [film.title]
+
+
+def test_a_taken_space_is_said_at_once_with_who_has_it_and_until_when(
+    client, fake_model, clock, db, people, new
+):
+    new("Choir", FRIDAY - timedelta(minutes=30))  # 19:30 to 21:30 in Stockholm
+    said = use(client, fake_model, "create_event", **FILM)
+    assert said.startswith("Nothing was changed. Theatre is taken then: “Choir”, Fri 12 Mar 2027")
+    assert "hosted by Nora" in said
+    clock.shift(60)
+    assert "no event waiting" in use(client, fake_model, "confirm_event")
+    drafted = use(client, fake_model, "create_event", **{**FILM, "space": "Sauna"})
+    assert "Sauna is reserved until" in drafted
+
+
+def test_a_space_taken_before_the_yes_creates_nothing(client, fake_model, clock, db, people, new):
+    use(client, fake_model, "create_event", **FILM)
+    new("Choir")
+    clock.shift(60)
+    said = use(client, fake_model, "confirm_event", text="yes")
+    assert "Theatre is taken then: “Choir”" in said
+    assert titles(db) == ["Choir"]
+
+
+def test_with_an_end_nothing_is_said_about_the_reservation(client, fake_model, people):
+    drafted = use(client, fake_model, "create_event", **FILM, end="23:00")
+    assert "reserved" not in drafted
 
 
 def test_someone_who_lost_the_right_creates_nothing(client, fake_model, clock, db, people):

@@ -7,7 +7,8 @@ event. Each acts as the member through `app.events.events`, the same functions a
 rights checks as the web. Everyone invited is told of a new event at once, so creating
 one is two steps (app/base/drafts.py): `create_event` writes down what COMMONS understood
 and says it, and `confirm_event` creates it, but only from a later message, once the
-member has seen it. An answer is the member's own and can be changed, so it is taken at
+member has seen it. If the space is taken then, nothing is written down and the member hears who has
+it and until when. An answer is the member's own and can be changed, so it is taken at
 once.
 
 Everyone sees every event and who comes, so all of this works in a room others read too.
@@ -88,6 +89,8 @@ def about(
         return " ".join(said)
     if events.is_over(db, event, now):
         said.append(en.EVENT_IS_OVER)
+    elif until := events.reserved(db, event):
+        said.append(until)
     said.append(en.EVENTS_HOST.format(who=members.member_name(event.host)) + ".")
     said.append(
         en.EVENT_CHAT_COMING.format(
@@ -247,11 +250,15 @@ def _spec(details: dict) -> EventSpec:
 
 def describe_draft(db: Session, spec: EventSpec) -> str:
     space = db.get(Space, spec.space_id) if spec.space_id else None
+    tz = community.timezone(db)
     text = en.EVENT_CHAT_DRAFT_LINE.format(
         title=spec.title,
-        when=events.when(spec.starts_at, spec.ends_at, community.timezone(db)),
+        when=events.when(spec.starts_at, spec.ends_at, tz),
         where=events.where(space, spec.call_link),
     )
+    until = events.space_until(db, spec)
+    if reserved := events.kept_until(space, spec.starts_at, spec.ends_at, until, tz):
+        text += ". " + en.EVENT_CHAT_NO_END + " " + reserved.rstrip(".")
     who = [db.get(Role, r).name for r in sorted(spec.role_ids)]
     who += [members.member_name(members.get(db, u)) for u in sorted(spec.user_ids)]
     text += ". " + (en.EVENT_INVITED.format(who=", ".join(who)) if who else en.EVENT_INVITED_ALL)

@@ -28,6 +28,7 @@ from app.events import events
 from app.events.events import EventError, EventSpec
 from app.events.models import ANSWERS, MAYBE, NO, YES, Event, EventAnswer
 from app.events.permissions import CREATE_EVENTS
+from app.events.settings import settings
 from app.i18n import en
 
 router = APIRouter(prefix="/events")
@@ -220,6 +221,13 @@ def _spec(db: Session, form: Form, event: Event | None) -> tuple[EventSpec | Non
     return spec, {}
 
 
+def _end_hint(db: Session) -> str:
+    hours = settings(db).open_event_hours
+    return en.EVENT_FIELD_END_HINT.format(
+        time=en.EVENT_ONE_HOUR if hours == 1 else en.EVENT_N_HOURS.format(n=hours)
+    )
+
+
 def _form_context(db: Session, form: Form, errors: dict, event: Event | None = None) -> dict:
     roles, people = members.roles(db), members.list_members(db)
     theirs = {r.id for p in people if events.may_be_invited(p) for r in p.current_roles()}
@@ -230,6 +238,7 @@ def _form_context(db: Session, form: Form, errors: dict, event: Event | None = N
         "form": form,
         "errors": errors,
         "spaces": spaces,
+        "end_hint": _end_hint(db),
         # Only whom it makes sense to invite: people who may answer, and their roles.
         "roles": [r for r in roles if r.id in theirs or str(r.id) in form.roles],
         "people": [p for p in people if events.may_be_invited(p) or str(p.id) in form.people],
@@ -302,6 +311,7 @@ def _one(
         answered=_answered(event),
         invited=_invited(event),
         over=over,
+        reserved=None if over or event.is_cancelled else events.reserved(db, event),
         not_invited=not events.is_invited(event, member),
         may_change=may_change,
         cancelled_by=members.member_name(db.get(User, event.cancelled_by))
