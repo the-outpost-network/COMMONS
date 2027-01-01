@@ -9,6 +9,7 @@
   <section class="card" aria-label="{{ e.title }}">
     <p><b>{{ line.when }}</b>{% if e.space %} · {{ e.space.name }}{% endif %}{% if e.call_link %} · <a href="{{ e.call_link }}" rel="noopener noreferrer" target="_blank">{{ en.EVENT_JOIN_CALL }}</a>{% endif %}</p>
     <p class="small muted">{{ en.EVENTS_HOST.format(who=line.host) }} · {{ invited }}</p>
+    {% if reserved %}<p class="small muted">{{ reserved }}</p>{% endif %}
     {% if e.agenda %}<p class="agenda">{{ e.agenda }}</p>{% endif %}
     {% if line.can_answer %}
     <form class="answer-form" method="post" action="/events/{{ e.id }}/answer">

@@ -95,13 +95,52 @@ def test_done_when_one_creates_another_says_yes_plus_one_and_both_see_three(
         assert "tom +1" in client.get(f"/events/{event.id}").text.lower()
 
 
+def test_a_taken_space_is_said_at_the_space_and_what_was_typed_stays(
+    client, fake_matrix, db, people
+):
+    film(db, people["nora"], days=3)
+    signed_in(client, fake_matrix, TOM)
+    typed_in = {"title": "Choir", "start": typed(in_days(db, 3, 21)), "space": str(theatre(db))}
+    r = post(client, "/events", typed_in)
+    assert r.status_code == 400
+    assert re.search(r'id="e-space"[^>]*>Theatre is taken then: “Film night”', r.text)
+    assert "20:00\u201322:00, hosted by Nora" in r.text
+    assert 'value="Choir"' in r.text
+    r = post(client, "/events", {**typed_in, "start": typed(in_days(db, 3, 22))})
+    assert r.status_code == 303
+
+
+def test_moving_it_to_a_taken_time_changes_nothing(client, fake_matrix, db, people):
+    film(db, people["nora"], days=3)
+    choir = film(db, people["tom"], days=4, title="Choir")
+    signed_in(client, fake_matrix, TOM)
+    there = {"title": "Choir", "space": str(theatre(db))}
+    r = post(client, f"/events/{choir.id}", {**there, "start": typed(in_days(db, 3))})
+    assert r.status_code == 400
+    assert "Theatre is taken then" in r.text
+    db.expire_all()
+    assert db.get(Event, choir.id).starts_at == in_days(db, 4)
+
+
+def test_without_an_end_the_page_says_until_when_the_space_is_reserved(
+    client, fake_matrix, db, people
+):
+    open_end = film(db, people["nora"], days=3)
+    ends = film(db, people["nora"], days=4, ends_at=in_days(db, 4, 23))
+    signed_in(client, fake_matrix, TOM)
+    assert "reserved for 2 hours" in client.get("/events/new").text
+    assert "Theatre is reserved until 22:00." in client.get(f"/events/{open_end.id}").text
+    assert "is reserved until" not in client.get(f"/events/{ends.id}").text
+
+
 def test_the_list_shows_time_place_host_and_my_answer_coming_before_past(
     client, fake_matrix, db, people
 ):
     film(db, people["nora"], days=5, title="Later")
     soon = film(db, people["nora"], days=1, title="Sooner")
-    old = film(db, people["nora"], days=1, title="Long ago")
-    old.starts_at, old.ends_at = in_days(db, -9), in_days(db, -9, 22)
+    old = film(db, people["nora"], days=3, title="Long ago")
+    began, ended = in_days(db, -9), in_days(db, -9, 22)
+    old.starts_at, old.ends_at, old.space_until = began, ended, ended
     off = film(db, people["nora"], days=2, title="Called off")
     events.cancel(db, people["nora"], off, "Rain")
     events.answer(db, people["tom"], soon, "maybe")

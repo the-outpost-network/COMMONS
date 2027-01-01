@@ -4,14 +4,16 @@ Who may create, change, cancel and answer an event, for a member, the host, a bo
 member, an admin and a visitor (who has none of the rights); that the rights are the
 roles', not their names; who is invited; that answers end when the event starts, are
 only one's own and replace each other; that places are never given twice, also when two
-people answer at the same moment; that an event is cancelled, never deleted, and keeps
-its answers; and that each change publishes an event once committed.
+people answer at the same moment; that a space holds one event at a time; that an event
+is cancelled, never deleted, and keeps its answers; and that each change
+publishes an event once committed.
 """
 
 from __future__ import annotations
 
 import threading
 from datetime import UTC, datetime, timedelta
+from importlib import import_module
 
 import pytest
 from sqlalchemy import delete, select, text
@@ -20,11 +22,12 @@ from tests.conftest import SERVER
 
 from app.base import community, members
 from app.base import events as bus
-from app.base.models import RolePermission, Space
+from app.base.models import ConfigKV, RolePermission, Space
 from app.events import events
-from app.events.events import EventError, EventSpec, Full, NotAllowed
+from app.events.events import EventError, EventSpec, Full, NotAllowed, SpaceTaken
 from app.events.models import Event, EventAnswer
 from app.events.permissions import CREATE_EVENTS
+from app.events.settings import SETTINGS_KEY
 
 NOW = datetime(2027, 3, 10, 12, tzinfo=UTC)
 FRIDAY = datetime(2027, 3, 12, 19, tzinfo=UTC)
@@ -168,6 +171,163 @@ def test_an_archived_space_is_not_chosen_but_an_event_there_can_still_change(db,
         events.create(db, people["nora"], spec(theatre), now=NOW)
     events.change(db, people["nora"], event, spec(theatre, title="Quiz night"), now=NOW)
     assert event.title == "Quiz night"
+
+
+# --- the space ------------------------------------------------------------------------------
+
+H = timedelta(hours=1)
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "free"),
+    [
+        (FRIDAY - 2 * H, None, True),  # over when the film begins
+        (FRIDAY - H, None, False),
+        (FRIDAY - 3 * H, FRIDAY + 5 * H, False),
+        (FRIDAY + H, FRIDAY + 2 * H, False),
+        (FRIDAY + 3 * H, None, True),  # begins when the film is over
+    ],
+)
+def test_a_space_is_taken_by_one_event_at_a_time(db, people, theatre, start, end, free):
+    new(db, people["nora"], space=theatre, ends_at=FRIDAY + 3 * H)
+    quiz = spec(theatre, title="Quiz", starts_at=start, ends_at=end)
+    if free:
+        events.create(db, people["tom"], quiz, now=NOW)
+        return
+    with pytest.raises(SpaceTaken) as e:
+        events.create(db, people["tom"], quiz, now=NOW)
+    assert e.value.field == "space"
+    assert "“Film night”, Fri 12 Mar 2027, 19:00\u201322:00, hosted by Nora" in str(e.value)
+
+
+def test_another_space_or_only_a_call_is_never_in_the_way(db, people, theatre):
+    sauna = Space(property_id=theatre.property_id, slug="sauna", name="Sauna")
+    db.add(sauna)
+    db.commit()
+    new(db, people["nora"], space=theatre)
+    new(db, people["tom"], space=sauna)
+    for _ in range(2):
+        assert new(db, people["mia"]).space_until is None
+
+
+@pytest.mark.parametrize(("value", "hours"), [(None, 2), ({"open_event_hours": 4}, 4)])
+def test_without_an_end_it_is_taken_for_some_hours(db, people, theatre, value, hours):
+    if value:
+        db.add(ConfigKV(key=SETTINGS_KEY, value_json=value))
+        db.commit()
+    film = new(db, people["nora"], space=theatre)
+    assert (film.ends_at, film.space_until) == (None, FRIDAY + hours * H)
+    with pytest.raises(SpaceTaken):
+        new(db, people["tom"], space=theatre, starts_at=film.space_until - timedelta(minutes=1))
+    db.rollback()
+    new(db, people["tom"], space=theatre, starts_at=film.space_until)
+
+
+def test_past_midnight_the_day_is_said_too(db, people, theatre):
+    film = new(db, people["nora"], space=theatre, starts_at=FRIDAY + 4 * H)
+    assert events.reserved(db, film) == "Theatre is reserved until Sat 13 Mar 2027, 01:00."
+
+
+def test_moving_the_event_moves_the_reservation(db, people, theatre):
+    film = new(db, people["nora"], space=theatre)
+    later = spec(theatre, starts_at=FRIDAY + H)  # over its own old time
+    events.change(db, people["nora"], film, later, now=NOW)
+    db.commit()
+    assert film.space_until == FRIDAY + 3 * H
+    new(db, people["tom"], space=theatre, starts_at=FRIDAY - H)  # the old time is free
+    with pytest.raises(SpaceTaken):
+        new(db, people["tom"], space=theatre, starts_at=FRIDAY + 2 * H)
+    db.rollback()
+    with pytest.raises(SpaceTaken):
+        events.change(db, people["nora"], film, spec(theatre), now=NOW)
+    db.rollback()
+    assert film.starts_at == FRIDAY + H
+    events.change(db, people["nora"], film, spec(), now=NOW)  # only a call now
+    db.commit()
+    assert film.space_until is None
+    new(db, people["tom"], space=theatre, starts_at=FRIDAY + 2 * H)
+
+
+def test_cancelling_frees_the_space(db, people, theatre):
+    film = new(db, people["nora"], space=theatre)
+    events.cancel(db, people["nora"], film, "No projector", now=NOW)
+    db.commit()
+    new(db, people["tom"], space=theatre)
+
+
+def test_another_title_leaves_the_reservation_as_it_is(db, people, theatre):
+    film = new(db, people["nora"], space=theatre)
+    db.add(ConfigKV(key=SETTINGS_KEY, value_json={"open_event_hours": 5}))
+    db.commit()
+    new(db, people["tom"], space=theatre, starts_at=FRIDAY + 2 * H)
+    events.change(db, people["nora"], film, spec(theatre, title="Quiz night"), now=NOW)
+    assert film.space_until == FRIDAY + 2 * H
+
+
+def test_of_many_in_the_way_a_few_are_named(db, people, theatre):
+    for day in range(5):
+        new(db, people["nora"], space=theatre, starts_at=FRIDAY + timedelta(days=day))
+    with pytest.raises(SpaceTaken, match="and 2 more") as e:
+        new(db, people["tom"], space=theatre, ends_at=FRIDAY + timedelta(days=6))
+    assert str(e.value).count("Film night") == 3
+
+
+def test_two_people_at_the_same_moment_dont_both_get_the_space(app, db, people, theatre):
+    ready, got = threading.Barrier(2), {}
+    wanted = spec(theatre)
+
+    def take(who: str) -> None:
+        with app.state.sessionmaker() as own:
+            host = members.get(own, people[who].id)
+            events.check_spec(own, wanted, now=NOW)  # both have seen that it is free
+            ready.wait(timeout=10)
+            try:
+                events.create(own, host, wanted, now=NOW)
+                own.commit()
+                got[who] = "has it"
+            except SpaceTaken:
+                own.rollback()
+                got[who] = "taken"
+
+    threads = [threading.Thread(target=take, args=(w,)) for w in ("tom", "mia")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=20)
+    assert sorted(got.values()) == ["has it", "taken"]
+
+
+def test_the_database_keeps_two_events_out_of_one_space(db, people, theatre):
+    new(db, people["nora"], space=theatre)
+    quiz = new(db, people["tom"], space=theatre, starts_at=FRIDAY + 2 * H)
+    with pytest.raises(IntegrityError, match="ex_event_space_overlap"):
+        db.execute(
+            text("UPDATE event SET starts_at = :t WHERE id = :id"),
+            {"t": FRIDAY + H, "id": quiz.id},
+        )
+
+
+def test_events_from_before_that_overlap_keep_the_first_ones_space(db, people, theatre):
+    """What the migration does with the events that are there."""
+    for constraint in ("ex_event_space_overlap", "ck_event_space_until"):
+        db.execute(text(f"ALTER TABLE event DROP CONSTRAINT {constraint}"))
+    first = new(db, people["nora"], space=theatre)
+    after = new(db, people["nora"], space=theatre, starts_at=FRIDAY + 3 * H, ends_at=FRIDAY + 5 * H)
+    clash = new(db, people["nora"], space=theatre, starts_at=FRIDAY + 6 * H)
+    call = new(db, people["nora"])
+    db.execute(text("UPDATE event SET space_until = NULL"))
+    db.execute(
+        text("UPDATE event SET starts_at = :t WHERE id = :id"), {"t": FRIDAY + H, "id": clash.id}
+    )
+    import_module("migrations.versions.0034_event_space")._give_the_spaces(db.connection())
+    db.expire_all()
+    assert [e.space_until for e in (first, after, clash, call)] == [
+        FRIDAY + 2 * H, FRIDAY + 5 * H, None, None,
+    ]  # fmt: skip
+    events.change(
+        db, people["nora"], clash, spec(theatre, starts_at=FRIDAY + H, title="Quiz"), now=NOW
+    )
+    assert (clash.title, clash.space_until) == ("Quiz", None)
 
 
 def test_the_agenda_keeps_its_lines(db, people):

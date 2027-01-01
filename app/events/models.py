@@ -2,7 +2,8 @@
 
 Whether an event is coming, under way, over or cancelled follows from its columns;
 there is no state column. An event is cancelled, never deleted. Without a row in
-`event_invite`, every member is invited.
+`event_invite`, every member is invited. An event takes its space until `space_until`; the
+constraint `ex_event_space_overlap` refuses a second one there before that.
 """
 
 from __future__ import annotations
@@ -35,6 +36,10 @@ class Event(Base):
         CheckConstraint(
             "(cancelled_at IS NULL) = (cancel_reason IS NULL)", name="ck_event_cancel_reason"
         ),
+        CheckConstraint(
+            "space_until IS NULL OR (space_id IS NOT NULL AND space_until > starts_at)",
+            name="ck_event_space_until",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -44,6 +49,9 @@ class Event(Base):
     # Empty when nobody said when it ends: it then counts until its day is over.
     ends_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     space_id: Mapped[int | None] = mapped_column(ForeignKey("space.id"), index=True)
+    # When its space is free again: the end, or without one some hours after the start.
+    # Empty without a space, and for an old event whose space another one had already.
+    space_until: Mapped[datetime | None] = mapped_column(UTCDateTime)
     call_link: Mapped[str | None] = mapped_column(String(LINK_MAX))
     host_id: Mapped[int] = mapped_column(ForeignKey("user.id"), index=True)
     # How many people can come, guests and the host included; empty: any number.

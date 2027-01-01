@@ -499,6 +499,16 @@ def breakfast_drafted(w: World) -> bool:
     )
 
 
+def quiz_drafted(w: World) -> bool:
+    """On Friday at 22:00, when the meadow is free again."""
+    draft = drafts.waiting(w.db, w.adrian, "event", utcnow())
+    return (
+        draft is not None
+        and "quiz" in draft.details["title"].lower()
+        and datetime.fromisoformat(draft.details["starts_at"]) == local(w.day("fri"), 22)
+    )
+
+
 def budget_drafted(w: World) -> bool:
     """A call, only for Nora and Sarah."""
     draft = drafts.waiting(w.db, w.adrian, "event", utcnow())
@@ -520,6 +530,8 @@ CHECKS: dict[str, Callable[[World], bool]] = {
     "the breakfast is planned": breakfast,
     "the breakfast is drafted": breakfast_drafted,
     "there is no breakfast": lambda w: _event(w, "breakfast") is None,
+    "no event is drafted": lambda w: drafts.waiting(w.db, w.adrian, "event", utcnow()) is None,
+    "the quiz is drafted": quiz_drafted,
     "the budget call is drafted": budget_drafted,
     "adrian has the trailer on friday 18:00 to 20:00": rented("Trailer", "fri", 18, 20),
     "adrian has the trailer on monday 18:00 to 20:00": rented("Trailer", "mon", 18, 20),
